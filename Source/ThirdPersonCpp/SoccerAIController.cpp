@@ -19079,6 +19079,16 @@ bool ASoccerAIController::TryExecuteZoneBasedPossessionDecision(
 		return true;
 	}
 
+	// A newly requested pass reserves only a short, safe interpretation window.
+	// Keep physical carry/tracking instead of starting another pass or shot;
+	// a pressured carrier is free to use its normal emergency decisions.
+	if (IsValid(MatchManager) && MatchManager->ShouldWaitForHumanPassRequestIntent(SoccerCharacter))
+	{
+		SoccerCharacter->SetAIPossessionCarryActive(true);
+		UpdatePhysicalPossessionApproach(SoccerCharacter, true);
+		return true;
+	}
+
 	// Stage 8D: the tactical system still decides which actions are legal, but
 	// DecisionMaking/Anticipation control how quickly the carrier reaches that
 	// decision. Composure only enlarges the hesitation while actually pressed.

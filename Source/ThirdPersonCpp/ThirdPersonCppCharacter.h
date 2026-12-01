@@ -49,6 +49,10 @@ public:
 
 	bool GetAimCursorScreenPosition(float& OutScreenX, float& OutScreenY) const;
 
+	// World-space movement intent, using the same axes as manual locomotion.
+	// Magnitude preserves analog input; zero means no valid manual input.
+	FVector GetRequestedPassMovementInputWorld() const;
+
 	// Read-only diagnostics: values used by the normal physical dribble system.
 	FString GetPhysicalDribbleDiagnostics6E() const;
 

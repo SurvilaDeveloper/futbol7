@@ -27425,41 +27425,124 @@ void ASoccerMatchManager::ShowHumanPassRequestDebugMessage(
 		Message, Color);
 }
 
+bool ASoccerMatchManager::IsHumanPassRequestIntentWindowOpen() const
+{
+	const UWorld* World = GetWorld();
+	return HasActiveHumanPassRequest() && World != nullptr &&
+		World->GetTimeSeconds() - LastHumanPassRequestInputTime <
+		FMath::Max(0.0f, HumanPassRequestInitialDecisionDelay);
+}
+
+bool ASoccerMatchManager::ShouldWaitForHumanPassRequestIntent(
+	const ASoccerAICharacter* Passer
+) const
+{
+	if (!bEnableHumanPassRequests || !IsHumanPassRequestIntentWindowOpen() ||
+		!IsValid(Passer) || !IsValid(SoccerBall) ||
+		MatchPlayState != ESoccerMatchPlayState::Playing || IsRestartContextActive() ||
+		!Passer->IsAIPossessingBall() || Passer->IsAIKickMontageActive() ||
+		Passer->GetTeam() != ActiveHumanPassRequestingHuman->GetTeam() ||
+		Passer->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper ||
+		Passer->IsGoalkeeperHoldingBall() || Passer->IsGoalkeeperActionActive() ||
+		Passer->IsAIDribbleTurnAutoPassActive() || Passer->IsAerialActionLocked())
+	{
+		return false;
+	}
+
+	// Do not reserve the ball for an out-of-range request or a pressured carrier.
+	const float MaxReach = FMath::Max(HumanPassRequestMinDistance + 1.0f,
+		HumanPassRequestMaxDistance) + FMath::Max(0.0f, HumanPassRequestMaximumLeadDistance);
+	return FVector::Dist2D(Passer->GetActorLocation(), ActiveHumanPassRequestingHuman->GetActorLocation()) <= MaxReach &&
+		CountOpponentsAroundLocation(Passer->GetTeam(), Passer->GetActorLocation(),
+			FMath::Max(0.0f, HumanPassRequestPasserPressureRadius)) == 0;
+}
+
 FVector ASoccerMatchManager::BuildHumanRequestedPassTargetLocation(
 	const ASoccerAICharacter* Passer,
 	const AThirdPersonCppCharacter* RequestingHuman,
-	ESoccerHumanPassRequestType RequestType
+	ESoccerHumanPassRequestType RequestType,
+	FString& OutIntent,
+	float& OutIntentSpeed,
+	float& OutLeadDistance
 ) const
 {
+	OutIntent = TEXT("TO_FEET");
+	OutIntentSpeed = 0.0f;
+	OutLeadDistance = 0.0f;
 	if (!IsValid(Passer) || !IsValid(RequestingHuman))
 	{
 		return FVector::ZeroVector;
 	}
 
-	const float LeadTime =
-		RequestType == ESoccerHumanPassRequestType::AerialHeader
-		? HumanPassRequestAerialLeadTime
-		: HumanPassRequestNormalLeadTime;
-
+	const FVector HumanLocation = RequestingHuman->GetActorLocation();
 	FVector HumanVelocity = RequestingHuman->GetVelocity();
 	HumanVelocity.Z = 0.0f;
+	const FVector WorldInput = RequestingHuman->GetRequestedPassMovementInputWorld();
+	const bool bHasInput = !WorldInput.IsNearlyZero();
+	const float ActualSpeed = HumanVelocity.Size2D();
+	FVector Direction = FVector::ZeroVector;
+	float IntentSpeed = 0.0f;
 
-	FVector LeadOffset = HumanVelocity * FMath::Max(0.0f, LeadTime);
-
-	const float MaximumLeadDistance =
-		FMath::Max(0.0f, HumanPassRequestMaximumLeadDistance);
-
-	if (
-		MaximumLeadDistance > 0.0f &&
-		LeadOffset.Size2D() > MaximumLeadDistance
-	)
+	if (bHasInput)
 	{
-		LeadOffset =
-			LeadOffset.GetSafeNormal2D() * MaximumLeadDistance;
+		// Prefer new input to residual velocity when the player starts or changes direction.
+		Direction = WorldInput.GetSafeNormal2D();
+		const UCharacterMovementComponent* Movement = RequestingHuman->GetCharacterMovement();
+		const float DesiredSpeed = Movement != nullptr
+			? Movement->GetMaxSpeed() * WorldInput.Size2D() : ActualSpeed;
+		IntentSpeed = FMath::Max(FVector::DotProduct(HumanVelocity, Direction),
+			DesiredSpeed * FMath::Clamp(HumanPassRequestInputSpeedFraction, 0.0f, 1.0f));
+	}
+	else if (ActualSpeed > FMath::Max(0.0f, HumanPassRequestStationarySpeed))
+	{
+		Direction = HumanVelocity.GetSafeNormal2D();
+		IntentSpeed = ActualSpeed;
 	}
 
-	FVector TargetLocation =
-		RequestingHuman->GetActorLocation() + LeadOffset;
+	FVector TargetLocation = HumanLocation;
+	if (!Direction.IsNearlyZero() && IntentSpeed > FMath::Max(KINDA_SMALL_NUMBER, HumanPassRequestStationarySpeed))
+	{
+		const FVector AttackDirection = GetFieldAttackDirectionForTeam(Passer->GetTeam()).GetSafeNormal2D();
+		const float LongitudinalDot = FVector::DotProduct(Direction, AttackDirection);
+		const float IntentDot = FMath::Clamp(HumanPassRequestLongitudinalIntentDot, 0.01f, 1.0f);
+		const float Bias = FMath::Clamp(HumanPassRequestLongitudinalBias, 0.0f, 0.5f);
+		if (LongitudinalDot >= IntentDot)
+		{
+			OutIntent = TEXT("FORWARD_SPACE");
+			Direction = (Direction * (1.0f - Bias) + AttackDirection * Bias).GetSafeNormal2D();
+		}
+		else if (LongitudinalDot <= -IntentDot)
+		{
+			OutIntent = TEXT("BACKWARD_SPACE");
+			Direction = (Direction * (1.0f - Bias) - AttackDirection * Bias).GetSafeNormal2D();
+		}
+		else
+		{
+			OutIntent = TEXT("LATERAL_SPACE");
+		}
+
+		const bool bAerial = RequestType == ESoccerHumanPassRequestType::AerialHeader;
+		const float LeadTimeFloor = FMath::Max(0.0f, bAerial
+			? HumanPassRequestAerialLeadTime : HumanPassRequestNormalLeadTime);
+		const float PassSpeed = FMath::Max(100.0f, bAerial
+			? HumanPassRequestAerialHorizontalSpeed : HumanPassRequestNormalHorizontalSpeed);
+		const float MinTravel = FMath::Max(0.05f, bAerial
+			? HumanPassRequestAerialMinTravelTime : HumanPassRequestNormalMinTravelTime);
+		const float MaxTravel = FMath::Max(MinTravel, bAerial
+			? HumanPassRequestAerialMaxTravelTime : HumanPassRequestNormalMaxTravelTime);
+		const float MaxLead = FMath::Max(0.0f, HumanPassRequestMaximumLeadDistance);
+		const FVector PassOrigin = IsValid(SoccerBall) ? SoccerBall->GetActorLocation() : Passer->GetActorLocation();
+
+		// Three iterations account for the fact that the lead changes the pass distance.
+		// This is a nominal travel estimate, not a prediction of the actual physics contact.
+		for (int32 Iteration = 0; Iteration < 3; ++Iteration)
+		{
+			const float TravelTime = FMath::Clamp(FVector::Dist2D(PassOrigin, TargetLocation) / PassSpeed, MinTravel, MaxTravel);
+			const float LeadDistance = FMath::Min(MaxLead, IntentSpeed * FMath::Max(LeadTimeFloor, TravelTime));
+			TargetLocation = HumanLocation + Direction * LeadDistance;
+		}
+	}
+	OutIntentSpeed = IntentSpeed;
 
 	const float SafeFieldInset =
 		FMath::Max(0.0f, HumanPassRequestFieldInset);
@@ -27502,6 +27585,7 @@ FVector ASoccerMatchManager::BuildHumanRequestedPassTargetLocation(
 		TargetLocation.Z = SoccerBall->GetActorLocation().Z;
 	}
 
+	OutLeadDistance = FVector::Dist2D(HumanLocation, TargetLocation);
 	return TargetLocation;
 }
 
@@ -27685,7 +27769,7 @@ bool ASoccerMatchManager::ToggleHumanPassRequest(
 		const TCHAR* TypeText =
 			RequestType == ESoccerHumanPassRequestType::AerialHeader
 			? TEXT("aereo")
-			: TEXT("a los pies");
+			: TEXT("terrestre");
 
 		ClearActiveHumanPassRequest(
 			FString::Printf(
@@ -27724,7 +27808,7 @@ bool ASoccerMatchManager::ToggleHumanPassRequest(
 	const TCHAR* TypeText =
 		RequestType == ESoccerHumanPassRequestType::AerialHeader
 		? TEXT("AEREO")
-		: TEXT("A LOS PIES");
+		: TEXT("TERRESTRE");
 
 	ShowHumanPassRequestDebugMessage(
 		FString::Printf(
@@ -27736,7 +27820,13 @@ bool ASoccerMatchManager::ToggleHumanPassRequest(
 		: FColor(80, 210, 255)
 	);
 
-	// Respond immediately when a teammate already has physical possession.
+	if (bLogHumanPassRequestIntent)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[HumanPass] Requested=%s Delay=%.2f"),
+			TypeText, FMath::Max(0.0f, HumanPassRequestInitialDecisionDelay));
+	}
+
+	// The common execution gate below enforces the delay even for this direct call.
 	if (ASoccerAICharacter* Passer =
 		FindCurrentHumanPassRequestPasser(RequestingHuman))
 	{
@@ -27796,6 +27886,12 @@ bool ASoccerMatchManager::TryExecuteActiveHumanPassRequest(
 		return false;
 	}
 
+	// Never consume an evaluation cooldown during the initial intent window.
+	if (IsHumanPassRequestIntentWindowOpen())
+	{
+		return false;
+	}
+
 	const float CurrentTime = World->GetTimeSeconds();
 	const float EvaluationCooldown =
 		FMath::Max(0.0f, HumanPassRequestCooldown);
@@ -27815,6 +27911,7 @@ bool ASoccerMatchManager::TryExecuteActiveHumanPassRequest(
 		Passer->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper ||
 		Passer->IsGoalkeeperHoldingBall() ||
 		Passer->IsGoalkeeperActionActive() ||
+		Passer->IsAIKickMontageActive() ||
 		Passer->IsAIDribbleTurnAutoPassActive() ||
 		Passer->IsAerialActionLocked()
 	)
@@ -27829,12 +27926,11 @@ bool ASoccerMatchManager::TryExecuteActiveHumanPassRequest(
 	const ESoccerHumanPassRequestType RequestType =
 		ActiveHumanPassRequestType;
 
-	const FVector PassTargetLocation =
-		BuildHumanRequestedPassTargetLocation(
-			Passer,
-			RequestingHuman,
-			RequestType
-		);
+	FString PassIntent;
+	float IntentSpeed = 0.0f;
+	float LeadDistance = 0.0f;
+	const FVector PassTargetLocation = BuildHumanRequestedPassTargetLocation(
+		Passer, RequestingHuman, RequestType, PassIntent, IntentSpeed, LeadDistance);
 
 	float SafetyScore = 0.0f;
 	FString RejectReason;
@@ -27848,6 +27944,11 @@ bool ASoccerMatchManager::TryExecuteActiveHumanPassRequest(
 		RejectReason
 	))
 	{
+		if (bLogHumanPassRequestIntent)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[HumanPass] Intent=%s Speed=%.0f Lead=%.0f Target=%s Safety=%.2f Rejected=%s"),
+				*PassIntent, IntentSpeed, LeadDistance, *PassTargetLocation.ToCompactString(), SafetyScore, *RejectReason);
+		}
 		ShowHumanPassRequestDebugMessage(
 			FString::Printf(
 				TEXT("Pedido activo, esperando: %s"),
@@ -27904,16 +28005,19 @@ bool ASoccerMatchManager::TryExecuteActiveHumanPassRequest(
 	const TCHAR* PassTypeText =
 		RequestType == ESoccerHumanPassRequestType::AerialHeader
 		? TEXT("aereo")
-		: TEXT("a los pies");
+		: TEXT("terrestre");
 
+	const TCHAR* IntentText = PassIntent == TEXT("FORWARD_SPACE") ? TEXT("espacio adelante")
+		: PassIntent == TEXT("BACKWARD_SPACE") ? TEXT("espacio atras")
+		: PassIntent == TEXT("LATERAL_SPACE") ? TEXT("espacio lateral") : TEXT("a los pies");
+	if (bLogHumanPassRequestIntent)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[HumanPass] Type=%s Intent=%s Speed=%.0f Lead=%.0f Target=%s Safety=%.2f Accepted"),
+			PassTypeText, *PassIntent, IntentSpeed, LeadDistance, *PassTargetLocation.ToCompactString(), SafetyScore);
+	}
 	ShowHumanPassRequestDebugMessage(
-		FString::Printf(
-			TEXT("Pase %s enviado | seguridad %.2f"),
-			PassTypeText,
-			SafetyScore
-		),
-		FColor::Green
-	);
+		FString::Printf(TEXT("Pase %s: %s | seguridad %.2f"), PassTypeText, IntentText, SafetyScore),
+		FColor::Green);
 
 	return true;
 }

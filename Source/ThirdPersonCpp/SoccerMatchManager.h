@@ -759,6 +759,9 @@ public:
 		ASoccerAICharacter* Passer
 	);
 
+	// During the initial request window, an unpressured teammate may keep carrying.
+	bool ShouldWaitForHumanPassRequestIntent(const ASoccerAICharacter* Passer) const;
+
 	UFUNCTION(BlueprintPure, Category = "Soccer|Human Pass Request")
 		bool HasActiveHumanPassRequest() const;
 
@@ -1946,8 +1949,13 @@ bool IsPenaltyMatchStateActive() const;
 	FVector BuildHumanRequestedPassTargetLocation(
 		const ASoccerAICharacter* Passer,
 		const AThirdPersonCppCharacter* RequestingHuman,
-		ESoccerHumanPassRequestType RequestType
+		ESoccerHumanPassRequestType RequestType,
+		FString& OutIntent,
+		float& OutIntentSpeed,
+		float& OutLeadDistance
 	) const;
+
+	bool IsHumanPassRequestIntentWindowOpen() const;
 
 	bool IsHumanRequestedPassSafe(
 		const ASoccerAICharacter* Passer,
@@ -3254,6 +3262,27 @@ bool IsPenaltyMatchStateActive() const;
 	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request")
 		bool bEnableHumanPassRequests = true;
 
+	// One-time window per new/switch request; independent of the evaluation cooldown.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request", meta = (ClampMin = "0.0", Units = "s"))
+		float HumanPassRequestInitialDecisionDelay = 0.35f;
+
+	// Minimum speed (measured or inferred from input) to request a space pass.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Target", meta = (ClampMin = "0.0"))
+		float HumanPassRequestStationarySpeed = 150.0f;
+
+	// Estimate a developing run even before acceleration has reached its target.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Target", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+		float HumanPassRequestInputSpeedFraction = 0.65f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Target", meta = (ClampMin = "0.01", ClampMax = "1.0"))
+		float HumanPassRequestLongitudinalIntentDot = 0.35f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Target", meta = (ClampMin = "0.0", ClampMax = "0.5"))
+		float HumanPassRequestLongitudinalBias = 0.25f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Debug")
+		bool bLogHumanPassRequestIntent = true;
+
 	// Minimum interval between repeated safety evaluations for the same active request.
 	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request", meta = (DisplayName = "Human Pass Request Evaluation Cooldown", ClampMin = "0.0"))
 		float HumanPassRequestCooldown = 0.20f;
@@ -3295,7 +3324,7 @@ bool IsPenaltyMatchStateActive() const;
 		float HumanPassRequestAerialLeadTime = 0.18f;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Target", meta = (ClampMin = "0.0"))
-		float HumanPassRequestMaximumLeadDistance = 260.0f;
+		float HumanPassRequestMaximumLeadDistance = 750.0f;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Target", meta = (ClampMin = "100.0", ClampMax = "260.0"))
 		float HumanPassRequestAerialArrivalHeight = 205.0f;

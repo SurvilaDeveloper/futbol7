@@ -3669,6 +3669,26 @@ FVector2D AThirdPersonCppCharacter::GetCurrentMovementInputVector() const
 	return FVector2D(ForwardValue, RightValue);
 }
 
+FVector AThirdPersonCppCharacter::GetRequestedPassMovementInputWorld() const
+{
+	if (Controller == nullptr || IsTackleActive() || IsTackleFallReactionActive() ||
+		IsAerialActionLocked() || SoccerControlState != ESoccerPlayerControlState::Manual ||
+		(IsValid(MatchManager) && MatchManager->IsHumanThrowInMovementLocked(this)))
+	{
+		return FVector::ZeroVector;
+	}
+
+	const FVector2D Input = GetCurrentMovementInputVector();
+	const FRotator YawRotation(0.0f, Controller->GetControlRotation().Yaw, 0.0f);
+	const FVector Forward = bCameraQuickViewActive
+		? GetActorForwardVector().GetSafeNormal2D()
+		: FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X);
+	const FVector Right = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::Y);
+	FVector WorldInput = Forward * Input.X + Right * Input.Y;
+	WorldInput.Z = 0.0f;
+	return WorldInput.GetClampedToMaxSize(1.0f);
+}
+
 bool AThirdPersonCppCharacter::ShouldMovementInputCancelChase()
 {
 	// A new manual movement input can cancel a released Rondo shot too.

@@ -1389,7 +1389,7 @@ void AGameHUD::DrawHumanPassRequestIndicator()
     FLinearColor StatusColor(0.67f, 0.73f, 0.75f, 1.0f);
     if (RequestType == ESoccerHumanPassRequestType::Normal)
     {
-        StatusText = TEXT("PEDIDO: A LOS PIES");
+        StatusText = TEXT("PEDIDO: TERRESTRE");
         StatusColor = FLinearColor(0.29f, 0.85f, 1.0f, 1.0f);
     }
     else if (RequestType == ESoccerHumanPassRequestType::AerialHeader)
