@@ -27526,6 +27526,11 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
     int32 EarlyRejected51 = 0, EarlyChecks51 = 0;
     int32 AerialPrepChecks52 = 0, AerialPrepPenalized52 = 0;
     float BestAerialPrepDeficit52 = 0.0f;
+    int32 GeometryPreviews53 = 0, GeometryWithPlan53 = 0, GeometryMatchedSamples53 = 0;
+    int32 BestGeometryAction53 = 0, BestGeometrySurface53 = 0;
+    float BestGeometryTime53 = -1.0f;
+    TArray<FSoccerAerialInterceptionPlan> GeometryPlans53;
+    TArray<FSoccerBallTrajectorySample> GeometryFlight53;
 	bool bBestAerial = false;
 	float BestAirAbility = 0.0f, BestHeight = 0.0f;
 	float BestContinuity = 0.0f, BestMargin = 0.0f, BestBallTime = 0.0f, BestReceiverETA = 0.0f, BestReceiveTime = 0.0f, BestContact = 0.0f;
@@ -27541,6 +27546,8 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 		const bool bRunning = !C.RunDirection.IsNearlyZero();
 		bool bValid = false, bIntercepted = false;
 		float PathMargin = 2.0f;
+        bool bGeometryBuilt53 = false;
+        GeometryPlans53.Reset();
         // Check the first continuous segment at three intermediate points. Do not
         // use a fabricated point across a bounce or an obstacle. Keep the original
         // 100 cm exclusion for reception, not for the risk of an opponent touching.
@@ -27616,6 +27623,8 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 			const float Quality = SoccerPassShared::ScorePassReception(0.0f, ContinuityWeight,
 				Continuity, Timing.EffectiveMargin, Proximity, Alignment, Timing.ReceptionTime) - 0.5f * ContinuityWeight
 				+ 0.15f * (Policy.MarginWeight - 1.0f) * FMath::Clamp(Timing.EffectiveMargin, -0.5f, 1.0f);
+            int32 GeometryAction53 = 0, GeometrySurface53 = 0;
+            float GeometryTime53 = -1.0f;
             float PreparationDeficit52 = 0.0f;
             if (bEnableAttackPassAerialPreparation52 && C.bAerial &&
                 Cast<ASoccerAICharacter>(C.Receiver) && !C.Receiver->IsPlayerControlled())
@@ -27623,6 +27632,41 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
                 ++AerialPrepChecks52;
                 PreparationDeficit52 = C.Receiver->EstimateAerialPassPreparationDeficit52(
                     Sample.Location, Sample.Velocity, Sample.TimeFromNow, C.Contact);
+                if (bEnableAttackPassSharedAerialGeometry53)
+                {
+                    // Lazy once per simulated aerial candidate, never per reception sample.
+                    // The prefix stops at the first out-of-play/obstacle/bounce sample.
+                    if (!bGeometryBuilt53)
+                    {
+                        bGeometryBuilt53 = true;
+                        ++GeometryPreviews53;
+                        GeometryFlight53.Reset();
+                        for (const FSoccerBallTrajectorySample& FlightSample : Samples)
+                        {
+                            const FVector FlightInside = IsValid(SoccerField) ? SoccerField->ClampWorldLocationInsidePitch(FlightSample.Location, 0.0f)
+                                : SoccerFieldDimensions::ClampLocationInsidePitch(FlightSample.Location, 0.0f);
+                            if (FlightSample.bHitObstacle || FlightSample.bTrajectoryTerminated || FlightSample.bAfterBounce ||
+                                FVector::Dist2D(FlightInside, FlightSample.Location) > 5.0f) break;
+                            GeometryFlight53.Add(FlightSample);
+                        }
+                        C.Receiver->BuildAerialPassGeometryPreview53(SoccerBall, GeometryFlight53, C.Contact, C.Target, Radius, GeometryPlans53);
+                        if (GeometryPlans53.Num() > 0) ++GeometryWithPlan53;
+                    }
+                    float BestMatchCost53 = TNumericLimits<float>::Max();
+                    for (const FSoccerAerialInterceptionPlan& Plan53 : GeometryPlans53)
+                    {
+                        const float Distance53 = FVector::Dist2D(Plan53.ContactLocation, Sample.Location);
+                        if (!SoccerPassShared::IsAerialGeometryMatch53(Plan53.BallArrivalTime, BallTime, Distance53, Radius)) continue;
+                        const float Cost53 = FMath::Abs(Plan53.BallArrivalTime - BallTime) + Distance53 / 720.0f;
+                        if (Cost53 >= BestMatchCost53) continue;
+                        BestMatchCost53 = Cost53;
+                        GeometryAction53 = static_cast<int32>(Plan53.ActionType);
+                        GeometrySurface53 = static_cast<int32>(Plan53.PlannedContactSurface);
+                        GeometryTime53 = Plan53.BallArrivalTime;
+                    }
+                    if (GeometryAction53 != 0) ++GeometryMatchedSamples53;
+                    PreparationDeficit52 = SoccerPassShared::AerialGeometryDeficit53(PreparationDeficit52, GeometryAction53 != 0);
+                }
                 if (PreparationDeficit52 > KINDA_SMALL_NUMBER) ++AerialPrepPenalized52;
             }
             const float Score = C.TacticalScore + Weight * Quality -
@@ -27633,6 +27677,9 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 				OutScore = Score; OutReceiver = C.Receiver; OutTargetLocation = C.Target; OutPassType = C.Type;
 				bBestAerial = C.bAerial; BestAirAbility = C.ReceiverAbility; BestHeight = Height;
                 BestAerialPrepDeficit52 = PreparationDeficit52;
+                BestGeometryAction53 = GeometryAction53;
+                BestGeometrySurface53 = GeometrySurface53;
+                BestGeometryTime53 = GeometryTime53;
 				BestReception = Sample.Location; BestContinuity = Continuity; BestMargin = Timing.EffectiveMargin;
 				BestBallTime = Sample.TimeFromNow; BestReceiverETA = ReceiverETA; BestReceiveTime = Timing.ReceptionTime; BestContact = C.Contact;
 			}
@@ -27654,6 +27701,12 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
     {
         UE_LOG(LogTemp, Log, TEXT("[BotPass52] AERIAL_SEARCH passer=%s samples=%d penalized=%d selectedDeficit=%.3f"),
             *BallCarrier->GetName(), AerialPrepChecks52, AerialPrepPenalized52, BestAerialPrepDeficit52);
+    }
+    if (bLogBotPassDiagnostics51 && bLogAttackPassSpatialEvaluation && bEnableAttackPassAerialPreparation52 && bEnableAttackPassSharedAerialGeometry53)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass53] GEOMETRY_SEARCH passer=%s previews=%d withPlan=%d matchedSamples=%d selectedAction=%d selectedSurface=%d selectedTime=%.3f"),
+            *BallCarrier->GetName(), GeometryPreviews53, GeometryWithPlan53, GeometryMatchedSamples53,
+            BestGeometryAction53, BestGeometrySurface53, BestGeometryTime53);
     }
     if (OutPlan5 && IsValid(OutReceiver))
     {

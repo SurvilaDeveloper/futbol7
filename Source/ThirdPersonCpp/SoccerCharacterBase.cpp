@@ -5434,6 +5434,60 @@ void ASoccerCharacterBase::ApplyInstantReplayVisualState(
 		FMath::Max(0.0f, InForcedDribbleTurnLocomotionSpeed);
 }
 
+void ASoccerCharacterBase::BuildAerialPassGeometryPreview53(const ASoccerBall* SoccerBall,
+    const TArray<FSoccerBallTrajectorySample>& Trajectory, float KickDelay,
+    const FVector& Aim, float Radius, TArray<FSoccerAerialInterceptionPlan>& OutPlans) const
+{
+    OutPlans.Reset();
+    if (!IsValid(SoccerBall) || !Cast<ASoccerAICharacter>(this) || IsPlayerControlled()) return;
+
+    // Use only the continuous pre-bounce flight supplied by the pass search.
+    // Preparation may begin during the estimated kick delay, but the ball is
+    // never extrapolated backwards before launch. No new physics simulation.
+    TArray<FSoccerBallTrajectorySample> Shifted;
+    Shifted.Reserve(Trajectory.Num());
+    for (const FSoccerBallTrajectorySample& Sample : Trajectory)
+    {
+        if (Sample.bHitObstacle || Sample.bTrajectoryTerminated || Sample.bAfterBounce ||
+            (Shifted.Num() > 0 && Sample.BounceCount != Shifted.Last().BounceCount)) break;
+        Shifted.Add(Sample);
+        FSoccerBallTrajectorySample& Copy = Shifted.Last();
+        Copy.TimeFromNow += FMath::Max(0.0f, KickDelay);
+        if (Copy.TimeFromNow > AerialPredictionHorizon) { Shifted.Pop(); break; }
+    }
+    if (Shifted.Num() < 2) return;
+
+    bool bStandingNearAim = false;
+    if (GetAerialMontage(StandingAerialControlProfile.ActionType) && StandingAerialControlContactTrackCurveTable)
+    {
+        const ESoccerAerialContactSurface Surfaces[] = {ESoccerAerialContactSurface::Chest, ESoccerAerialContactSurface::Head};
+        for (ESoccerAerialContactSurface Surface : Surfaces)
+        {
+            if ((DebugStandingControlPlanningSurface == ESoccerAerialContactSurface::Chest ||
+                DebugStandingControlPlanningSurface == ESoccerAerialContactSurface::Head) &&
+                DebugStandingControlPlanningSurface != Surface) continue;
+            FSoccerAerialInterceptionPlan Plan;
+            if (BuildStandingAerialControlPlanForSurface(SoccerBall, Shifted, StandingAerialControlProfile, Surface, Plan))
+            {
+                OutPlans.Add(Plan);
+                bStandingNearAim |= FVector::Dist2D(Plan.ContactLocation, Aim) <= FMath::Max(0.0f, Radius);
+            }
+        }
+    }
+    // Only consult jump profiles if no standing solution is near the aim.
+    // Geometry alone does not select a tactical header or grant a contest.
+    if (!bStandingNearAim)
+    {
+        const FSoccerAerialActionProfile* Profiles[] = {&JumpHeaderBlockProfile, &JumpHeaderKickProfile};
+        for (const FSoccerAerialActionProfile* Profile : Profiles)
+        {
+            if (!GetAerialMontage(Profile->ActionType) || !GetAerialContactTrackCurveTable(Profile->ActionType)) continue;
+            FSoccerAerialInterceptionPlan Plan;
+            if (BuildJumpHeaderPlanForProfile(SoccerBall, Shifted, *Profile, Plan)) OutPlans.Add(Plan);
+        }
+    }
+}
+
 float ASoccerCharacterBase::EstimateAerialPassPreparationDeficit52(const FVector& ContactLocation,
     const FVector& IncomingVelocity, float BallTime, float KickDelay) const
 {
@@ -6305,6 +6359,41 @@ bool ASoccerCharacterBase::BuildStandingAerialControlPlanForSurface(
     FSoccerAerialInterceptionPlan& OutPlan
 ) const
 {
+    if (BuildStandingAerialControlPlanAtTime53(SoccerBall, Trajectory, Profile, PlannedSurface, OutPlan)) return true;
+    if (!bEnableAIStandingWindowAlternatives53 || !Cast<ASoccerAICharacter>(this) || IsPlayerControlled() ||
+        Profile.ContactWindowEnd <= Profile.ContactWindowStart ||
+        Profile.IdealContactTime < Profile.ContactWindowStart || Profile.IdealContactTime > Profile.ContactWindowEnd)
+        return false;
+
+    // Keep the ideal solution first. On failure, try two interior instants of
+    // the authored window with the real track at that instant. Do not expand
+    // the window or allow late starts against geometry evaluated at another time.
+    const float Alternatives[] = {
+        SoccerPassShared::StandingAlternativeContactTime53(Profile.IdealContactTime, Profile.ContactWindowStart),
+        SoccerPassShared::StandingAlternativeContactTime53(Profile.IdealContactTime, Profile.ContactWindowEnd)};
+    for (float ContactTime : Alternatives)
+    {
+        if (FMath::IsNearlyEqual(ContactTime, Profile.IdealContactTime, 0.001f)) continue;
+        FSoccerAerialActionProfile Alternative = Profile;
+        Alternative.IdealContactTime = ContactTime;
+        Alternative.MaximumLateStartTime = 0.0f;
+        if (BuildStandingAerialControlPlanAtTime53(SoccerBall, Trajectory, Alternative, PlannedSurface, OutPlan))
+        {
+            OutPlan.ContactTimingOffsetFromIdeal = OutPlan.ExpectedContactTimeFromMontageStart - Profile.IdealContactTime;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ASoccerCharacterBase::BuildStandingAerialControlPlanAtTime53(
+    const ASoccerBall* SoccerBall,
+    const TArray<FSoccerBallTrajectorySample>& Trajectory,
+    const FSoccerAerialActionProfile& Profile,
+    ESoccerAerialContactSurface PlannedSurface,
+    FSoccerAerialInterceptionPlan& OutPlan
+) const
+{
     OutPlan = FSoccerAerialInterceptionPlan();
 
     if (
@@ -6347,6 +6436,11 @@ bool ASoccerCharacterBase::BuildStandingAerialControlPlanForSurface(
         {
             continue;
         }
+
+        if (bEnableAIStandingWindowAlternatives53 && Cast<ASoccerAICharacter>(this) && !IsPlayerControlled() &&
+            (CurrentSample.TimeFromNow <= PreviousSample.TimeFromNow || PreviousSample.bTrajectoryTerminated ||
+                CurrentSample.bTrajectoryTerminated || CurrentSample.bHitObstacle || CurrentSample.bAfterBounce ||
+                CurrentSample.BounceCount != PreviousSample.BounceCount)) continue;
 
         FVector ProvisionalVelocity = FMath::Lerp(
             PreviousSample.Velocity,
@@ -6617,6 +6711,11 @@ bool ASoccerCharacterBase::BuildStandingAerialControlPlanForSurface(
         OutPlan.MontageStartDelay = MontageStartDelay;
         OutPlan.ExpectedContactTimeFromMontageStart =
             ExpectedContactTimeFromStart;
+        if (bEnableAIStandingWindowAlternatives53 && Cast<ASoccerAICharacter>(this) && !IsPlayerControlled())
+        {
+            OutPlan.PreparationArrivalMargin = LatestUsefulArrivalTime - PlayerArrivalTime;
+            OutPlan.ContactTimingOffsetFromIdeal = ExpectedContactTimeFromStart - Profile.IdealContactTime;
+        }
         OutPlan.BallHeightAboveGround = BallHeightAboveGround;
         OutPlan.PredictedIncomingBallVelocity = CandidateVelocity;
         OutPlan.TrajectoryRevision = SoccerBall->GetTrajectoryRevision();
@@ -7873,6 +7972,14 @@ bool ASoccerCharacterBase::QueueAerialPlan(
         if (!IsValid(*It)) continue;
         AerialBotPassDiagnosticId51 = (*It)->GetBotPassAerialDiagnosticId51(this, Plan.Ball);
         if (AerialBotPassDiagnosticId51) break;
+    }
+    if (AerialBotPassDiagnosticId51 && bEnableAIStandingWindowAlternatives53 &&
+        Plan.ActionType == ESoccerAerialActionType::StandingControl && Plan.MontageStartDelay > KINDA_SMALL_NUMBER &&
+        FMath::Abs(Plan.ContactTimingOffsetFromIdeal) > 0.001f)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass53] Id=%d STANDING_WINDOW receiver=%s surface=%d planned=%.3f ideal=%.3f margin=%.3f"),
+            AerialBotPassDiagnosticId51, *GetName(), static_cast<int32>(Plan.PlannedContactSurface),
+            Plan.ExpectedContactTimeFromMontageStart, StandingAerialControlProfile.IdealContactTime, Plan.PreparationArrivalMargin);
     }
     if (AerialBotPassDiagnosticId51 && bAerialQueuedDuringMontageTail52)
     {

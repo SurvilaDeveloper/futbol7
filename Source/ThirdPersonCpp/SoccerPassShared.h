@@ -3,6 +3,29 @@
 
 namespace SoccerPassShared
 {
+    // PasesBots5.3: only associate a physical plan with a nearby tactical sample.
+    // A distant or differently timed contact is not evidence for this reception.
+    inline bool IsAerialGeometryMatch53(float ContactTime, float SampleTime,
+        float DistanceXY, float Radius)
+    {
+        return FMath::IsFinite(ContactTime) && FMath::IsFinite(SampleTime) &&
+            FMath::IsFinite(DistanceXY) && DistanceXY >= 0.0f &&
+            FMath::Abs(ContactTime - SampleTime) <= 0.25f &&
+            DistanceXY <= FMath::Min(180.0f, FMath::Max(0.0f, Radius));
+    }
+
+    inline float AerialGeometryDeficit53(float ApproximateDeficit, bool bMatched)
+    {
+        // Absence of a plan in the coarse preview is not proof of impossibility.
+        // Keep the previous estimate and add only a modest minimum preference.
+        return bMatched ? 0.0f : FMath::Max(0.12f, ApproximateDeficit);
+    }
+
+    inline float StandingAlternativeContactTime53(float Ideal, float WindowEdge)
+    {
+        return 0.5f * (Ideal + WindowEdge);
+    }
+
     // PasesBots5.2: preparation time is part of the aerial reception, not a
     // new physical contact window. Deficit in seconds; no random sampling.
     inline float AerialPreparationDeficit52(float BallTime, float IdealTime,

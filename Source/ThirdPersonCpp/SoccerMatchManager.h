@@ -4180,6 +4180,9 @@ bool IsPenaltyMatchStateActive() const;
         bool bEnableAttackPassAerialPreparation52 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial", meta = (ClampMin = "0.0"))
         float AttackPassAerialPreparationPenalty52 = 180.0f;
+    // Use actual contact tracks as bounded soft evidence on existing aerial previews.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial")
+        bool bEnableAttackPassSharedAerialGeometry53 = true;
 
 	// Maximum horizontal distance of a reception sample from the aim.
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")

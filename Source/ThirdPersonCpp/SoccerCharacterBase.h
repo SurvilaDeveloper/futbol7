@@ -194,6 +194,11 @@ public:
 	 * Etapa 3: busca el primer punto controlable de una trayectoria terrestre
 	 * o aerea. Si no llega a tiempo, conserva el mejor punto tardio.
 	 */
+    // Read-only geometric preview on already simulated samples; never queues actions.
+    void BuildAerialPassGeometryPreview53(const ASoccerBall* SoccerBall,
+        const TArray<FSoccerBallTrajectorySample>& Trajectory,
+        float KickDelay, const FVector& Aim, float Radius,
+        TArray<FSoccerAerialInterceptionPlan>& OutPlans) const;
     // Cheap approximation using the authored animation's timing and reach.
     float EstimateAerialPassPreparationDeficit52(const FVector& ContactLocation,
         const FVector& IncomingVelocity, float BallTime, float KickDelay) const;
@@ -704,6 +709,13 @@ protected:
 		ESoccerAerialContactSurface PlannedSurface,
 		FSoccerAerialInterceptionPlan& OutPlan
 	) const;
+    bool BuildStandingAerialControlPlanAtTime53(
+        const ASoccerBall* SoccerBall,
+        const TArray<FSoccerBallTrajectorySample>& Trajectory,
+        const FSoccerAerialActionProfile& Profile,
+        ESoccerAerialContactSurface PlannedSurface,
+        FSoccerAerialInterceptionPlan& OutPlan
+    ) const;
 	bool BuildBestStandingAerialControlPlan(
 		const ASoccerBall* SoccerBall,
 		const TArray<FSoccerBallTrajectorySample>& Trajectory,
@@ -1234,6 +1246,8 @@ protected:
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Aerial|Planning|Preparation")
     bool bEnableAIAerialPreparation52 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Aerial|Planning|Preparation")
+    bool bEnableAIStandingWindowAlternatives53 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|Aerial|Planning|Preparation", meta = (ClampMin = "0.0", ClampMax = "0.30"))
     float AIAerialPreparationMontageTail52 = 0.20f;
     UPROPERTY(EditAnywhere, Category = "Soccer|Aerial|Standing Control|Recovery")
