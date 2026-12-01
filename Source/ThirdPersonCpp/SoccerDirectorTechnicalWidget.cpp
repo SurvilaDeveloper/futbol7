@@ -1461,6 +1461,8 @@ void USoccerDirectorTechnicalWidget::RefreshSelectedPlayerDetails()
     AddAttributeRow(PlayerAttributesBox, TEXT("Marcaje"), Profile->Attributes.Tactical.Marking);
     AddAttributeRow(PlayerAttributesBox, TEXT("Toma de decisiones"), Profile->Attributes.Tactical.DecisionMaking);
     AddAttributeRow(PlayerAttributesBox, TEXT("Compostura"), Profile->Attributes.Tactical.Composure);
+    AddAttributeRow(PlayerAttributesBox, TEXT("Visión de juego"), Profile->Attributes.Tactical.Vision);
+    AddAttributeRow(PlayerAttributesBox, TEXT("Creatividad"), Profile->Attributes.Tactical.Creativity);
 
     AddAttributeGroupHeader(PlayerAttributesBox, TEXT("ARQUERO"));
     AddAttributeRow(PlayerAttributesBox, TEXT("Reflejos"), Profile->Attributes.Goalkeeper.Reflexes);

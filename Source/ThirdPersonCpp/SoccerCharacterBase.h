@@ -105,6 +105,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Soccer|Player Profile|Attack")
 		float GetPlayerProfileComposureAlpha() const;
 
+	// PasesBots1: tactical ratings for autonomous pass planning (not kick accuracy).
+	UFUNCTION(BlueprintPure, Category = "Soccer|Player Profile|Attack")
+		float GetPlayerProfileVisionAlpha() const;
+
+	UFUNCTION(BlueprintPure, Category = "Soccer|Player Profile|Attack")
+		float GetPlayerProfileCreativityAlpha() const;
+
 	// Stage 8E: normalized goalkeeper-specific ratings used by the AI goalkeeper.
 	// A character without a PlayerProfile still reports neutral 0.5; callers that
 	// must preserve exact legacy behavior should check HasPlayerProfile().

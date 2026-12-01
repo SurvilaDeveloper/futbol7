@@ -547,6 +547,8 @@ void USoccerSquadViewerWidget::RefreshSelectedPlayer()
     AddStat(TEXT("Marcaje"), Tactical.Marking);
     AddStat(TEXT("Decisiones"), Tactical.DecisionMaking);
     AddStat(TEXT("Temple"), Tactical.Composure);
+    AddStat(TEXT("Visión de juego"), Tactical.Vision);
+    AddStat(TEXT("Creatividad"), Tactical.Creativity);
     if (bGoalkeeper)
     {
         const FSoccerGoalkeeperAttributes& GK = Attributes.Goalkeeper;

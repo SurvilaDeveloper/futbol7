@@ -30,6 +30,73 @@ namespace SoccerPassShared
             FVector::Dist2D(PlayerLocation, Start + Segment * Alpha) <= FMath::Max(0.f, LaneHalfWidth);
     }
 
+    // PasesBots1: shared, side-effect-free math from the requested-pass planner.
+    // The caller supplies the receiver's intent (manual input or AI order/velocity).
+    // All positions are world-space centimeters, speeds cm/s, times seconds.
+    inline float PredictAcceleratingRunDistance(float InitialSpeed, float DesiredSpeed,
+        float Acceleration, float Time)
+    {
+        Time = FMath::Max(0.0f, Time);
+        DesiredSpeed = FMath::Max(0.0f, DesiredSpeed);
+        InitialSpeed = FMath::Clamp(InitialSpeed, 0.0f, DesiredSpeed);
+        Acceleration = FMath::Max(1.0f, Acceleration);
+        const float AccelerationTime = FMath::Min(Time, (DesiredSpeed - InitialSpeed) / Acceleration);
+        return InitialSpeed * AccelerationTime + 0.5f * Acceleration * FMath::Square(AccelerationTime) +
+            DesiredSpeed * (Time - AccelerationTime);
+    }
+
+    // RunDirection is a normalized horizontal vector (or zero for a stationary receiver).
+    inline float ScoreRunningContinuity(const FVector& ReceiverLocation, const FVector& RunDirection,
+        float IntentSpeed, float ExpectedRunDistance, const FVector& ReceptionLocation)
+    {
+        if (RunDirection.IsNearlyZero()) return 1.0f;
+        FVector Offset = ReceptionLocation - ReceiverLocation;
+        Offset.Z = 0.0f;
+        const float Along = FVector::DotProduct(Offset, RunDirection);
+        const float LongitudinalError = Along - ExpectedRunDistance;
+        const float LateralError = (Offset - RunDirection * Along).Size2D();
+        const float Error = FMath::Abs(LongitudinalError) * (LongitudinalError < 0.0f ? 1.35f : 1.0f) + 1.20f * LateralError;
+        return 1.0f - FMath::Clamp(Error / FMath::Max(250.0f, IntentSpeed * 0.85f), 0.0f, 1.0f);
+    }
+
+    inline float OpponentArrivalMargin(float OpponentArrival, float BallOrReceptionTime)
+    {
+        return FMath::Clamp(OpponentArrival - BallOrReceptionTime, -10.0f, 2.0f);
+    }
+
+    struct FReceptionTiming
+    {
+        float ReceptionTime = 0.0f;
+        float ReceptionMargin = 0.0f;
+        float EffectiveMargin = 0.0f;
+    };
+
+    // PathMargin includes the playable trajectory up to this sample. A moving ball
+    // cannot wait for the receiver; a stopped ball can, subject to the arrival race.
+    inline bool EvaluateReceptionTiming(float BallTime, float ReceiverArrival, float OpponentArrival,
+        bool bBallStopped, float Horizon, float ReceiverTolerance, float OpponentTolerance,
+        float PathMargin, FReceptionTiming& OutTiming)
+    {
+        OutTiming = FReceptionTiming();
+        if (!FMath::IsFinite(ReceiverArrival) || ReceiverArrival > Horizon) return false;
+        OutTiming.ReceptionTime = bBallStopped ? FMath::Max(BallTime, ReceiverArrival) : BallTime;
+        if (!bBallStopped && ReceiverArrival > BallTime + ReceiverTolerance) return false;
+        OutTiming.ReceptionMargin = OpponentArrivalMargin(OpponentArrival,
+            FMath::Max(OutTiming.ReceptionTime, ReceiverArrival));
+        if (OutTiming.ReceptionMargin < -OpponentTolerance) return false;
+        OutTiming.EffectiveMargin = FMath::Min(PathMargin, OutTiming.ReceptionMargin);
+        return true;
+    }
+
+    // The tactical policy (eligibility, tiers, urgency and global budget) stays with
+    // the caller. This is the original requested-pass sample score, not a new policy.
+    inline float ScorePassReception(float Safety, float ContinuityWeight, float Continuity,
+        float EffectiveMargin, float AimProximity, float TacticalAlignment, float ReceptionTime)
+    {
+        return Safety + ContinuityWeight * Continuity + 0.15f * FMath::Clamp(EffectiveMargin, -0.5f, 1.0f) +
+            0.08f * AimProximity + 0.08f * TacticalAlignment - 0.03f * ReceptionTime;
+    }
+
     // Original open-play pass-intent expiry criterion. Role, team, restart
     // and possession checks remain the responsibility of each game mode.
     inline bool IsPassTravelActive(float Elapsed, float Speed, float ReceiverDistance,

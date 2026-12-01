@@ -3154,6 +3154,20 @@ float ASoccerCharacterBase::GetPlayerProfileComposureAlpha() const
 		: 0.5f;
 }
 
+float ASoccerCharacterBase::GetPlayerProfileVisionAlpha() const
+{
+	return HasPlayerProfile()
+		? FMath::Clamp(PlayerProfile->Attributes.Tactical.Vision, 0, 100) / 100.0f
+		: 0.5f;
+}
+
+float ASoccerCharacterBase::GetPlayerProfileCreativityAlpha() const
+{
+	return HasPlayerProfile()
+		? FMath::Clamp(PlayerProfile->Attributes.Tactical.Creativity, 0, 100) / 100.0f
+		: 0.5f;
+}
+
 float ASoccerCharacterBase::GetPlayerProfileGoalkeeperReflexesAlpha() const
 {
 	return HasPlayerProfile()

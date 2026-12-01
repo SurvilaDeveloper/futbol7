@@ -173,6 +173,14 @@ struct FSoccerPlayerTacticalAttributes
     /** Ability to execute under pressure without excessive error. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical", meta = (ClampMin = "0", ClampMax = "100", UIMin = "0", UIMax = "100"))
     int32 Composure = 50;
+
+    /** Ability to recognize passing opportunities, open teammates and useful spaces (AI decisions). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical", meta = (ClampMin = "0", ClampMax = "100", UIMin = "0", UIMax = "100"))
+    int32 Vision = 50;
+
+    /** Ability to discover less obvious passing alternatives (AI decisions). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tactical", meta = (ClampMin = "0", ClampMax = "100", UIMin = "0", UIMax = "100"))
+    int32 Creativity = 50;
 };
 
 USTRUCT(BlueprintType)

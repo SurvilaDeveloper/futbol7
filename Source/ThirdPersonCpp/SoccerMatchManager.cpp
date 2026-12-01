@@ -27620,9 +27620,7 @@ namespace
 		const float DesiredSpeed = FMath::Max(0.0f, Movement->GetMaxSpeed() * Input.Size2D());
 		const float InitialSpeed = FMath::Clamp(FVector::DotProduct(Human->GetVelocity(), RunDirection), 0.0f, DesiredSpeed);
 		const float Acceleration = FMath::Max(1.0f, Movement->MaxAcceleration);
-		const float AccelerationTime = FMath::Min(Time, (DesiredSpeed - InitialSpeed) / Acceleration);
-		return InitialSpeed * AccelerationTime + 0.5f * Acceleration * FMath::Square(AccelerationTime) +
-			DesiredSpeed * (Time - AccelerationTime);
+		return SoccerPassShared::PredictAcceleratingRunDistance(InitialSpeed, DesiredSpeed, Acceleration, Time);
 	}
 
 	float RequestedPassContinuity(const AThirdPersonCppCharacter* Human, const FVector& RunDirection,
@@ -27632,15 +27630,9 @@ namespace
 		{
 			return 1.0f;
 		}
-		FVector Offset = Location - Human->GetActorLocation();
-		Offset.Z = 0.0f;
-		const float Along = FVector::DotProduct(Offset, RunDirection);
 		const float Expected = PredictRequestedPassRunDistance(Human, RunDirection, IntentSpeed, Time);
-		const float LongitudinalError = Along - Expected;
-		const float LateralError = (Offset - RunDirection * Along).Size2D();
-		// A ball behind the runner is worse than a slightly advanced ball.
-		const float Error = FMath::Abs(LongitudinalError) * (LongitudinalError < 0.0f ? 1.35f : 1.0f) + 1.20f * LateralError;
-		return 1.0f - FMath::Clamp(Error / FMath::Max(250.0f, IntentSpeed * 0.85f), 0.0f, 1.0f);
+		return SoccerPassShared::ScoreRunningContinuity(Human->GetActorLocation(), RunDirection,
+			IntentSpeed, Expected, Location);
 	}
 }
 
@@ -28131,7 +28123,7 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 			// Ignore the launch origin itself; the existing physical kick contact checks still apply.
 			if (FVector::Dist2D(BallOrigin, Sample.Location) < 100.0f) continue;
 			const float OpponentArrival = GetEarliestOpponentArrivalTimeToLocation(Team, Sample.Location);
-			const float Margin = FMath::Clamp(OpponentArrival - BallTime, -10.0f, 2.0f);
+			const float Margin = SoccerPassShared::OpponentArrivalMargin(OpponentArrival, BallTime);
 			PathMargin = FMath::Min(PathMargin, Margin);
 			if (Margin < -OpponentTolerance)
 			{
@@ -28150,18 +28142,17 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 			if (DistanceToAim > ReceptionRadius || !RespectsRun(Sample.Location)) continue;
 			if (!bSpace && FVector::Dist2D(HumanLocation, Sample.Location) > 150.0f) continue;
 			const float ReceiverArrival = RequestingHuman->EstimateArrivalTimeToLocation(Sample.Location);
-			if (!FMath::IsFinite(ReceiverArrival) || ReceiverArrival > Horizon) continue;
-			const float ReceptionTime = Sample.bBallStopped ? FMath::Max(BallTime, ReceiverArrival) : BallTime;
-			if (!Sample.bBallStopped && ReceiverArrival > BallTime + ReceiverTolerance) continue;
-			const float ReceptionMargin = FMath::Clamp(OpponentArrival - FMath::Max(ReceptionTime, ReceiverArrival), -10.0f, 2.0f);
-			if (ReceptionMargin < -OpponentTolerance) continue;
+			SoccerPassShared::FReceptionTiming Timing;
+			if (!SoccerPassShared::EvaluateReceptionTiming(BallTime, ReceiverArrival, OpponentArrival,
+				Sample.bBallStopped, Horizon, ReceiverTolerance, OpponentTolerance, PathMargin, Timing)) continue;
+			const float ReceptionTime = Timing.ReceptionTime;
 			const float Continuity = RequestedPassContinuity(RequestingHuman, RunDirection, OutSelection.IntentSpeed, Sample.Location, ReceptionTime);
 			const float Safety = Candidate.Safety;
-			const float EffectiveMargin = FMath::Min(PathMargin, ReceptionMargin);
+			const float EffectiveMargin = Timing.EffectiveMargin;
 			const float AimProximity = 1.0f - FMath::Clamp(FVector::Dist2D(Candidate.Target, Sample.Location) / ReceptionRadius, 0.0f, 1.0f);
 			const float TacticalAlignment = bSpace ? FVector::DotProduct((Sample.Location - HumanLocation).GetSafeNormal2D(), SearchDirection) : 1.0f;
-			const float Score = Safety + ContinuityWeight * Continuity + 0.15f * FMath::Clamp(EffectiveMargin, -0.5f, 1.0f) +
-				0.08f * AimProximity + 0.08f * TacticalAlignment - 0.03f * ReceptionTime;
+			const float Score = SoccerPassShared::ScorePassReception(Safety, ContinuityWeight, Continuity,
+				EffectiveMargin, AimProximity, TacticalAlignment, ReceptionTime);
 			bCandidateValid = true; // physical viability, independent of tactical quality
 			if (bSpace && Continuity < MinimumContinuity) ++OutSelection.LowContinuitySamples;
 			if (EffectiveMargin < 0.0f) ++OutSelection.NegativeMarginSamples;
