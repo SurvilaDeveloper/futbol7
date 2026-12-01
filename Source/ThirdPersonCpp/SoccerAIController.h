@@ -2173,7 +2173,7 @@ private:
 		FVector& OutTargetLocation,
 		ESoccerAttackPassType& OutPassType,
 		float& OutPassScore,
-		float& OutHorizontalSpeed
+		float& OutHorizontalSpeed, bool* OutAerial = nullptr
 	) const;
 
 	void ClearFilteredDefenseMoveRequest();

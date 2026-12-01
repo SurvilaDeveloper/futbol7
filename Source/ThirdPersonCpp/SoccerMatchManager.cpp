@@ -26546,9 +26546,10 @@ float ASoccerMatchManager::ScoreAttackPassOption(
 	const ASoccerAICharacter* BallCarrier,
 	const ASoccerCharacterBase* Receiver,
 	const FVector& PassTargetLocation,
-	ESoccerAttackPassType PassType
+	ESoccerAttackPassType PassType, bool* OutLaneBlocked
 ) const
 {
+	if (OutLaneBlocked) *OutLaneBlocked = false;
 	if (!IsValid(BallCarrier) || !IsValid(Receiver))
 	{
 		return -TNumericLimits<float>::Max();
@@ -26674,6 +26675,7 @@ float ASoccerMatchManager::ScoreAttackPassOption(
 			AttackDecisionPassLaneHalfWidth
 		);
 
+	if (OutLaneBlocked) *OutLaneBlocked = bLaneBlocked;
 	if (bLaneBlocked)
 	{
 		Score -= 520.0f;
@@ -27070,13 +27072,13 @@ void ASoccerMatchManager::ClearActiveRestartExecutionReceiver()
 	bActiveRestartExecutionReceiverIsHuman = false;
 }
 
-// PasesBots3: autonomous open-play ground passes from a carrier with possession.
+// PasesBots4: autonomous open-play ground and aerial passes from a carrier with possession.
 // Individual intelligence belongs to the AI carrier, not the receiving player.
 // The profile limits perceived opportunities; legality and physics stay common.
 bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 	const ASoccerAICharacter* BallCarrier, ASoccerCharacterBase*& OutReceiver,
 	FVector& OutTargetLocation, ESoccerAttackPassType& OutPassType, float& OutScore,
-	bool bUsePossessionRetentionThreshold) const
+	bool bUsePossessionRetentionThreshold, bool* OutAerial) const
 {
 	const ASoccerAIController* Controller = Cast<ASoccerAIController>(BallCarrier->GetController());
 	if (!IsValid(Controller) || !IsValid(SoccerBall) || !GetWorld()) return false;
@@ -27126,6 +27128,11 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 		bEnableAttackPassProfileIntelligence, AttackPassSpatialTrajectoryBudget, Vision, Creativity,
 		Anticipation, Decision, Composure, Pressure, AttackPassProfileMinimumBudgetFraction,
 		AttackPassProfilePressureSearchPenalty, AttackPassProfilePerceptionPenalty);
+	const bool bUseAerial = OutAerial && bEnableAttackPassAerialPrediction && AttackPassAerialBudgetFraction > 0.0f;
+	float AirSpeed = 0.0f, AirMinTime = 0.0f, AirMaxTime = 0.0f;
+	GetAttackPassAerialKickSettings(AirSpeed, AirMinTime, AirMaxTime);
+	const float AirHeight = FMath::Clamp(AttackPassAerialArrivalHeight, 100.0f, 260.0f);
+	const float AirMinMargin = FMath::Max(MinMargin, FMath::Clamp(AttackPassAerialMinOpponentMargin, 0.0f, 0.5f));
 	struct FSpatialCandidate
 	{
 		ASoccerCharacterBase* Receiver = nullptr;
@@ -27142,9 +27149,11 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 		float KickSpeed = 0.0f;
 		float MinTravel = 0.0f;
 		float MaxTravel = 0.0f;
+		bool bAerial = false;
+		float ReceiverAbility = 1.0f;
 	};
 	TArray<FSpatialCandidate> Candidates;
-	int32 Generated = 0;
+	int32 Generated = 0, AirGenerated = 0;
 	const ESoccerAttackPassType Types[] = { ESoccerAttackPassType::ForwardSpace,
 		ESoccerAttackPassType::ToFeet, ESoccerAttackPassType::RetentionSpace };
 	const int32 TypeCount = bUsePossessionRetentionThreshold ? 3 : 2;
@@ -27164,6 +27173,10 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 		const bool bRunning = Speed >= FMath::Max(1.0f, AttackPassForwardRunMinSpeed);
 		const FVector RunDirection = bRunning ? Velocity.GetSafeNormal2D() : FVector::ZeroVector;
 		const ASoccerAICharacter* ReceiverAI = Cast<ASoccerAICharacter>(Receiver);
+		// The user's tactical reading is not limited by the profile when receiving.
+		const float AirAbility = SoccerPassShared::ScoreAerialReceiverAbility(
+			Receiver->GetPlayerProfileAerialAbilityAlpha(), Receiver->GetPlayerProfileBallControlAlpha(),
+			Receiver->IsPlayerControlled() ? 0.5f : Receiver->GetPlayerProfileAnticipationAlpha());
 		const ESoccerAIOrder Order = ReceiverAI ? GetAIOrderForCharacter(ReceiverAI) : ESoccerAIOrder::MaintainTeamShape;
 		const bool bForwardOrder = Order == ESoccerAIOrder::AttackRunIntoSpace || Order == ESoccerAIOrder::AttackWideSupport;
 		const UCharacterMovementComponent* Movement = Receiver->GetCharacterMovement();
@@ -27202,23 +27215,39 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 				Seen.Add(Target);
 				++Generated;
 				if (FVector::Dist2D(BallOrigin, Target) <= KINDA_SMALL_NUMBER || Target.IsNearlyZero()) return;
-				const float Tactical = ScoreAttackPassOption(BallCarrier, Receiver, Target, Type);
+				bool bLaneBlocked = false;
+				const float Tactical = ScoreAttackPassOption(BallCarrier, Receiver, Target, Type, &bLaneBlocked);
 				if (Tactical <= -TNumericLimits<float>::Max() * 0.5f) return;
-				// Retain the existing stricter static lane rule for retention passes.
-				if (Type == ESoccerAttackPassType::RetentionSpace && IsOpponentBlockingLaneBetweenLocations(
-					Team, BallCarrier->GetActorLocation(), Target, AttackDecisionPassLaneHalfWidth)) return;
-				FSpatialCandidate C;
-				C.Receiver = Receiver; C.Type = Type; C.Target = Target;
-				C.RunDirection = RunDirection; C.RunSpeed = Speed; C.DesiredSpeed = DesiredSpeed;
-				C.Acceleration = Acceleration; C.GroundZ = GroundZ; C.TacticalScore = Tactical;
-				C.MinTravel = MinTravel; C.MaxTravel = MaxTravel;
-				BallCarrier->EstimateOpenPlayKickPreparation(Target, RequestedSpeed, C.Contact, C.KickSpeed);
-				float NominalTime = 0.0f;
-				if (!SoccerBall->EstimateTargetKickTravelTime(Target, C.KickSpeed, MinTravel, MaxTravel, false, NominalTime)) return;
-				const float RunDistance = SoccerPassShared::PredictAcceleratingRunDistance(Speed, DesiredSpeed, Acceleration, C.Contact + NominalTime);
-				const float Continuity = SoccerPassShared::ScoreRunningContinuity(ReceiverLocation, RunDirection, DesiredSpeed, RunDistance, Target);
-				C.Rank = Tactical + (bRunning ? Weight * Policy.ContinuityWeight * (Continuity - 0.5f) : 0.0f) - PerceptionCost;
-				Candidates.Add(C);
+				// One geometry/tactical evaluation for both launch modes. An aerial pass
+				// may clear a blocked lane, but must prove it in the physical preview.
+				auto AddMode = [&](bool bAir)
+				{
+					FSpatialCandidate C;
+					C.Receiver = Receiver; C.Type = Type; C.Target = Target; C.bAerial = bAir;
+					C.RunDirection = RunDirection; C.RunSpeed = Speed; C.DesiredSpeed = DesiredSpeed;
+					C.Acceleration = Acceleration; C.GroundZ = GroundZ; C.TacticalScore = Tactical;
+					C.MinTravel = bAir ? AirMinTime : MinTravel; C.MaxTravel = bAir ? AirMaxTime : MaxTravel;
+					if (bAir)
+					{
+						C.Target.Z = GroundZ + AirHeight;
+						C.ReceiverAbility = AirAbility;
+						C.TacticalScore += (bLaneBlocked ? 520.0f : 0.0f) - FMath::Max(0.0f, AttackPassAerialBasePenalty)
+							- FMath::Max(0.0f, AttackPassAerialReceiverPenalty) * (1.0f - AirAbility);
+					}
+					BallCarrier->EstimateOpenPlayKickPreparation(C.Target, bAir ? AirSpeed : RequestedSpeed, C.Contact, C.KickSpeed);
+					float NominalTime = 0.0f;
+					if (!SoccerBall->EstimateTargetKickTravelTime(C.Target, C.KickSpeed, C.MinTravel, C.MaxTravel, bAir, NominalTime)) return;
+					const float RunDistance = SoccerPassShared::PredictAcceleratingRunDistance(Speed, DesiredSpeed, Acceleration, C.Contact + NominalTime);
+					const float Continuity = SoccerPassShared::ScoreRunningContinuity(ReceiverLocation, RunDirection, DesiredSpeed, RunDistance, C.Target);
+					C.Rank = C.TacticalScore + (bRunning ? Weight * Policy.ContinuityWeight * (Continuity - 0.5f) : 0.0f) - PerceptionCost;
+					Candidates.Add(C);
+				};
+				if (Type != ESoccerAttackPassType::RetentionSpace || !bLaneBlocked) AddMode(false);
+				if (bUseAerial && FVector::Dist2D(BallOrigin, Target) >= FMath::Max(100.0f, AttackPassAerialMinimumDistance))
+				{
+					++AirGenerated;
+					AddMode(true);
+				}
 			};
 			AddTarget(Seed);
 			if (Type == ESoccerAttackPassType::ToFeet)
@@ -27259,29 +27288,48 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 	}
 	Candidates.Sort([](const FSpatialCandidate& A, const FSpatialCandidate& B) { return A.Rank > B.Rank; });
 	const int32 Budget = FMath::Min(Candidates.Num(), Policy.Budget);
-	// Give each receiver's best option a chance before using the remaining budget
-	// on alternative spaces. This avoids simulating only one receiver's many aims.
+	TArray<int32> GroundIndices, AirIndices;
+	for (int32 I = 0; I < Candidates.Num(); ++I)
+	{
+		if (Candidates[I].bAerial) AirIndices.Add(I);
+		else GroundIndices.Add(I);
+	}
+	const int32 AirBudget = SoccerPassShared::GetAutonomousAerialPreviewBudget(Budget,
+		AttackPassAerialBudgetFraction, GroundIndices.Num(), AirIndices.Num());
+	const int32 GroundBudget = FMath::Min(GroundIndices.Num(), Budget - AirBudget);
 	TArray<int32> PreviewIndices;
-	TSet<ASoccerCharacterBase*> PreviewReceivers;
-	for (int32 I = 0; I < Candidates.Num() && PreviewIndices.Num() < Budget; ++I)
+	auto AppendShortlist = [&](const TArray<int32>& ModeIndices, int32 ModeBudget)
 	{
-		if (PreviewReceivers.Contains(Candidates[I].Receiver)) continue;
-		PreviewReceivers.Add(Candidates[I].Receiver);
-		PreviewIndices.Add(I);
-	}
-	// Reserve at most two of the remaining slots for different pass types; leave
-	// the rest for alternative aims, even when every teammate has two pass types.
-	const int32 TypeDiversityLimit = FMath::Min(Budget, PreviewIndices.Num() + FMath::Min(2, (Budget - PreviewIndices.Num()) / 2));
-	for (int32 I = 0; I < Candidates.Num() && PreviewIndices.Num() < TypeDiversityLimit; ++I)
-	{
-		bool bSameType = false;
-		for (int32 J : PreviewIndices)
-			if (Candidates[J].Receiver == Candidates[I].Receiver && Candidates[J].Type == Candidates[I].Type) { bSameType = true; break; }
-		if (!bSameType) PreviewIndices.Add(I);
-	}
-	for (int32 I = 0; I < Candidates.Num() && PreviewIndices.Num() < Budget; ++I)
-		if (!PreviewIndices.Contains(I)) PreviewIndices.Add(I);
-	int32 Valid = 0, Intercepted = 0, NoReception = 0;
+		TArray<int32> Selected;
+		TSet<ASoccerCharacterBase*> PreviewReceivers;
+		for (int32 I : ModeIndices)
+		{
+			if (Selected.Num() >= ModeBudget) break;
+			if (PreviewReceivers.Contains(Candidates[I].Receiver)) continue;
+			PreviewReceivers.Add(Candidates[I].Receiver);
+			Selected.Add(I);
+		}
+		const int32 TypeDiversityLimit = FMath::Min(ModeBudget, Selected.Num() + FMath::Min(2, (ModeBudget - Selected.Num()) / 2));
+		for (int32 I : ModeIndices)
+		{
+			if (Selected.Num() >= TypeDiversityLimit) break;
+			bool bSameType = false;
+			for (int32 J : Selected)
+				if (Candidates[J].Receiver == Candidates[I].Receiver && Candidates[J].Type == Candidates[I].Type) { bSameType = true; break; }
+			if (!bSameType) Selected.Add(I);
+		}
+		for (int32 I : ModeIndices)
+		{
+			if (Selected.Num() >= ModeBudget) break;
+			if (!Selected.Contains(I)) Selected.Add(I);
+		}
+		PreviewIndices.Append(Selected);
+	};
+	AppendShortlist(GroundIndices, GroundBudget);
+	AppendShortlist(AirIndices, AirBudget);
+	int32 Valid = 0, Intercepted = 0, NoReception = 0, GroundValid = 0, AirValid = 0;
+	bool bBestAerial = false;
+	float BestAirAbility = 0.0f, BestHeight = 0.0f;
 	float BestContinuity = 0.0f, BestMargin = 0.0f, BestBallTime = 0.0f, BestReceiverETA = 0.0f, BestReceiveTime = 0.0f, BestContact = 0.0f;
 	FVector BestReception = FVector::ZeroVector;
 	for (int32 I : PreviewIndices)
@@ -27289,7 +27337,7 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 		const FSpatialCandidate& C = Candidates[I];
 		TArray<FSoccerBallTrajectorySample> Samples;
 		if (C.Contact >= Horizon || !SoccerBall->BuildPredictedTargetKickTrajectory(C.Target, C.KickSpeed,
-			C.MinTravel, C.MaxTravel, false, Horizon - C.Contact, SampleInterval, Samples))
+			C.MinTravel, C.MaxTravel, C.bAerial, Horizon - C.Contact, SampleInterval, Samples))
 		{ ++NoReception; continue; }
 		const FVector ReceiverLocation = C.Receiver->GetActorLocation();
 		const bool bRunning = !C.RunDirection.IsNearlyZero();
@@ -27311,7 +27359,7 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 			PathMargin = FMath::Min(PathMargin, Margin);
 			if (Margin < MinMargin) { bIntercepted = true; break; }
 			const float DistanceToAim = FVector::Dist2D(C.Target, Sample.Location);
-			if (Height > 155.0f || DistanceToAim > Radius) continue;
+			if ((C.bAerial ? (Height < 82.0f || Sample.Velocity.Z > 30.0f || Sample.bBallStopped) : Height > 155.0f) || DistanceToAim > Radius) continue;
 			const FVector Offset = Sample.Location - ReceiverLocation;
 			const float Along = FVector::DotProduct(Offset, AttackDirection);
 			if (C.Type == ESoccerAttackPassType::ForwardSpace && (Along < 20.0f || Offset.Size2D() > MaxLead + 1.0f)) continue;
@@ -27319,8 +27367,9 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 			if (C.Type == ESoccerAttackPassType::ToFeet && !bRunning && Offset.Size2D() > 150.0f) continue;
 			const float ReceiverETA = C.Receiver->EstimateArrivalTimeToLocation(Sample.Location);
 			SoccerPassShared::FReceptionTiming Timing;
+			const float ModeTolerance = C.bAerial ? ReceiverTolerance * (0.5f + 0.5f * C.ReceiverAbility) : ReceiverTolerance;
 			if (!SoccerPassShared::EvaluateReceptionTiming(BallTime, ReceiverETA, OpponentArrival, Sample.bBallStopped,
-				Horizon, ReceiverTolerance, OpponentTolerance, PathMargin, Timing) || Timing.EffectiveMargin < MinMargin) continue;
+				Horizon, ModeTolerance, OpponentTolerance, PathMargin, Timing) || Timing.EffectiveMargin < (C.bAerial ? AirMinMargin : MinMargin)) continue;
 			const float RunDistance = SoccerPassShared::PredictAcceleratingRunDistance(C.RunSpeed, C.DesiredSpeed, C.Acceleration, Timing.ReceptionTime);
 			const float Continuity = SoccerPassShared::ScoreRunningContinuity(ReceiverLocation, C.RunDirection, C.DesiredSpeed, RunDistance, Sample.Location);
 			if (bRunning && C.Type == ESoccerAttackPassType::ForwardSpace && Continuity < MinimumContinuity) continue;
@@ -27335,15 +27384,22 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 			if (Score > OutScore)
 			{
 				OutScore = Score; OutReceiver = C.Receiver; OutTargetLocation = C.Target; OutPassType = C.Type;
+				bBestAerial = C.bAerial; BestAirAbility = C.ReceiverAbility; BestHeight = Height;
 				BestReception = Sample.Location; BestContinuity = Continuity; BestMargin = Timing.EffectiveMargin;
 				BestBallTime = Sample.TimeFromNow; BestReceiverETA = ReceiverETA; BestReceiveTime = Timing.ReceptionTime; BestContact = C.Contact;
 			}
 		}
-		if (bValid) ++Valid; else if (bIntercepted) ++Intercepted; else ++NoReception;
+		if (bValid) { ++Valid; if (C.bAerial) ++AirValid; else ++GroundValid; }
+		else if (bIntercepted) ++Intercepted; else ++NoReception;
 	}
+	if (OutAerial) *OutAerial = bBestAerial;
 	if (bLogAttackPassSpatialEvaluation)
 	{
 		const double ElapsedMs = (FPlatformTime::Seconds() - StartSeconds) * 1000.0;
+		UE_LOG(LogTemp, Log, TEXT("[BotPass4] SEARCH passer=%s airEnabled=%d groundGenerated=%d airGenerated=%d groundStatic=%d airStatic=%d budget=%d groundPredicted=%d airPredicted=%d groundValid=%d airValid=%d selected=%s receiverAbility=%.2f height=%.0f ms=%.2f"),
+			*BallCarrier->GetName(), bUseAerial ? 1 : 0, Generated, AirGenerated, GroundIndices.Num(), AirIndices.Num(),
+			Policy.Budget, GroundBudget, AirBudget, GroundValid, AirValid,
+			IsValid(OutReceiver) ? (bBestAerial ? TEXT("AEREO") : TEXT("NORMAL")) : TEXT("NONE"), BestAirAbility, BestHeight, ElapsedMs);
 		// Keep the original BotPass2 PLAN/NO_RECEPTION format for comparisons.
 		UE_LOG(LogTemp, Log, TEXT("[BotPass3] PROFILE passer=%s enabled=%d profile=%d vision=%.0f creativity=%.0f anticipation=%.0f decision=%.0f composure=%.0f pressure=%.2f focus=%.2f effectiveVision=%.2f budget=%d simulated=%d angles=%d halfAngle=%.1f distances=%d leadScale=%.2f qualityWeight=%.2f ms=%.2f"),
 			*BallCarrier->GetName(), bEnableAttackPassProfileIntelligence ? 1 : 0, BallCarrier->HasPlayerProfile() ? 1 : 0,
@@ -27356,13 +27412,13 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 		if (IsValid(OutReceiver))
 		{
 			UE_LOG(LogTemp, Log, TEXT("[BotPass2] PLAN passer=%s receiver=%s type=%s generated=%d static=%d predicted=%d valid=%d intercepted=%d noReception=%d target=%s receiveAt=%s continuity=%.2f margin=%.2f contact=%.2f ballTime=%.2f receiverETA=%.2f receiveTime=%.2f score=%.1f ms=%.2f"),
-				*BallCarrier->GetName(), *OutReceiver->GetName(), Type, Generated, Candidates.Num(), PreviewIndices.Num(), Valid, Intercepted, NoReception,
+				*BallCarrier->GetName(), *OutReceiver->GetName(), Type, Generated + AirGenerated, Candidates.Num(), PreviewIndices.Num(), Valid, Intercepted, NoReception,
 				*OutTargetLocation.ToCompactString(), *BestReception.ToCompactString(), BestContinuity, BestMargin, BestContact, BestBallTime, BestReceiverETA, BestReceiveTime, OutScore, ElapsedMs);
 		}
 		else
 		{
 			UE_LOG(LogTemp, Log, TEXT("[BotPass2] NO_RECEPTION passer=%s generated=%d static=%d predicted=%d valid=%d intercepted=%d noReception=%d ms=%.2f"),
-				*BallCarrier->GetName(), Generated, Candidates.Num(), PreviewIndices.Num(), Valid, Intercepted, NoReception, ElapsedMs);
+				*BallCarrier->GetName(), Generated + AirGenerated, Candidates.Num(), PreviewIndices.Num(), Valid, Intercepted, NoReception, ElapsedMs);
 		}
 	}
 	return IsValid(OutReceiver);
@@ -27375,9 +27431,10 @@ bool ASoccerMatchManager::FindBestAttackPassOption(
 	ESoccerAttackPassType& OutPassType,
 	float& OutScore,
 	bool bUsePossessionRetentionThreshold,
-	bool bRequireCurrentPossession
+	bool bRequireCurrentPossession, bool* OutAerial
 ) const
 {
+	if (OutAerial) *OutAerial = false;
 	OutReceiver = nullptr;
 	OutTargetLocation = FVector::ZeroVector;
 	OutPassType = ESoccerAttackPassType::ToFeet;
@@ -27411,7 +27468,7 @@ bool ASoccerMatchManager::FindBestAttackPassOption(
 	if (bUseSpatial)
 	{
 		if (!FindBestSpatialAttackPassOption(BallCarrier, OutReceiver, OutTargetLocation, OutPassType,
-			OutScore, bUsePossessionRetentionThreshold)) return false;
+			OutScore, bUsePossessionRetentionThreshold, OutAerial)) return false;
 	}
 	else
 	{

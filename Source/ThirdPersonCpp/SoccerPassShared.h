@@ -149,6 +149,24 @@ namespace SoccerPassShared
         return P;
     }
 
+    // PasesBots4: aerial previews replace, rather than add to, ground previews.
+    // Keep at least one ground slot when both modes exist and budget >= 2.
+    inline int32 GetAutonomousAerialPreviewBudget(int32 Budget, float Fraction, int32 GroundCount, int32 AirCount)
+    {
+        if (Budget <= 0 || AirCount <= 0 || Fraction <= 0.0f) return 0;
+        if (GroundCount <= 0) return FMath::Min(Budget, AirCount);
+        if (Budget == 1) return 0;
+        const int32 Reserved = FMath::Clamp(FMath::RoundToInt(Budget * FMath::Clamp(Fraction, 0.0f, 0.5f)), 1, Budget - 1);
+        return FMath::Min(AirCount, FMath::Max(Reserved, Budget - GroundCount));
+    }
+
+    inline float ScoreAerialReceiverAbility(float AerialAbility, float BallControl, float Anticipation)
+    {
+        return 0.50f * FMath::Clamp(AerialAbility, 0.0f, 1.0f) +
+            0.35f * FMath::Clamp(BallControl, 0.0f, 1.0f) +
+            0.15f * FMath::Clamp(Anticipation, 0.0f, 1.0f);
+    }
+
     // Original open-play pass-intent expiry criterion. Role, team, restart
     // and possession checks remain the responsibility of each game mode.
     inline bool IsPassTravelActive(float Elapsed, float Speed, float ReceiverDistance,

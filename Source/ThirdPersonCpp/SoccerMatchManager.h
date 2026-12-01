@@ -790,6 +790,13 @@ public:
 		return !bEnableAttackPassSpatialPrediction || bAllowAttackPassSpatialLegacyFallback ||
 			MatchPlayState != ESoccerMatchPlayState::Playing;
 	}
+	// Same settings are used in the preview and the actual aerial kick.
+	void GetAttackPassAerialKickSettings(float& OutSpeed, float& OutMinTime, float& OutMaxTime) const
+	{
+		OutSpeed = FMath::Max(100.0f, AttackPassAerialHorizontalSpeed);
+		OutMinTime = FMath::Max(0.05f, AttackPassAerialMinTravelTime);
+		OutMaxTime = FMath::Max(OutMinTime, AttackPassAerialMaxTravelTime);
+	}
 	bool IsAttackPassSpatialPredictionEnabled() const { return bEnableAttackPassSpatialPrediction; }
 	bool IsAttackPassSpatialLoggingEnabled() const { return bLogAttackPassSpatialEvaluation; }
 	float GetAttackPassSpatialRetryInterval() const { return FMath::Clamp(AttackPassSpatialRetryInterval, 0.0f, 1.0f); }
@@ -801,7 +808,8 @@ public:
 		ESoccerAttackPassType& OutPassType,
 		float& OutScore,
 		bool bUsePossessionRetentionThreshold = false,
-		bool bRequireCurrentPossession = true
+		bool bRequireCurrentPossession = true,
+		bool* OutAerial = nullptr
 	) const;
 
 	/*
@@ -1974,13 +1982,13 @@ bool IsPenaltyMatchStateActive() const;
 	bool FindBestSpatialAttackPassOption(
 		const ASoccerAICharacter* BallCarrier, ASoccerCharacterBase*& OutReceiver,
 		FVector& OutTargetLocation, ESoccerAttackPassType& OutPassType, float& OutScore,
-		bool bUsePossessionRetentionThreshold) const;
+		bool bUsePossessionRetentionThreshold, bool* OutAerial) const;
 
 	float ScoreAttackPassOption(
 		const ASoccerAICharacter* BallCarrier,
 		const ASoccerCharacterBase* Receiver,
 		const FVector& PassTargetLocation,
-		ESoccerAttackPassType PassType
+		ESoccerAttackPassType PassType, bool* OutLaneBlocked = nullptr
 	) const;
 
 	float GetEarliestOpponentArrivalTimeToLocation(
@@ -4017,6 +4025,38 @@ bool IsPenaltyMatchStateActive() const;
 	// Shortlist-only penalty for distant/less obvious receivers with low vision.
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Player Intelligence", meta = (ClampMin = "0.0"))
 		float AttackPassProfilePerceptionPenalty = 160.0f;
+
+	// PasesBots4: ground and air share the carrier's existing simulation budget.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial")
+		bool bEnableAttackPassAerialPrediction = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial", meta = (ClampMin = "0.0", ClampMax = "0.5"))
+		float AttackPassAerialBudgetFraction = 0.33333334f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial", meta = (ClampMin = "100.0"))
+		float AttackPassAerialMinimumDistance = 650.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial", meta = (ClampMin = "100.0"))
+		float AttackPassAerialHorizontalSpeed = 1800.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial", meta = (ClampMin = "0.05"))
+		float AttackPassAerialMinTravelTime = 0.75f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial", meta = (ClampMin = "0.05"))
+		float AttackPassAerialMaxTravelTime = 1.65f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial", meta = (ClampMin = "100.0", ClampMax = "260.0"))
+		float AttackPassAerialArrivalHeight = 205.0f;
+
+	// Prefer a simple ground pass when otherwise comparable.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial", meta = (ClampMin = "0.0"))
+		float AttackPassAerialBasePenalty = 100.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial", meta = (ClampMin = "0.0"))
+		float AttackPassAerialReceiverPenalty = 180.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial", meta = (ClampMin = "0.0", ClampMax = "0.5"))
+		float AttackPassAerialMinOpponentMargin = 0.10f;
 
 	// Maximum lead from receiver, independent of the legacy seed cap.
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")

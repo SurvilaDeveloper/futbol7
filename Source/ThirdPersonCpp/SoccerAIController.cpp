@@ -26013,9 +26013,10 @@ bool ASoccerAIController::TryBuildSmartAttackPassPlan(
 	FVector& OutTargetLocation,
 	ESoccerAttackPassType& OutPassType,
 	float& OutPassScore,
-	float& OutHorizontalSpeed
+	float& OutHorizontalSpeed, bool* OutAerial
 ) const
 {
+	if (OutAerial) *OutAerial = false;
 	OutReceiver = nullptr;
 	OutTargetLocation = FVector::ZeroVector;
 	OutPassType = ESoccerAttackPassType::ToFeet;
@@ -26040,7 +26041,7 @@ bool ASoccerAIController::TryBuildSmartAttackPassPlan(
 			OutPassType,
 			OutPassScore,
 			bUsePossessionRetentionThreshold,
-			bRequireCurrentPossession
+			bRequireCurrentPossession, OutAerial
 		);
 
 	if (!bFoundPass || !IsValid(OutReceiver) || OutTargetLocation.IsNearlyZero())
@@ -26069,7 +26070,8 @@ bool ASoccerAIController::TryBuildSmartAttackPassPlan(
 	}
 
     float MinTime = 0.f, MaxTime = 0.f;
-    GetSmartAttackPassKickSettings(OutPassType, OutHorizontalSpeed, MinTime, MaxTime);
+    if (OutAerial && *OutAerial) MatchManager->GetAttackPassAerialKickSettings(OutHorizontalSpeed, MinTime, MaxTime);
+    else GetSmartAttackPassKickSettings(OutPassType, OutHorizontalSpeed, MinTime, MaxTime);
 
 	return true;
 }
@@ -26096,6 +26098,7 @@ bool ASoccerAIController::TrySmartAttackPass(
 	ESoccerAttackPassType PassType = ESoccerAttackPassType::ToFeet;
 	float PassScore = 0.0f;
 	float PassHorizontalSpeed = 0.0f;
+	bool bAerial = false;
 
 	if (!TryBuildSmartAttackPassPlan(
 		SoccerCharacter,
@@ -26105,7 +26108,7 @@ bool ASoccerAIController::TrySmartAttackPass(
 		PassTargetLocation,
 		PassType,
 		PassScore,
-		PassHorizontalSpeed
+		PassHorizontalSpeed, &bAerial
 	))
 	{
 		if (bSpatial)
@@ -26122,12 +26125,22 @@ bool ASoccerAIController::TrySmartAttackPass(
 		return true;
 	}
 
-	SoccerCharacter->KickAIBallToTarget(
-		PassTargetLocation,
-		PassHorizontalSpeed,
-		SmartAttackPassMinTravelTime,
-		SmartAttackPassMaxTravelTime
-	);
+	if (bAerial)
+	{
+		float AirSpeed = 0.0f, AirMinTime = 0.0f, AirMaxTime = 0.0f;
+		MatchManager->GetAttackPassAerialKickSettings(AirSpeed, AirMinTime, AirMaxTime);
+		SoccerCharacter->KickAIBallToAirTarget(PassTargetLocation, AirSpeed, AirMinTime, AirMaxTime, false);
+	}
+	else
+	{
+		SoccerCharacter->KickAIBallToTarget(PassTargetLocation, PassHorizontalSpeed,
+			SmartAttackPassMinTravelTime, SmartAttackPassMaxTravelTime);
+	}
+	if (bSpatial && MatchManager->IsAttackPassSpatialLoggingEnabled())
+	{
+		UE_LOG(LogTemp, Log, TEXT("[BotPass4] ORDER passer=%s receiver=%s mode=%s score=%.1f target=%s"),
+			*SoccerCharacter->GetName(), *Receiver->GetName(), bAerial ? TEXT("AEREO") : TEXT("NORMAL"), PassScore, *PassTargetLocation.ToCompactString());
+	}
 
 	MatchManager->RegisterOpenPlayPassIntent(
 		SoccerCharacter,
@@ -26145,13 +26158,14 @@ bool ASoccerAIController::TrySmartAttackPass(
 	UE_LOG(
 		LogTemp,
 		Display,
-		TEXT("[AttackPass] type=%s receiver=%s score=%.1f target=(%.0f, %.0f) retentionUnlocked=%s"),
+		TEXT("[AttackPass] type=%s receiver=%s score=%.1f target=(%.0f, %.0f) retentionUnlocked=%s mode=%s"),
 		PassTypeLogText,
 		*Receiver->GetName(),
 		PassScore,
 		PassTargetLocation.X,
 		PassTargetLocation.Y,
-		bUsePossessionRetentionThreshold ? TEXT("YES") : TEXT("NO")
+		bUsePossessionRetentionThreshold ? TEXT("YES") : TEXT("NO"),
+		bAerial ? TEXT("AEREO") : TEXT("NORMAL")
 	);
 
 	if (GEngine)
