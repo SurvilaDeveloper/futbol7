@@ -783,6 +783,17 @@ public:
 		const ASoccerAICharacter* SoccerAICharacter
 	) const;
 
+	// PasesBots2: disable the legacy simple fallback while the predictive path is enabled,
+	// unless explicitly enabled for comparison in the editor.
+	bool ShouldAllowSimpleAttackPassFallback() const
+	{
+		return !bEnableAttackPassSpatialPrediction || bAllowAttackPassSpatialLegacyFallback ||
+			MatchPlayState != ESoccerMatchPlayState::Playing;
+	}
+	bool IsAttackPassSpatialPredictionEnabled() const { return bEnableAttackPassSpatialPrediction; }
+	bool IsAttackPassSpatialLoggingEnabled() const { return bLogAttackPassSpatialEvaluation; }
+	float GetAttackPassSpatialRetryInterval() const { return FMath::Clamp(AttackPassSpatialRetryInterval, 0.0f, 1.0f); }
+
 	bool FindBestAttackPassOption(
 		const ASoccerAICharacter* BallCarrier,
 		ASoccerCharacterBase*& OutReceiver,
@@ -1956,8 +1967,14 @@ bool IsPenaltyMatchStateActive() const;
 		const ASoccerCharacterBase* Receiver,
 		ESoccerAIOrder ReceiverOrder,
 		ESoccerAttackPassType PassType,
-		FVector& OutTargetLocation
+		FVector& OutTargetLocation,
+		bool bCheckForwardArrival = true
 	) const;
+
+	bool FindBestSpatialAttackPassOption(
+		const ASoccerAICharacter* BallCarrier, ASoccerCharacterBase*& OutReceiver,
+		FVector& OutTargetLocation, ESoccerAttackPassType& OutPassType, float& OutScore,
+		bool bUsePossessionRetentionThreshold) const;
 
 	float ScoreAttackPassOption(
 		const ASoccerAICharacter* BallCarrier,
@@ -3972,6 +3989,62 @@ bool IsPenaltyMatchStateActive() const;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Pass Type")
 		float AttackPassTargetFieldInset = 140.0f;
+
+	// Enable prediction for autonomous ground passes with confirmed possession.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		bool bEnableAttackPassSpatialPrediction = true;
+
+	// Opt in to the old simple pass when the predictive planner fails.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		bool bAllowAttackPassSpatialLegacyFallback = false;
+
+	// Total simulated trajectories per decision, across all receivers.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		int32 AttackPassSpatialTrajectoryBudget = 12;
+
+	// Maximum lead from receiver, independent of the legacy seed cap.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		float AttackPassSpatialMaxLeadDistance = 1500.0f;
+
+	// Angular spread of the alternative space targets, in degrees.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		float AttackPassSpatialCandidateHalfAngle = 35.0f;
+
+	// Maximum prediction time in seconds.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		float AttackPassSpatialPredictionHorizon = 3.5f;
+
+	// Trajectory sample interval in seconds.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		float AttackPassSpatialSampleInterval = 0.10f;
+
+	// Maximum horizontal distance of a reception sample from the aim.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		float AttackPassSpatialReceptionRadius = 300.0f;
+
+	// Scale of the shared reception quality on the legacy tactical score.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		float AttackPassSpatialQualityWeight = 300.0f;
+
+	// Minimum sustained-run continuity for a moving forward-space receiver.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		float AttackPassSpatialMinForwardContinuity = 0.35f;
+
+	// Receiver may arrive this many seconds after a moving sample.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		float AttackPassSpatialReceiverTolerance = 0.20f;
+
+	// Required temporal margin over opponents, in seconds.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		float AttackPassSpatialMinOpponentMargin = 0.0f;
+
+	// Minimum interval after a failed smart-pass attempt by the same bot and retention mode.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		float AttackPassSpatialRetryInterval = 0.18f;
+
+	// Log predictive plan and rejection (not proof of an executed pass).
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+		bool bLogAttackPassSpatialEvaluation = true;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision")
 		float AttackDecisionPassTargetOpponentRadius = 650.0f;

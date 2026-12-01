@@ -2156,6 +2156,10 @@ private:
 		ESoccerAIOrder CurrentOrder
 	);
 
+	// Only throttle rejected predictive plans; successful plans are never cached.
+	float LastFailedSpatialAttackPassTime = -1000.0f;
+	bool bLastFailedSpatialAttackPassRetention = false;
+
 	bool TrySmartAttackPass(
 		ASoccerAICharacter* SoccerCharacter,
 		bool bUsePossessionRetentionThreshold = false

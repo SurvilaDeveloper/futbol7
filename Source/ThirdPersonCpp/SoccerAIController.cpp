@@ -19182,6 +19182,10 @@ bool ASoccerAIController::TryExecuteZoneBasedPossessionDecision(
 		// Fallback temporal.
 		// M�s adelante, cuando el pase inteligente est� bien ajustado,
 		// probablemente podamos eliminar este fallback.
+		if (IsValid(MatchManager) && !MatchManager->ShouldAllowSimpleAttackPassFallback())
+		{
+			return false; // do not bypass a rejected predictive reception with the blind simple pass
+		}
 		return TryPassToTeammateIfReady(SoccerCharacter);
 	};
 
@@ -26055,6 +26059,12 @@ bool ASoccerAIController::TryBuildSmartAttackPassPlan(
 		OutPassScore < ProfileRequiredPassScore
 	)
 	{
+		if (bRequireCurrentPossession && MatchManager->IsAttackPassSpatialPredictionEnabled() &&
+			MatchManager->IsAttackPassSpatialLoggingEnabled() && MatchManager->GetMatchPlayState() == ESoccerMatchPlayState::Playing)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[BotPass2] REJECT_PROFILE_SCORE passer=%s score=%.1f required=%.1f"),
+				*SoccerCharacter->GetName(), OutPassScore, ProfileRequiredPassScore);
+		}
 		return false;
 	}
 
@@ -26074,6 +26084,13 @@ bool ASoccerAIController::TrySmartAttackPass(
 		return false;
 	}
 
+	const bool bSpatial = IsValid(MatchManager) && MatchManager->IsAttackPassSpatialPredictionEnabled() &&
+		MatchManager->GetMatchPlayState() == ESoccerMatchPlayState::Playing && GetWorld() != nullptr;
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+	if (bSpatial && bLastFailedSpatialAttackPassRetention == bUsePossessionRetentionThreshold &&
+		Now >= LastFailedSpatialAttackPassTime &&
+		Now - LastFailedSpatialAttackPassTime < MatchManager->GetAttackPassSpatialRetryInterval()) return false;
+
 	ASoccerCharacterBase* Receiver = nullptr;
 	FVector PassTargetLocation = FVector::ZeroVector;
 	ESoccerAttackPassType PassType = ESoccerAttackPassType::ToFeet;
@@ -26091,8 +26108,14 @@ bool ASoccerAIController::TrySmartAttackPass(
 		PassHorizontalSpeed
 	))
 	{
+		if (bSpatial)
+		{
+			LastFailedSpatialAttackPassTime = Now;
+			bLastFailedSpatialAttackPassRetention = bUsePossessionRetentionThreshold;
+		}
 		return false;
 	}
+	LastFailedSpatialAttackPassTime = -1000.0f;
 
 	if (!TryRegisterAIKickTouchForRules(SoccerCharacter))
 	{
