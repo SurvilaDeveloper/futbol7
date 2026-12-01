@@ -920,6 +920,7 @@ void ASoccerMatchManager::EndPlay(
 	const EEndPlayReason::Type EndPlayReason
 )
 {
+	FinishHumanRequestedPassTrace(TEXT("END_PLAY"));
 	GetWorldTimerManager().ClearTimer(GoalReplayStartTimerHandle);
 	ShutdownInstantReplayRecorder();
 
@@ -953,9 +954,15 @@ void ASoccerMatchManager::Tick(float DeltaTime)
     Super::Tick(DeltaTime);
     // 5M: the controller intentionally freezes gameplay during session pause/abort.
     // Do NOT change the existing referee/formation pauses.
-    if (bMatchAborted5M || bSessionPaused5M) return;
+    if (bMatchAborted5M)
+    {
+        FinishHumanRequestedPassTrace(TEXT("MATCH_ABORTED"));
+        return;
+    }
+    if (bSessionPaused5M) return;
 
 	// Human pass requests are independent from the tactical match-state cadence.
+	UpdateHumanRequestedPassTrace();
 	UpdateHumanPassRequestState();
 
 	// Formation and individual-marking debug are independent diagnostic layers.
@@ -5535,6 +5542,11 @@ bool ASoccerMatchManager::RegisterControlledBallPossession(
 		NewPossessingCharacter->GetTeam()
 	);
     TrackControlledPossession5H(NewPossessingCharacter);
+	if (HumanRequestedPassTrace.Id && HumanRequestedPassTrace.FirstTouchTime >= 0.0f &&
+		HumanRequestedPassTrace.Human.Get() == NewPossessingCharacter)
+	{
+		FinishHumanRequestedPassTrace(TEXT("HUMAN_CONTROL"), true);
+	}
 
 	ClearFreeBallChaserMemory();
 
@@ -22482,9 +22494,11 @@ bool ASoccerMatchManager::RegisterPassiveBallDeflection(
 		TryHandlePendingOffsideTouch(DeflectingCharacter)
 		)
 	{
+		ObserveHumanRequestedPassTouch(DeflectingCharacter, false, true);
 		return true;
 	}
 
+	ObserveHumanRequestedPassTouch(DeflectingCharacter, false, false);
 	bHasLastTouchTeam = true;
 	LastTouchTeam = DeflectingCharacter->GetTeam();
 	LastTouchCharacter = DeflectingCharacter;
@@ -22788,8 +22802,10 @@ bool ASoccerMatchManager::TryRegisterIntentionalBallTouch(
 
 	if (TryHandlePendingOffsideTouch(TouchingCharacter))
 	{
+		ObserveHumanRequestedPassTouch(TouchingCharacter, true, true);
 		return false;
 	}
+	ObserveHumanRequestedPassTouch(TouchingCharacter, true, false);
 
     // A legal deliberate first contact ends the registered pass exactly once.
     // Opponent contact counts as an interception (even when the ball remains
@@ -27197,6 +27213,136 @@ bool ASoccerMatchManager::FindBestAttackPassOption(
 	return IsValid(OutReceiver) && OutScore >= RequiredScore;
 }
 
+void ASoccerMatchManager::BeginHumanRequestedPassTrace(ASoccerAICharacter* Passer,
+	AThirdPersonCppCharacter* Human, const FHumanRequestedPassSelection& Selection, bool bAerial)
+{
+	FinishHumanRequestedPassTrace(TEXT("SUPERSEDED"));
+	if (!bLogHumanPassRequestResults || !GetWorld() || !IsValid(Passer) || !IsValid(Human)) return;
+	HumanRequestedPassTrace = FHumanRequestedPassTrace();
+	FHumanRequestedPassTrace& Trace = HumanRequestedPassTrace;
+	Trace.Id = ++NextHumanRequestedPassTraceId;
+	Trace.Passer = Passer;
+	Trace.Human = Human;
+	Trace.Prediction = Selection;
+	Trace.bAerial = bAerial;
+	Trace.DecisionTime = GetWorld()->GetTimeSeconds();
+	Trace.PreviousSpeed = Human->GetVelocity().Size2D();
+	UE_LOG(LogTemp, Log, TEXT("[HumanPassResult] Id=%d PLAN Type=%s Intent=%s PredContinuity=%.2f PredReceiveTime=%.2f PredReceiveAt=%s"),
+		Trace.Id, bAerial ? TEXT("AEREO") : TEXT("TERRESTRE"), *Selection.Intent, Selection.Continuity,
+		Selection.ReceptionTime, *Selection.Reception.ToCompactString());
+}
+
+void ASoccerMatchManager::NotifyHumanRequestedPassKick(ASoccerAICharacter* Passer, ASoccerBall* Ball,
+	const FVector& PlannedTarget, bool bAerial)
+{
+	FHumanRequestedPassTrace& Trace = HumanRequestedPassTrace;
+	if (!Trace.Id || Trace.KickTime >= 0.0f || Trace.Passer.Get() != Passer || Ball != SoccerBall ||
+		Trace.bAerial != bAerial || !Trace.Human.IsValid() || !GetWorld() ||
+		!Trace.Prediction.Target.Equals(PlannedTarget, 1.0f)) return;
+	Trace.KickTime = GetWorld()->GetTimeSeconds();
+	Trace.SpeedAtKick = Trace.Human->GetVelocity().Size2D();
+	Trace.PreviousSpeed = Trace.SpeedAtKick;
+	Trace.MinimumSpeed = Trace.SpeedAtKick;
+	UE_LOG(LogTemp, Log, TEXT("[HumanPassResult] Id=%d KICK ActualContact=%.3f PredContact=%.3f HumanSpeed=%.0f BallSpeedXY=%.0f"),
+		Trace.Id, Trace.KickTime - Trace.DecisionTime, Trace.Prediction.ContactDelay, Trace.SpeedAtKick,
+		Ball->GetBallPhysicsVelocity().Size2D());
+}
+
+void ASoccerMatchManager::ObserveHumanRequestedPassTouch(ASoccerCharacterBase* Character,
+	bool bIntentional, bool bOffside)
+{
+	FHumanRequestedPassTrace& Trace = HumanRequestedPassTrace;
+	if (!Trace.Id || !IsValid(Character) || !Trace.Human.IsValid() || !GetWorld()) return;
+	if (bOffside)
+	{
+		FinishHumanRequestedPassTrace(TEXT("OFFSIDE"));
+		return;
+	}
+	if (Trace.KickTime < 0.0f)
+	{
+		FinishHumanRequestedPassTrace(TEXT("TOUCH_BEFORE_KICK"));
+		return;
+	}
+	if (Character != Trace.Human.Get())
+	{
+		const bool bSameTeam = Character->GetTeam() == Trace.Human->GetTeam();
+		FinishHumanRequestedPassTrace(Trace.FirstTouchTime >= 0.0f ? TEXT("OTHER_TOUCH_AFTER_HUMAN") :
+			(Character == Trace.Passer.Get() ? TEXT("PASSER_RETOUCH") :
+			(bSameTeam ? TEXT("OTHER_TEAMMATE_TOUCH") : TEXT("OPPONENT_TOUCH"))));
+		return;
+	}
+	if (Trace.FirstTouchTime >= 0.0f) return;
+	Trace.FirstTouchTime = GetWorld()->GetTimeSeconds();
+	Trace.bIntentionalTouch = bIntentional;
+	Trace.SpeedBeforeTouch = Trace.PreviousSpeed;
+	Trace.SpeedAtTouch = Trace.Human->GetVelocity().Size2D();
+	Trace.MinimumSpeed = FMath::Min(Trace.MinimumSpeed, Trace.SpeedAtTouch);
+	Trace.TouchBallLocation = IsValid(SoccerBall) ? SoccerBall->GetActorLocation() : Character->GetActorLocation();
+	UE_LOG(LogTemp, Log, TEXT("[HumanPassResult] Id=%d HUMAN_TOUCH Kind=%s DecisionToTouch=%.3f KickToTouch=%.3f SpeedBefore=%.0f SpeedAt=%.0f ActualAt=%s"),
+		Trace.Id, bIntentional ? TEXT("INTENTIONAL") : TEXT("PASSIVE"), Trace.FirstTouchTime - Trace.DecisionTime,
+		Trace.FirstTouchTime - Trace.KickTime, Trace.SpeedBeforeTouch, Trace.SpeedAtTouch, *Trace.TouchBallLocation.ToCompactString());
+}
+
+void ASoccerMatchManager::UpdateHumanRequestedPassTrace()
+{
+	FHumanRequestedPassTrace& Trace = HumanRequestedPassTrace;
+	if (!Trace.Id) return;
+	if (!bLogHumanPassRequestResults) { Trace = FHumanRequestedPassTrace(); return; }
+	if (!Trace.Human.IsValid() || !Trace.Passer.IsValid() || !IsValid(SoccerBall) || !GetWorld())
+	{
+		FinishHumanRequestedPassTrace(TEXT("INVALID_ACTOR"));
+		return;
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (MatchPlayState != ESoccerMatchPlayState::Playing || IsRestartContextActive() ||
+		IsBallOutOfPlayDelayActive() || !IsMatchPeriodGameplayActive())
+	{
+		FinishHumanRequestedPassTrace(TEXT("PLAY_INTERRUPTED"));
+		return;
+	}
+	if (Trace.KickTime < 0.0f)
+	{
+		if (!Trace.Passer->IsAIKickMontageActive() && Now - Trace.DecisionTime > 0.10f)
+			FinishHumanRequestedPassTrace(TEXT("KICK_NOT_OBSERVED"));
+		else if (Now - Trace.DecisionTime > FMath::Max(5.0f, Trace.Prediction.ContactDelay + 2.0f))
+			FinishHumanRequestedPassTrace(TEXT("KICK_TIMEOUT"));
+		return;
+	}
+	if (Trace.FirstTouchTime >= 0.0f)
+	{
+		if (Trace.Human->HasHumanLogicalBallControl()) FinishHumanRequestedPassTrace(TEXT("HUMAN_CONTROL"), true);
+		else if (Now - Trace.FirstTouchTime >= 0.50f) FinishHumanRequestedPassTrace(TEXT("HUMAN_TOUCH_NO_CONTROL"));
+		return;
+	}
+	if (Trace.Human->HasHumanLogicalBallControl())
+	{
+		// Do not invent a contact timestamp for a control transition that was not registered.
+		FinishHumanRequestedPassTrace(TEXT("HUMAN_CONTROL_NO_REGISTERED_TOUCH"), true);
+		return;
+	}
+	Trace.PreviousSpeed = Trace.Human->GetVelocity().Size2D();
+	Trace.MinimumSpeed = FMath::Min(Trace.MinimumSpeed, Trace.PreviousSpeed);
+	if (Now - Trace.KickTime > FMath::Clamp(HumanPassRequestPredictionHorizon, 0.5f, 5.0f) + 1.0f)
+		FinishHumanRequestedPassTrace(TEXT("NO_TOUCH_TIMEOUT"));
+}
+
+void ASoccerMatchManager::FinishHumanRequestedPassTrace(const TCHAR* Outcome, bool bControlled)
+{
+	FHumanRequestedPassTrace& Trace = HumanRequestedPassTrace;
+	if (!Trace.Id) return;
+	if (bLogHumanPassRequestResults)
+	{
+		const bool bTouched = Trace.FirstTouchTime >= 0.0f;
+		const float ActualTime = bTouched ? Trace.FirstTouchTime - Trace.DecisionTime : -1.0f;
+		const float ErrorXY = bTouched ? FVector::Dist2D(Trace.TouchBallLocation, Trace.Prediction.Reception) : -1.0f;
+		UE_LOG(LogTemp, Log, TEXT("[HumanPassResult] Id=%d END Outcome=%s HumanTouch=%d ControlConfirmed=%d PredTime=%.2f ActualTime=%.2f ErrorXY=%.0f SpeedKick=%.0f MinSpeed=%.0f SpeedTouch=%.0f"),
+			Trace.Id, Outcome, bTouched ? 1 : 0, bControlled ? 1 : 0, Trace.Prediction.ReceptionTime, ActualTime, ErrorXY,
+			Trace.KickTime >= 0.0f ? Trace.SpeedAtKick : -1.0f,
+			Trace.KickTime >= 0.0f ? Trace.MinimumSpeed : -1.0f, bTouched ? Trace.SpeedAtTouch : -1.0f);
+	}
+	Trace = FHumanRequestedPassTrace();
+}
+
 void ASoccerMatchManager::UpdateHumanPassRequestState()
 {
 	if (ActiveHumanPassRequestType == ESoccerHumanPassRequestType::None)
@@ -27831,6 +27977,11 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 	const float Angle = FMath::Clamp(HumanPassRequestCandidateHalfAngle, 0.0f, 60.0f);
 	const float MaxLead = FMath::Max(0.0f, HumanPassRequestMaximumLeadDistance);
 	const float ContinuityWeight = FMath::Clamp(HumanPassRequestContinuityWeight, 0.0f, 2.0f);
+	const float MinimumContinuity = FMath::Clamp(HumanPassRequestMinimumRunningContinuity, 0.0f, 1.0f);
+	const float DesiredContinuity = FMath::Clamp(HumanPassRequestDesiredRunningContinuity, MinimumContinuity, 1.0f);
+	const bool bPressureFallback = bSpace && bHumanPassRequestAllowPressureFallback &&
+		CountOpponentsAroundLocation(Team, Passer->GetActorLocation(),
+			FMath::Max(0.0f, HumanPassRequestPasserPressureRadius)) > 0;
 	const float ReceptionRadius = FMath::Clamp(HumanPassRequestReceptionSearchRadius, 50.0f, 500.0f);
 	const float ReceiverTolerance = FMath::Clamp(HumanPassRequestReceiverArrivalTolerance, 0.0f, 0.5f);
 	const float OpponentTolerance = FMath::Clamp(HumanPassRequestOpponentArrivalTolerance, 0.0f, 0.5f);
@@ -27898,7 +28049,7 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 	if (bSpace && BaseLead > KINDA_SMALL_NUMBER)
 	{
 		const float Angles[] = {0.0f, -0.5f * Angle, 0.5f * Angle, -Angle, Angle};
-		const float Scales[] = {1.0f, 0.75f, 0.50f};
+		const float Scales[] = {1.0f, 0.75f, 0.50f, 1.25f, 1.50f};
 		for (float OffsetAngle : Angles)
 		{
 			const FVector Direction = SearchDirection.RotateAngleAxis(OffsetAngle, FVector::UpVector).GetSafeNormal2D();
@@ -27916,10 +28067,42 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 		return false;
 	}
 	Candidates.Sort([](const FCandidate& A, const FCandidate& B) { return A.Rank > B.Rank; });
-	const int32 PreviewCount = FMath::Min(Candidates.Num(), FMath::Clamp(HumanPassRequestMaxTrajectoryCandidates, 1, 15));
+	const int32 InitialBudget = FMath::Min(Candidates.Num(), FMath::Clamp(HumanPassRequestMaxTrajectoryCandidates, 1, 25));
+	const int32 ExpandedBudget = FMath::Max(InitialBudget, FMath::Clamp(HumanPassRequestExpandedTrajectoryBudget, 1, 29));
+	const int32 RefinementLimit = FMath::Clamp(HumanPassRequestMaxPhysicalRefinements, 0, 4);
+	TArray<FVector> PhysicalSuggestions;
 	bool bFound = false;
-	for (int32 CandidateIndex = 0; CandidateIndex < PreviewCount; ++CandidateIndex)
+	int32 BestTier = -1;
+	// Use the existing nominal ranking for the first batch; only then spend more
+	// prediction work if none of those trajectories follows the sustained run well.
+	for (int32 CandidateIndex = 0; CandidateIndex < ExpandedBudget; ++CandidateIndex)
 	{
+		if (CandidateIndex == InitialBudget)
+		{
+			if (!bSpace || (bFound && !OutSelection.bEmergency && OutSelection.Continuity >= DesiredContinuity)) break;
+			// The first batch has measured playable flight times. Re-project the
+			// runner using those times rather than the capped nominal kick time.
+			const int32 OldCount = Candidates.Num();
+			for (const FVector& Suggestion : PhysicalSuggestions)
+			{
+				if (OutSelection.RefinedGenerated >= RefinementLimit) break;
+				const int32 Before = OutSelection.Generated;
+				AddCandidate(Suggestion);
+				OutSelection.RefinedGenerated += OutSelection.Generated - Before;
+			}
+			// Reserve the next previews for novel physical refinements, then resume
+			// the remaining nominal ranking. No candidate is simulated twice.
+			if (Candidates.Num() > OldCount)
+			{
+				TArray<FCandidate> Tail;
+				for (int32 I = OldCount; I < Candidates.Num(); ++I) Tail.Add(Candidates[I]);
+				Tail.Sort([](const FCandidate& A, const FCandidate& B) { return A.Rank > B.Rank; });
+				for (int32 I = InitialBudget; I < OldCount; ++I) Tail.Add(Candidates[I]);
+				Candidates.SetNum(InitialBudget);
+				Candidates.Append(Tail);
+			}
+		}
+		if (CandidateIndex >= Candidates.Num()) break;
 		const FCandidate& Candidate = Candidates[CandidateIndex];
 		++OutSelection.Predicted;
 		TArray<FSoccerBallTrajectorySample> Samples;
@@ -27933,6 +28116,8 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 		bool bCandidateValid = false;
 		bool bIntercepted = false;
 		float PathMargin = 2.0f;
+		float ClosestPlayableDistance = BIG_NUMBER;
+		float MeasuredTime = -1.0f;
 		for (const FSoccerBallTrajectorySample& Sample : Samples)
 		{
 			if (Sample.TimeFromNow <= KINDA_SMALL_NUMBER) continue;
@@ -27953,10 +28138,17 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 				bIntercepted = true;
 				break; // later samples cannot undo a previous interception
 			}
-			if (FVector::Dist2D(Candidate.Target, Sample.Location) > ReceptionRadius || !RespectsRun(Sample.Location)) continue;
-			if (!bSpace && FVector::Dist2D(HumanLocation, Sample.Location) > 150.0f) continue;
 			// For aerial requests require body/head height; do not silently turn them into a ground reception.
 			if (bAerial ? (Height < 82.0f || Sample.Velocity.Z > 30.0f) : Height > 155.0f) continue;
+			const float DistanceToAim = FVector::Dist2D(Candidate.Target, Sample.Location);
+			if (bSpace && CandidateIndex < InitialBudget && DistanceToAim <= 2.0f * ReceptionRadius &&
+				DistanceToAim < ClosestPlayableDistance)
+			{
+				ClosestPlayableDistance = DistanceToAim;
+				MeasuredTime = BallTime;
+			}
+			if (DistanceToAim > ReceptionRadius || !RespectsRun(Sample.Location)) continue;
+			if (!bSpace && FVector::Dist2D(HumanLocation, Sample.Location) > 150.0f) continue;
 			const float ReceiverArrival = RequestingHuman->EstimateArrivalTimeToLocation(Sample.Location);
 			if (!FMath::IsFinite(ReceiverArrival) || ReceiverArrival > Horizon) continue;
 			const float ReceptionTime = Sample.bBallStopped ? FMath::Max(BallTime, ReceiverArrival) : BallTime;
@@ -27970,10 +28162,21 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 			const float TacticalAlignment = bSpace ? FVector::DotProduct((Sample.Location - HumanLocation).GetSafeNormal2D(), SearchDirection) : 1.0f;
 			const float Score = Safety + ContinuityWeight * Continuity + 0.15f * FMath::Clamp(EffectiveMargin, -0.5f, 1.0f) +
 				0.08f * AimProximity + 0.08f * TacticalAlignment - 0.03f * ReceptionTime;
-			bCandidateValid = true;
-			if (!bFound || Score > OutSelection.Score)
+			bCandidateValid = true; // physical viability, independent of tactical quality
+			if (bSpace && Continuity < MinimumContinuity) ++OutSelection.LowContinuitySamples;
+			if (EffectiveMargin < 0.0f) ++OutSelection.NegativeMarginSamples;
+			// Keep stationary receptions unchanged. A running pass must normally
+			// preserve continuity and not concede the arrival race. Pressure allows
+			// a low-continuity escape, never a negative temporal margin.
+			const bool bRegular = !bSpace || (Continuity >= MinimumContinuity && EffectiveMargin >= 0.0f);
+			const bool bEmergency = !bRegular && bPressureFallback && EffectiveMargin >= 0.0f;
+			if (!bRegular && !bEmergency) continue;
+			const int32 Tier = bRegular ? (bSpace && Continuity >= DesiredContinuity ? 2 : 1) : 0;
+			if (!bFound || Tier > BestTier || (Tier == BestTier && Score > OutSelection.Score))
 			{
 				bFound = true;
+				BestTier = Tier;
+				OutSelection.bEmergency = bEmergency;
 				OutSelection.Target = Candidate.Target;
 				OutSelection.Reception = Sample.Location;
 				OutSelection.LeadDistance = FVector::Dist2D(HumanLocation, Candidate.Target);
@@ -27989,6 +28192,17 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 			// Keep looking for a better running encounter, but a rival after an already
 			// valid reception cannot retroactively invalidate that reception.
 		}
+		if (bSpace && CandidateIndex < InitialBudget && MeasuredTime > 0.0f && RefinementLimit > 0)
+		{
+			const float PhysicalLead = FMath::Min(MaxLead, PredictRequestedPassRunDistance(
+				RequestingHuman, RunDirection, OutSelection.IntentSpeed, MeasuredTime));
+			// A direct running projection and a projection in the candidate's safe direction.
+			// AddCandidate will recheck distance, direction, pitch, lane and duplicates.
+			PhysicalSuggestions.Add(ClampHumanRequestedPassTarget(HumanLocation + RunDirection * PhysicalLead,
+				RequestingHuman, RequestType));
+			PhysicalSuggestions.Add(ClampHumanRequestedPassTarget(HumanLocation +
+				(Candidate.Target - HumanLocation).GetSafeNormal2D() * PhysicalLead, RequestingHuman, RequestType));
+		}
 		if (bCandidateValid) ++OutSelection.Valid;
 		else if (bIntercepted) ++OutSelection.Intercepted;
 		else ++OutSelection.NoReception;
@@ -27998,8 +28212,15 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 		OutSelection.RejectReason.Reset();
 		return true;
 	}
-	OutSelection.RejectReason = OutSelection.Intercepted > 0 && OutSelection.NoReception == 0
-		? TEXT("los rivales alcanzarian la trayectoria antes de recibir") : TEXT("sin encuentro seguro previsto entre pelota y humano");
+	if (OutSelection.Valid > 0)
+	{
+		OutSelection.RejectReason = TEXT("sin recepcion al espacio con continuidad y margen suficientes");
+	}
+	else
+	{
+		OutSelection.RejectReason = OutSelection.Intercepted > 0 && OutSelection.NoReception == 0
+			? TEXT("los rivales alcanzarian la trayectoria antes de recibir") : TEXT("sin encuentro seguro previsto entre pelota y humano");
+	}
 	return false;
 }
 
@@ -28197,6 +28418,11 @@ bool ASoccerMatchManager::TryExecuteActiveHumanPassRequest(
 				Selection.Generated, Selection.StaticValid, Selection.Predicted, Selection.Valid, Selection.BlockedLanes,
 				Selection.Intercepted, Selection.NoReception, *Selection.RejectReason);
 		}
+		if (bLogHumanPassRequestIntent)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[HumanPassSearch3] Refined=%d LowContinuitySamples=%d NegativeMarginSamples=%d Rejected"),
+				Selection.RefinedGenerated, Selection.LowContinuitySamples, Selection.NegativeMarginSamples);
+		}
 		ShowHumanPassRequestDebugMessage(FString::Printf(TEXT("Pedido activo, esperando: %s"), *Selection.RejectReason), FColor::Orange);
 		return false;
 	}
@@ -28216,6 +28442,7 @@ bool ASoccerMatchManager::TryExecuteActiveHumanPassRequest(
 	StartAttackRunReleaseForTeam(Passer->GetTeam());
 
 	const bool bAerial = RequestType == ESoccerHumanPassRequestType::AerialHeader;
+	BeginHumanRequestedPassTrace(Passer, RequestingHuman, Selection, bAerial);
 	const float MinTravel = FMath::Max(0.05f, bAerial ? HumanPassRequestAerialMinTravelTime : HumanPassRequestNormalMinTravelTime);
 	const float MaxTravel = FMath::Max(MinTravel, bAerial ? HumanPassRequestAerialMaxTravelTime : HumanPassRequestNormalMaxTravelTime);
 	if (bAerial)
@@ -28266,6 +28493,9 @@ bool ASoccerMatchManager::TryExecuteActiveHumanPassRequest(
 			Selection.Valid, Selection.BlockedLanes, Selection.Intercepted, Selection.NoReception, Selection.ContactDelay,
 			Selection.BallTravelTime, Selection.ReceiverArrivalTime, Selection.ReceptionTime, Selection.OpponentMargin,
 			Selection.Continuity, Selection.Score);
+		UE_LOG(LogTemp, Log, TEXT("[HumanPassSearch3] Id=%d Refined=%d LowContinuitySamples=%d NegativeMarginSamples=%d Emergency=%d"),
+			HumanRequestedPassTrace.Id, Selection.RefinedGenerated, Selection.LowContinuitySamples,
+			Selection.NegativeMarginSamples, Selection.bEmergency ? 1 : 0);
 	}
 	ShowHumanPassRequestDebugMessage(
 		FString::Printf(TEXT("Pase %s: %s | seguridad %.2f"), PassTypeText, IntentText, SafetyScore),

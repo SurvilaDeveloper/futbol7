@@ -1498,6 +1498,20 @@ void ASoccerAICharacter::UpdateAIPossessedBallLocation()
 	);
 }
 
+namespace
+{
+	void ReportActualHumanRequestedPassKick(ASoccerAICharacter* Passer, ASoccerBall* Ball,
+		const FVector& PlannedTarget, bool bAerial, uint32 PreviousLaunchSerial)
+	{
+		if (!IsValid(Passer) || !IsValid(Ball) || !Passer->GetWorld() ||
+			Ball->GetTargetKickLaunchSerial() == PreviousLaunchSerial) return;
+		for (TActorIterator<ASoccerMatchManager> It(Passer->GetWorld()); It; ++It)
+		{
+			if (IsValid(*It)) (*It)->NotifyHumanRequestedPassKick(Passer, Ball, PlannedTarget, bAerial);
+		}
+	}
+}
+
 void ASoccerAICharacter::EstimateOpenPlayKickPreparation(
 	const FVector& TargetLocation, float RequestedSpeed,
 	float& OutContactDelay, float& OutNominalSpeed) const
@@ -1583,12 +1597,14 @@ void ASoccerAICharacter::KickAIBallToTarget(
 	ReleaseAIBall();
 
 	ASoccerRondoGameMode::Report(this, BallToKick, ERondoContact::Kick, BallToKick->GetActorLocation());
+	const uint32 PreviousLaunchSerial = BallToKick->GetTargetKickLaunchSerial();
 	BallToKick->KickToTarget(
 		ExecutedTarget,
 		ExecutedHorizontalSpeed,
 		MinTravelTime,
 		MaxTravelTime
 	);
+	ReportActualHumanRequestedPassKick(this, BallToKick, TargetLocation, false, PreviousLaunchSerial);
 }
 
 void ASoccerAICharacter::KickAIBallToAirTarget(
@@ -1651,12 +1667,14 @@ void ASoccerAICharacter::KickAIBallToAirTarget(
 	ReleaseAIBall();
 
 	ASoccerRondoGameMode::Report(this, BallToKick, ERondoContact::Kick, BallToKick->GetActorLocation());
+	const uint32 PreviousLaunchSerial = BallToKick->GetTargetKickLaunchSerial();
 	BallToKick->KickToAirTarget(
 		ExecutedTarget,
 		ExecutedHorizontalSpeed,
 		MinTravelTime,
 		MaxTravelTime
 	);
+	ReportActualHumanRequestedPassKick(this, BallToKick, TargetLocation, true, PreviousLaunchSerial);
     if (bRecordShotForStatistics5E)
     {
         if (UWorld* StatisticsWorld = GetWorld())
@@ -2531,6 +2549,7 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 	}
 
 	const FVector ContactLocation = BallToKick->GetActorLocation();
+	const uint32 PreviousLaunchSerial = BallToKick->GetTargetKickLaunchSerial();
 	if (bPendingAIKickForceGround6AN)
 	{
 		BallToKick->KickGroundToTarget(ExecutedKickTarget, ExecutedKickHorizontalSpeed);
@@ -2552,6 +2571,10 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 			PendingAIKickMinTravelTime,
 			PendingAIKickMaxTravelTime
 		);
+	}
+	if (!bPendingAIKickIsRestart && !bPendingAIKickIsAutoPass && !bPendingAIKickForceGround6AN)
+	{
+		ReportActualHumanRequestedPassKick(this, BallToKick, PendingAIKickTarget, bPendingAIKickUsesAirTarget, PreviousLaunchSerial);
 	}
 	if (ASoccerRondoGameMode::Find(this))
 	{

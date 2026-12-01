@@ -94,6 +94,30 @@ struct FHumanRequestedPassSelection
 	int32 BlockedLanes = 0;
 	int32 Intercepted = 0;
 	int32 NoReception = 0;
+	int32 RefinedGenerated = 0;
+	int32 LowContinuitySamples = 0;
+	int32 NegativeMarginSamples = 0;
+	bool bEmergency = false;
+};
+
+// Observational only: does not drive possession, kick timing or referee state.
+struct FHumanRequestedPassTrace
+{
+	int32 Id = 0;
+	TWeakObjectPtr<ASoccerAICharacter> Passer;
+	TWeakObjectPtr<AThirdPersonCppCharacter> Human;
+	FHumanRequestedPassSelection Prediction;
+	bool bAerial = false;
+	float DecisionTime = -1.0f;
+	float KickTime = -1.0f;
+	float FirstTouchTime = -1.0f;
+	float PreviousSpeed = 0.0f;
+	float SpeedAtKick = 0.0f;
+	float MinimumSpeed = BIG_NUMBER;
+	float SpeedBeforeTouch = 0.0f;
+	float SpeedAtTouch = 0.0f;
+	FVector TouchBallLocation = FVector::ZeroVector;
+	bool bIntentionalTouch = false;
 };
 
 enum class ESoccerVisualSubstitutionPhase : uint8
@@ -785,6 +809,10 @@ public:
 		ASoccerAICharacter* Passer
 	);
 
+	// Called by the actual immediate or montage kick path, never by a preview.
+	void NotifyHumanRequestedPassKick(ASoccerAICharacter* Passer, ASoccerBall* Ball,
+		const FVector& PlannedTarget, bool bAerial);
+
 	// During the initial request window, an unpressured teammate may keep carrying.
 	bool ShouldWaitForHumanPassRequestIntent(const ASoccerAICharacter* Passer) const;
 
@@ -1356,6 +1384,11 @@ bool IsPenaltyMatchStateActive() const;
 	FString GetOpponentCoachModeDisplayNameForMode(ESoccerOpponentCoachMode Mode) const;
 
 	void UpdateHumanPassRequestState();
+	void BeginHumanRequestedPassTrace(ASoccerAICharacter* Passer, AThirdPersonCppCharacter* Human,
+		const FHumanRequestedPassSelection& Selection, bool bAerial);
+	void UpdateHumanRequestedPassTrace();
+	void ObserveHumanRequestedPassTouch(ASoccerCharacterBase* Character, bool bIntentional, bool bOffside);
+	void FinishHumanRequestedPassTrace(const TCHAR* Outcome, bool bControlled = false);
 
 	void ClearActiveHumanPassRequest(
 		const FString& FeedbackMessage,
@@ -3360,13 +3393,32 @@ bool IsPenaltyMatchStateActive() const;
 	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Target", meta = (ClampMin = "0.0"))
 		float HumanPassRequestMaximumLeadDistance = 1500.0f;
 
-	// Five directions (0, +/- half angle, +/- full angle), three lead distances.
+	// Five directions and five lead distances; physical feedback can add more targets.
 	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Space Search", meta = (ClampMin = "0.0", ClampMax = "60.0", Units = "deg"))
 		float HumanPassRequestCandidateHalfAngle = 40.0f;
 
-	// Bound the expensive shared trajectory previews. All generated targets get geometric screening first.
-	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Space Search", meta = (ClampMin = "1", ClampMax = "15"))
+	// Initial preview budget. Expand only if a desirable running reception was not found.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Space Search", meta = (ClampMin = "1", ClampMax = "25"))
 		int32 HumanPassRequestMaxTrajectoryCandidates = 6;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Space Search", meta = (ClampMin = "1", ClampMax = "29"))
+		int32 HumanPassRequestExpandedTrajectoryBudget = 14;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Space Search", meta = (ClampMin = "0", ClampMax = "4"))
+		int32 HumanPassRequestMaxPhysicalRefinements = 4;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Space Search", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+		float HumanPassRequestMinimumRunningContinuity = 0.40f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Space Search", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+		float HumanPassRequestDesiredRunningContinuity = 0.80f;
+
+	// Low-continuity passes are a last resort only under nearby pressure; safety is not relaxed.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Safety")
+		bool bHumanPassRequestAllowPressureFallback = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Debug")
+		bool bLogHumanPassRequestResults = true;
 
 	// Separate from the physical kick's min/max travel time. Includes preparation in the search horizon.
 	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Prediction", meta = (ClampMin = "0.5", ClampMax = "5.0", Units = "s"))
@@ -3439,6 +3491,9 @@ bool IsPenaltyMatchStateActive() const;
 	FString HumanPassRequestHUDBriefText;
 	FLinearColor HumanPassRequestHUDBriefColor = FLinearColor::White;
 	float HumanPassRequestHUDBriefExpireTime = -1000.0f;
+
+	FHumanRequestedPassTrace HumanRequestedPassTrace;
+	int32 NextHumanRequestedPassTraceId = 0;
 
 	UPROPERTY()
 		ASoccerBall* SoccerBall = nullptr;

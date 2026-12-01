@@ -46,6 +46,9 @@ public:
     UFUNCTION(BlueprintPure, Category = "Ball|Prediction")
     FVector GetBallPhysicsVelocity() const;
 
+    // Diagnostic sequence: increments only when a target kick applies launch velocity.
+    uint32 GetTargetKickLaunchSerial() const { return TargetKickLaunchSerial; }
+
     UFUNCTION(BlueprintPure, Category = "Ball|Prediction")
     bool IsNearGroundForPrediction() const;
 
@@ -169,6 +172,8 @@ protected:
     virtual void BeginPlay() override;
 
 private:
+    uint32 TargetKickLaunchSerial = 0;
+
     UPROPERTY(VisibleAnywhere, Category = "Ball")
         UStaticMeshComponent* BallMesh;
 

@@ -2808,6 +2808,7 @@ void ASoccerBall::KickToTarget(
         return;
     }
     BallMesh->SetPhysicsLinearVelocity(LaunchVelocity, false);
+    ++TargetKickLaunchSerial;
     BallMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
     BallMesh->WakeAllRigidBodies();
     PlayKickAudio(LaunchVelocity.Size());
@@ -2933,6 +2934,7 @@ void ASoccerBall::KickToAirTarget(
         LaunchVelocity,
         false
     );
+    ++TargetKickLaunchSerial;
 
     BallMesh->
         SetPhysicsAngularVelocityInDegrees(
