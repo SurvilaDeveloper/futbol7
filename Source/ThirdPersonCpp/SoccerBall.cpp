@@ -964,9 +964,17 @@ bool ASoccerBall::BuildPredictedTrajectory(
     TArray<FSoccerBallTrajectorySample>& OutSamples
 ) const
 {
-    OutSamples.Reset();
+    return BuildPredictedTrajectoryInternal(MaxPredictionTime, SampleInterval, OutSamples, nullptr);
+}
 
-    if (!IsAvailableForTrajectoryPrediction())
+bool ASoccerBall::BuildPredictedTrajectoryInternal(
+    float MaxPredictionTime, float SampleInterval,
+    TArray<FSoccerBallTrajectorySample>& OutSamples, const FVector* HypotheticalLaunchVelocity) const
+{
+    OutSamples.Reset();
+    const bool bPreview = HypotheticalLaunchVelocity != nullptr;
+
+    if (BallMesh == nullptr || (!bPreview && !IsAvailableForTrajectoryPrediction()))
     {
         return false;
     }
@@ -1016,7 +1024,7 @@ bool ASoccerBall::BuildPredictedTrajectory(
         FMath::Clamp(SampleInterval, 0.02f, 0.50f);
 
     const bool bCanReuseCachedTrajectory =
-        CachedTrajectoryFrame == GFrameCounter &&
+        !bPreview && CachedTrajectoryFrame == GFrameCounter &&
         CachedTrajectoryRevision == TrajectoryRevision &&
         FMath::IsNearlyEqual(
             CachedTrajectoryMaxTime,
@@ -1048,9 +1056,8 @@ bool ASoccerBall::BuildPredictedTrajectory(
         PredictionGroundZ + BallRadius;
 
     FVector SimulatedLocation = GetActorLocation();
-    FVector SimulatedVelocity = BallMesh->GetPhysicsLinearVelocity();
-    float SimulatedAngularSpeed =
-        BallMesh->GetPhysicsAngularVelocityInDegrees().Size();
+    FVector SimulatedVelocity = bPreview ? *HypotheticalLaunchVelocity : BallMesh->GetPhysicsLinearVelocity();
+    float SimulatedAngularSpeed = bPreview ? 0.0f : BallMesh->GetPhysicsAngularVelocityInDegrees().Size();
 
     const float GravityZ = World->GetGravityZ();
 
@@ -1505,6 +1512,11 @@ bool ASoccerBall::BuildPredictedTrajectory(
         }
 
         NextSampleTime += SafeSampleInterval;
+    }
+
+    if (bPreview)
+    {
+        return OutSamples.Num() > 0;
     }
 
     CachedTrajectoryFrame = GFrameCounter;
@@ -2692,207 +2704,119 @@ void ASoccerBall::ApplyPreLaunchSeparation(
 	 */
 }
 
+bool ASoccerBall::CalculateTargetKickLaunch(
+    const FVector& TargetLocation, float HorizontalSpeed, float MinTravelTime,
+    float MaxTravelTime, bool bAirTarget, FVector& OutLaunchVelocity,
+    float& OutTravelTime, float& OutBaseHorizontalSpeed, bool& bOutShortGround) const
+{
+    OutLaunchVelocity = FVector::ZeroVector;
+    OutTravelTime = 0.0f;
+    OutBaseHorizontalSpeed = 0.0f;
+    bOutShortGround = false;
+    if (BallMesh == nullptr || GetWorld() == nullptr)
+    {
+        return false;
+    }
+    const FVector Start = GetActorLocation();
+    FVector End = TargetLocation;
+    if (!bAirTarget)
+    {
+        End.Z = Start.Z;
+    }
+    const FVector Displacement = End - Start;
+    const FVector HorizontalDisplacement(Displacement.X, Displacement.Y, 0.0f);
+    const float Distance2D = HorizontalDisplacement.Size();
+    if (Distance2D < 10.0f)
+    {
+        return false;
+    }
+    bOutShortGround = !bAirTarget && Distance2D <= GroundPassDistanceThreshold;
+    if (bOutShortGround)
+    {
+        const float Speed = GetScaledHorizontalLaunchSpeed(GroundPassSpeed, 1.0f);
+        OutLaunchVelocity = HorizontalDisplacement.GetSafeNormal() * Speed;
+        OutBaseHorizontalSpeed = GroundPassSpeed;
+        OutTravelTime = Distance2D / Speed; // nominal only; preview simulates ground damping
+        return true;
+    }
+    // Identical nominal horizontal timing/scale for normal and aerial kicks.
+    const float BaseTravelTime = FMath::Clamp(Distance2D / FMath::Max(100.0f, HorizontalSpeed),
+        MinTravelTime, MaxTravelTime);
+    if (BaseTravelTime <= KINDA_SMALL_NUMBER)
+    {
+        return false;
+    }
+    const FVector BaseVelocityXY = HorizontalDisplacement / BaseTravelTime;
+    const FVector VelocityXY = BaseVelocityXY * FMath::Max(0.01f, HorizontalLaunchSpeedScale);
+    OutBaseHorizontalSpeed = BaseVelocityXY.Size();
+    OutTravelTime = Distance2D / FMath::Max(1.0f, VelocityXY.Size());
+    if (bAirTarget)
+    {
+        return CalculateDampingAwareLaunchVelocity(Start, End, OutTravelTime, AirLinearDamping, OutLaunchVelocity);
+    }
+    // Preserve the original normal kick (including the existing long-pass arc).
+    const float GravityZ = GetWorld()->GetGravityZ();
+    const float VelocityZ = (Displacement.Z - 0.5f * GravityZ * OutTravelTime * OutTravelTime) / OutTravelTime;
+    OutLaunchVelocity = VelocityXY + FVector::UpVector * VelocityZ;
+    return true;
+}
+
+bool ASoccerBall::EstimateTargetKickTravelTime(
+    const FVector& TargetLocation, float HorizontalSpeed, float MinTravelTime,
+    float MaxTravelTime, bool bAirTarget, float& OutTravelTime) const
+{
+    FVector LaunchVelocity;
+    float BaseSpeed = 0.0f;
+    bool bShort = false;
+    return CalculateTargetKickLaunch(TargetLocation, HorizontalSpeed, MinTravelTime, MaxTravelTime,
+        bAirTarget, LaunchVelocity, OutTravelTime, BaseSpeed, bShort);
+}
+
+bool ASoccerBall::BuildPredictedTargetKickTrajectory(
+    const FVector& TargetLocation, float HorizontalSpeed, float MinTravelTime,
+    float MaxTravelTime, bool bAirTarget, float MaxPredictionTime,
+    float SampleInterval, TArray<FSoccerBallTrajectorySample>& OutSamples) const
+{
+    OutSamples.Reset();
+    FVector LaunchVelocity;
+    float NominalTime = 0.0f;
+    float BaseSpeed = 0.0f;
+    bool bShort = false;
+    if (!CalculateTargetKickLaunch(TargetLocation, HorizontalSpeed, MinTravelTime, MaxTravelTime,
+        bAirTarget, LaunchVelocity, NominalTime, BaseSpeed, bShort))
+    {
+        return false;
+    }
+    return BuildPredictedTrajectoryInternal(MaxPredictionTime, SampleInterval, OutSamples, &LaunchVelocity);
+}
+
 void ASoccerBall::KickToTarget(
-    const FVector& TargetLocation,
-    float HorizontalSpeed,
-    float MinTravelTime,
-    float MaxTravelTime
-)
+    const FVector& TargetLocation, float HorizontalSpeed, float MinTravelTime, float MaxTravelTime)
 {
     if (BallMesh == nullptr)
     {
         return;
     }
-
     SetPossessed(false);
-
-    const FVector Start =
-        GetActorLocation();
-
-    FVector End =
-        TargetLocation;
-
-    End.Z =
-        Start.Z;
-
-    const float Distance2D =
-        FVector::Dist2D(
-            Start,
-            End
-        );
-
-    if (Distance2D < 10.0f)
+    FVector LaunchVelocity;
+    float TravelTime = 0.0f;
+    float BaseSpeed = 0.0f;
+    bool bShortGround = false;
+    if (!CalculateTargetKickLaunch(TargetLocation, HorizontalSpeed, MinTravelTime, MaxTravelTime,
+        false, LaunchVelocity, TravelTime, BaseSpeed, bShortGround))
     {
         return;
     }
-
-    /*
-     * Los pases cortos usan GroundPassSpeed, pero ahora
-     * tambi�n pasan por el multiplicador central.
-     */
-    if (
-        Distance2D <=
-        GroundPassDistanceThreshold
-        )
-    {
-        FVector Direction =
-            End -
-            Start;
-
-        Direction.Z =
-            0.0f;
-
-        Direction =
-            Direction.GetSafeNormal();
-
-        if (Direction.IsNearlyZero())
-        {
-            return;
-        }
-
-        const float ScaledGroundPassSpeed =
-            GetScaledHorizontalLaunchSpeed(
-                GroundPassSpeed,
-                1.0f
-            );
-
-        BallMesh->SetPhysicsLinearVelocity(
-            Direction *
-            ScaledGroundPassSpeed,
-            false
-        );
-
-        BallMesh->
-            SetPhysicsAngularVelocityInDegrees(
-                FVector::ZeroVector
-            );
-
-        BallMesh->WakeAllRigidBodies();
-        PlayKickAudio(ScaledGroundPassSpeed);
-
-        if (GEngine)
-        {
-            GEngine->AddOnScreenDebugMessage(
-                -1,
-                1.2f,
-                FColor::Green,
-                FString::Printf(
-                    TEXT(
-                        "Pase rasante: %.0f cm/s"
-                    ),
-                    ScaledGroundPassSpeed
-                )
-            );
-        }
-
-        return;
-    }
-
-    const FVector Displacement =
-        End -
-        Start;
-
-    const FVector HorizontalDisplacement(
-        Displacement.X,
-        Displacement.Y,
-        0.0f
-    );
-
-    const float SafeRequestedHorizontalSpeed =
-        FMath::Max(
-            100.0f,
-            HorizontalSpeed
-        );
-
-    const float BaseTravelTime =
-        FMath::Clamp(
-            Distance2D /
-            SafeRequestedHorizontalSpeed,
-            MinTravelTime,
-            MaxTravelTime
-        );
-
-    /*
-     * Esta es la velocidad que habr�a producido
-     * originalmente la funci�n, incluyendo el Clamp.
-     */
-    const FVector BaseVelocityXY =
-        HorizontalDisplacement /
-        BaseTravelTime;
-
-    const float SafeHorizontalScale =
-        FMath::Max(
-            0.01f,
-            HorizontalLaunchSpeedScale
-        );
-
-    /*
-     * Aplicamos la escala sobre la velocidad final real,
-     * no solamente sobre la velocidad solicitada.
-     */
-    const FVector VelocityXY =
-        BaseVelocityXY *
-        SafeHorizontalScale;
-
-    /*
-     * Recalculamos el tiempo de viaje correspondiente a
-     * la nueva velocidad horizontal, para que la par�bola
-     * siga llegando al destino.
-     */
-    const float ScaledHorizontalSpeed =
-        FMath::Max(
-            1.0f,
-            VelocityXY.Size()
-        );
-
-    const float TravelTime =
-        Distance2D /
-        ScaledHorizontalSpeed;
-
-    const float GravityZ =
-        GetWorld()->GetGravityZ();
-
-    const float VelocityZ =
-        (
-            Displacement.Z -
-            0.5f *
-            GravityZ *
-            TravelTime *
-            TravelTime
-            ) /
-        TravelTime;
-
-    const FVector LaunchVelocity =
-        VelocityXY +
-        FVector::UpVector *
-        VelocityZ;
-
-    BallMesh->SetPhysicsLinearVelocity(
-        LaunchVelocity,
-        false
-    );
-
-    BallMesh->
-        SetPhysicsAngularVelocityInDegrees(
-            FVector::ZeroVector
-        );
-
+    BallMesh->SetPhysicsLinearVelocity(LaunchVelocity, false);
+    BallMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
     BallMesh->WakeAllRigidBodies();
     PlayKickAudio(LaunchVelocity.Size());
-
     if (GEngine)
     {
-        GEngine->AddOnScreenDebugMessage(
-            -1,
-            1.2f,
-            FColor::Cyan,
-            FString::Printf(
-                TEXT(
-                    "Pase/tiro: horizontal %.0f cm/s"
-                ),
-                VelocityXY.Size()
-            )
-        );
+        const FString Message = bShortGround
+            ? FString::Printf(TEXT("Pase rasante: %.0f cm/s"), LaunchVelocity.Size2D())
+            : FString::Printf(TEXT("Pase/tiro: horizontal %.0f cm/s"), LaunchVelocity.Size2D());
+        GEngine->AddOnScreenDebugMessage(-1, 1.2f, bShortGround ? FColor::Green : FColor::Cyan, Message);
     }
 }
 
@@ -2985,79 +2909,12 @@ void ASoccerBall::KickToAirTarget(
 
     SetPossessed(false);
 
-    const FVector Start =
-        GetActorLocation();
-
-    const FVector End =
-        TargetLocation;
-
-    FVector HorizontalDisplacement =
-        End -
-        Start;
-
-    HorizontalDisplacement.Z =
-        0.0f;
-
-    const float Distance2D =
-        HorizontalDisplacement.Size();
-
-    if (Distance2D < 10.0f)
-    {
-        return;
-    }
-
-    const float SafeRequestedHorizontalSpeed =
-        FMath::Max(
-            100.0f,
-            HorizontalSpeed
-        );
-
-    const float BaseTravelTime =
-        FMath::Clamp(
-            Distance2D /
-            SafeRequestedHorizontalSpeed,
-            MinTravelTime,
-            MaxTravelTime
-        );
-
-    const FVector BaseVelocityXY =
-        HorizontalDisplacement /
-        BaseTravelTime;
-
-    const float SafeHorizontalScale =
-        FMath::Max(
-            0.01f,
-            HorizontalLaunchSpeedScale
-        );
-
-    const FVector UndampedScaledVelocityXY =
-        BaseVelocityXY *
-        SafeHorizontalScale;
-
-    const float UndampedScaledHorizontalSpeed =
-        FMath::Max(
-            1.0f,
-            UndampedScaledVelocityXY.Size()
-        );
-
-    /*
-     * HorizontalLaunchSpeedScale sigue determinando el tiempo deseado de
-     * vuelo. La velocidad inicial real puede ser mayor porque ahora compensa
-     * la pérdida producida por AirLinearDamping durante ese mismo tiempo.
-     */
-    const float TravelTime =
-        Distance2D /
-        UndampedScaledHorizontalSpeed;
-
-    FVector LaunchVelocity = FVector::ZeroVector;
-
-    if (!CalculateDampingAwareLaunchVelocity(
-        Start,
-        End,
-        TravelTime,
-        AirLinearDamping,
-        LaunchVelocity
-    ))
+    FVector LaunchVelocity;
+    float TravelTime = 0.0f;
+    float BaseHorizontalSpeed = 0.0f;
+    bool bShortGround = false;
+    if (!CalculateTargetKickLaunch(TargetLocation, HorizontalSpeed, MinTravelTime, MaxTravelTime,
+        true, LaunchVelocity, TravelTime, BaseHorizontalSpeed, bShortGround))
     {
         return;
     }
@@ -3102,9 +2959,9 @@ void ASoccerBall::KickToAirTarget(
                     "scale %.2f"
                 ),
                 HorizontalSpeed,
-                BaseVelocityXY.Size(),
+                BaseHorizontalSpeed,
                 LaunchVelocity.Size2D(),
-                SafeHorizontalScale
+                FMath::Max(0.01f, HorizontalLaunchSpeedScale)
             )
         );
     }

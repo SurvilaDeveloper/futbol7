@@ -74,6 +74,14 @@ public:
 
     void Kick(const FVector& Direction, float ForwardStrength, float UpwardStrength, bool bPlayKickSound = true);
 
+    // Read-only prediction of the same nominal launch used by KickToTarget / KickToAirTarget.
+    // Does not release possession, touch physics, play audio or change the live trajectory cache.
+    bool EstimateTargetKickTravelTime(const FVector& TargetLocation, float HorizontalSpeed,
+        float MinTravelTime, float MaxTravelTime, bool bAirTarget, float& OutTravelTime) const;
+    bool BuildPredictedTargetKickTrajectory(const FVector& TargetLocation, float HorizontalSpeed,
+        float MinTravelTime, float MaxTravelTime, bool bAirTarget, float MaxPredictionTime,
+        float SampleInterval, TArray<FSoccerBallTrajectorySample>& OutSamples) const;
+
     void KickToTarget(
         const FVector& TargetLocation,
         float HorizontalSpeed,
@@ -333,6 +341,12 @@ private:
      * conserve su punto/altura de llegada aunque AirLinearDamping sea mayor
      * que cero.
      */
+    bool CalculateTargetKickLaunch(const FVector& TargetLocation, float HorizontalSpeed,
+        float MinTravelTime, float MaxTravelTime, bool bAirTarget, FVector& OutLaunchVelocity,
+        float& OutTravelTime, float& OutBaseHorizontalSpeed, bool& bOutShortGround) const;
+    bool BuildPredictedTrajectoryInternal(float MaxPredictionTime, float SampleInterval,
+        TArray<FSoccerBallTrajectorySample>& OutSamples, const FVector* HypotheticalLaunchVelocity) const;
+
     bool CalculateDampingAwareLaunchVelocity(
         const FVector& StartLocation,
         const FVector& TargetLocation,

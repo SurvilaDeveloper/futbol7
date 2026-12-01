@@ -70,6 +70,32 @@ enum class ESoccerAttackPassType : uint8
 	RetentionSpace
 };
 
+// Diagnostic result for one requested-pass evaluation. Not persisted or replicated.
+struct FHumanRequestedPassSelection
+{
+	FString Intent = TEXT("TO_FEET");
+	FString RejectReason;
+	FVector Target = FVector::ZeroVector;
+	FVector Reception = FVector::ZeroVector;
+	float IntentSpeed = 0.0f;
+	float LeadDistance = 0.0f;
+	float SafetyScore = 0.0f;
+	float Score = -BIG_NUMBER;
+	float ContactDelay = 0.0f;
+	float BallTravelTime = 0.0f;
+	float ReceiverArrivalTime = 0.0f;
+	float ReceptionTime = 0.0f;
+	float OpponentMargin = 0.0f;
+	float Continuity = 0.0f;
+	int32 Generated = 0;
+	int32 StaticValid = 0;
+	int32 Predicted = 0;
+	int32 Valid = 0;
+	int32 BlockedLanes = 0;
+	int32 Intercepted = 0;
+	int32 NoReception = 0;
+};
+
 enum class ESoccerVisualSubstitutionPhase : uint8
 {
 	None,
@@ -1952,8 +1978,16 @@ bool IsPenaltyMatchStateActive() const;
 		ESoccerHumanPassRequestType RequestType,
 		FString& OutIntent,
 		float& OutIntentSpeed,
-		float& OutLeadDistance
+		FVector& OutRunDirection,
+		FVector& OutSearchDirection,
+		float& OutUnclampedLead
 	) const;
+
+	FVector ClampHumanRequestedPassTarget(const FVector& Target, const AThirdPersonCppCharacter* RequestingHuman,
+		ESoccerHumanPassRequestType RequestType) const;
+	bool FindBestHumanRequestedPassTarget(const ASoccerAICharacter* Passer,
+		const AThirdPersonCppCharacter* RequestingHuman, ESoccerHumanPassRequestType RequestType,
+		FHumanRequestedPassSelection& OutSelection) const;
 
 	bool IsHumanPassRequestIntentWindowOpen() const;
 
@@ -3324,7 +3358,39 @@ bool IsPenaltyMatchStateActive() const;
 		float HumanPassRequestAerialLeadTime = 0.18f;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Target", meta = (ClampMin = "0.0"))
-		float HumanPassRequestMaximumLeadDistance = 750.0f;
+		float HumanPassRequestMaximumLeadDistance = 1500.0f;
+
+	// Five directions (0, +/- half angle, +/- full angle), three lead distances.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Space Search", meta = (ClampMin = "0.0", ClampMax = "60.0", Units = "deg"))
+		float HumanPassRequestCandidateHalfAngle = 40.0f;
+
+	// Bound the expensive shared trajectory previews. All generated targets get geometric screening first.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Space Search", meta = (ClampMin = "1", ClampMax = "15"))
+		int32 HumanPassRequestMaxTrajectoryCandidates = 6;
+
+	// Separate from the physical kick's min/max travel time. Includes preparation in the search horizon.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Prediction", meta = (ClampMin = "0.5", ClampMax = "5.0", Units = "s"))
+		float HumanPassRequestPredictionHorizon = 3.5f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Prediction", meta = (ClampMin = "0.05", ClampMax = "0.25", Units = "s"))
+		float HumanPassRequestPredictionSampleInterval = 0.10f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Prediction", meta = (ClampMin = "50.0", ClampMax = "500.0", Units = "cm"))
+		float HumanPassRequestReceptionSearchRadius = 300.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Prediction", meta = (ClampMin = "0.0", ClampMax = "0.5", Units = "s"))
+		float HumanPassRequestReceiverArrivalTolerance = 0.20f;
+
+	// A rival predicted to arrive materially before the ball rejects the candidate.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Prediction", meta = (ClampMin = "0.0", ClampMax = "0.5", Units = "s"))
+		float HumanPassRequestOpponentArrivalTolerance = 0.15f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Prediction", meta = (ClampMin = "0.0", ClampMax = "2.0"))
+		float HumanPassRequestContinuityWeight = 0.95f;
+
+	// Pressure behind/alongside the passer is a risk, not an automatic veto.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Safety", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+		float HumanPassRequestPasserPressurePenalty = 0.12f;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Human Pass Request|Target", meta = (ClampMin = "100.0", ClampMax = "260.0"))
 		float HumanPassRequestAerialArrivalHeight = 205.0f;

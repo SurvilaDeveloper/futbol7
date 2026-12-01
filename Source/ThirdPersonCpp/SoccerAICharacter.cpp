@@ -1498,6 +1498,31 @@ void ASoccerAICharacter::UpdateAIPossessedBallLocation()
 	);
 }
 
+void ASoccerAICharacter::EstimateOpenPlayKickPreparation(
+	const FVector& TargetLocation, float RequestedSpeed,
+	float& OutContactDelay, float& OutNominalSpeed) const
+{
+	OutContactDelay = 0.0f;
+	OutNominalSpeed = RequestedSpeed;
+	if (!IsValid(ControlledBall) || GetMesh() == nullptr || GetMesh()->GetAnimInstance() == nullptr)
+	{
+		return;
+	}
+	float MontageSpeed = RequestedSpeed;
+	UAnimMontage* Montage = SelectAIKickMontageForTarget(TargetLocation, MontageSpeed);
+	if (Montage == nullptr)
+	{
+		return; // The real kick uses its immediate fallback and the original requested speed.
+	}
+	const float Length = FMath::Max(0.05f, Montage->GetPlayLength());
+	const float AuthoredDelay = GetAIKickImpactDelayForMontage(Montage, Length);
+	const float PlayRate = BuildAIKickMontagePhysicalPlayRate(ControlledBall, AuthoredDelay, false);
+	const float Duration = Length / FMath::Max(1.0f, PlayRate);
+	OutContactDelay = CalculateAIKickImpactDelay(AuthoredDelay, Duration, PlayRate);
+	OutNominalSpeed = MontageSpeed;
+	// Do not sample random technical errors here: the actual kick applies them once.
+}
+
 void ASoccerAICharacter::KickAIBallToTarget(
 	const FVector& TargetLocation,
 	float HorizontalSpeed,
@@ -2346,11 +2371,7 @@ bool ASoccerAICharacter::StartAIKickMontageWithBall(
 			FMath::Max(0.0f, AIKickAnimationFinishExtraDelay);
 	}
 
-	const float ImpactDelay = AuthoredImpactDelay <= 0.f ? 0.f : FMath::Clamp(
-		AuthoredImpactDelay / FMath::Max(1.0f, MontagePlayRate),
-		FMath::Max(0.01f, AIKickMontageMinimumPhysicalImpactDelay),
-		FMath::Max(0.05f, MontageDuration - 0.05f)
-	);
+	const float ImpactDelay = CalculateAIKickImpactDelay(AuthoredImpactDelay, MontageDuration, MontagePlayRate);
 
 	GetWorldTimerManager().ClearTimer(AIKickImpactTimerHandle);
 	GetWorldTimerManager().ClearTimer(AIKickFinishTimerHandle);
@@ -2409,6 +2430,15 @@ float ASoccerAICharacter::GetAIKickImpactDelayForMontage(
 		0.05f,
 		MaxSafeDelay
 	);
+}
+
+float ASoccerAICharacter::CalculateAIKickImpactDelay(
+	float AuthoredImpactDelay, float MontageDuration, float MontagePlayRate) const
+{
+	return AuthoredImpactDelay <= 0.f ? 0.f : FMath::Clamp(
+		AuthoredImpactDelay / FMath::Max(1.0f, MontagePlayRate),
+		FMath::Max(0.01f, AIKickMontageMinimumPhysicalImpactDelay),
+		FMath::Max(0.05f, MontageDuration - 0.05f));
 }
 
 void ASoccerAICharacter::PerformPendingAIKickImpact()

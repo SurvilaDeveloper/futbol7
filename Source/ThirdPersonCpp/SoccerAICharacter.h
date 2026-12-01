@@ -182,6 +182,10 @@ public:
 		bool bUseGroundPass
 	);
 
+	// Same montage selection/timing as the actual open-play kick, without starting it.
+	void EstimateOpenPlayKickPreparation(const FVector& TargetLocation, float RequestedSpeed,
+		float& OutContactDelay, float& OutNominalSpeed) const;
+
 	void KickAIBallToTarget(
 		const FVector& TargetLocation,
 		float HorizontalSpeed,
@@ -694,6 +698,7 @@ private:
 		float MontageDuration
 	) const;
 
+	float CalculateAIKickImpactDelay(float AuthoredImpactDelay, float MontageDuration, float MontagePlayRate) const;
 	void PerformPendingAIKickImpact();
 	void FinishPendingAIKickAnimation();
 	void CancelPendingAIKickAnimation(bool bReleaseFrozenBall);
