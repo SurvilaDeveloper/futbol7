@@ -5630,6 +5630,23 @@ OpenPlayPassIntentStartTime =
         UE_LOG(LogTemp, Log, TEXT("[BotPass41] ORDER_SNAPSHOT passer=%s receiver=%s restricted=%d"),
             *Passer->GetName(), *IntendedReceiver->GetName(), PendingOffsideRestrictedPlayers.Contains(IntendedReceiver) ? 1 : 0);
     }
+    if (bEnableOpenPlayPassContactPreparation52 && !IsRestartContextActive() && IsMatchPeriodGameplayActive())
+    {
+        if (ASoccerAICharacter* PasserAI = Cast<ASoccerAICharacter>(Passer))
+        {
+            const uint32 PreviousLaunch52 = SoccerBall->GetTargetKickLaunchSerial();
+            const bool bDispatched52 = PasserAI->DispatchRegisteredImmediatePass52(SoccerBall, PassTargetLocation);
+            if (bDispatched52)
+            {
+                const bool bImpacted52 = IsValid(SoccerBall) && SoccerBall->GetTargetKickLaunchSerial() != PreviousLaunch52;
+                if (bLogBotPassDiagnostics51)
+                {
+                    UE_LOG(LogTemp, Log, TEXT("[BotPass52] SAME_FRAME_KICK passer=%s impacted=%d"), *PasserAI->GetName(), bImpacted52 ? 1 : 0);
+                }
+                if (!bImpacted52) ClearOpenPlayPassIntent();
+            }
+        }
+    }
 	ClearAssignedAI();
 
 	if (HasActiveAttack())
@@ -7594,6 +7611,8 @@ bool ASoccerMatchManager::CanAIExecuteOpenPlayPass(const ASoccerAICharacter* Pas
     const ASoccerCharacterBase* Receiver, const FVector& Target, float Speed) const
 {
     if (!IsValid(Passer) || !IsValid(Receiver) || Passer == Receiver || Passer->GetTeam() != Receiver->GetTeam()) return false;
+    if (bEnableOpenPlayPassContactPreparation52 && MatchPlayState == ESoccerMatchPlayState::Playing &&
+        !IsRestartContextActive() && Passer->IsAIPossessingBall() && !Passer->IsReadyForOpenPlayPass52(SoccerBall)) return false;
     if (!bEnableAIPassOffsideAwareness || !bEnableOffsideRule ||
         MatchPlayState != ESoccerMatchPlayState::Playing || IsRestartContextActive()) return true;
     float ContactDelay = 0.0f, NominalSpeed = Speed;
@@ -27505,6 +27524,8 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 	AppendShortlist(AirIndices, AirBudget);
 	int32 Valid = 0, Intercepted = 0, NoReception = 0, GroundValid = 0, AirValid = 0;
     int32 EarlyRejected51 = 0, EarlyChecks51 = 0;
+    int32 AerialPrepChecks52 = 0, AerialPrepPenalized52 = 0;
+    float BestAerialPrepDeficit52 = 0.0f;
 	bool bBestAerial = false;
 	float BestAirAbility = 0.0f, BestHeight = 0.0f;
 	float BestContinuity = 0.0f, BestMargin = 0.0f, BestBallTime = 0.0f, BestReceiverETA = 0.0f, BestReceiveTime = 0.0f, BestContact = 0.0f;
@@ -27595,12 +27616,23 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 			const float Quality = SoccerPassShared::ScorePassReception(0.0f, ContinuityWeight,
 				Continuity, Timing.EffectiveMargin, Proximity, Alignment, Timing.ReceptionTime) - 0.5f * ContinuityWeight
 				+ 0.15f * (Policy.MarginWeight - 1.0f) * FMath::Clamp(Timing.EffectiveMargin, -0.5f, 1.0f);
-			const float Score = C.TacticalScore + Weight * Quality;
+            float PreparationDeficit52 = 0.0f;
+            if (bEnableAttackPassAerialPreparation52 && C.bAerial &&
+                Cast<ASoccerAICharacter>(C.Receiver) && !C.Receiver->IsPlayerControlled())
+            {
+                ++AerialPrepChecks52;
+                PreparationDeficit52 = C.Receiver->EstimateAerialPassPreparationDeficit52(
+                    Sample.Location, Sample.Velocity, Sample.TimeFromNow, C.Contact);
+                if (PreparationDeficit52 > KINDA_SMALL_NUMBER) ++AerialPrepPenalized52;
+            }
+            const float Score = C.TacticalScore + Weight * Quality -
+                FMath::Max(0.0f, AttackPassAerialPreparationPenalty52) * FMath::Clamp(PreparationDeficit52 / 0.35f, 0.0f, 1.0f);
 			bValid = true;
 			if (Score > OutScore)
 			{
 				OutScore = Score; OutReceiver = C.Receiver; OutTargetLocation = C.Target; OutPassType = C.Type;
 				bBestAerial = C.bAerial; BestAirAbility = C.ReceiverAbility; BestHeight = Height;
+                BestAerialPrepDeficit52 = PreparationDeficit52;
 				BestReception = Sample.Location; BestContinuity = Continuity; BestMargin = Timing.EffectiveMargin;
 				BestBallTime = Sample.TimeFromNow; BestReceiverETA = ReceiverETA; BestReceiveTime = Timing.ReceptionTime; BestContact = C.Contact;
 			}
@@ -27617,6 +27649,11 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
     {
         UE_LOG(LogTemp, Log, TEXT("[BotPass51] EARLY_SEARCH passer=%s checks=%d rejected=%d previews=%d"),
             *BallCarrier->GetName(), EarlyChecks51, EarlyRejected51, PreviewIndices.Num());
+    }
+    if (bLogBotPassDiagnostics51 && bLogAttackPassSpatialEvaluation && bEnableAttackPassAerialPreparation52)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass52] AERIAL_SEARCH passer=%s samples=%d penalized=%d selectedDeficit=%.3f"),
+            *BallCarrier->GetName(), AerialPrepChecks52, AerialPrepPenalized52, BestAerialPrepDeficit52);
     }
     if (OutPlan5 && IsValid(OutReceiver))
     {
@@ -27908,9 +27945,25 @@ bool ASoccerMatchManager::HasBotPassReceiverControl5() const
 {
     const ASoccerCharacterBase* Receiver = BotPassTrace5.Receiver.Get();
     if (!IsValid(Receiver)) return false;
-    if (const ASoccerAICharacter* AI = Cast<ASoccerAICharacter>(Receiver)) return AI->IsAIPossessingBall();
+    if (const ASoccerAICharacter* AI = Cast<ASoccerAICharacter>(Receiver)) return AI->IsAIPossessingBall() && AI->GetControlledAIBall() == SoccerBall;
     if (const AThirdPersonCppCharacter* Human = Cast<AThirdPersonCppCharacter>(Receiver)) return Human->HasHumanLogicalBallControl();
     return false;
+}
+
+void ASoccerMatchManager::NotifyBotPassAerialContact52(const ASoccerCharacterBase* Receiver, const ASoccerBall* Ball,
+    int32 Surface, float RecoveryDelay)
+{
+    FBotPassTrace5& Trace = BotPassTrace5;
+    if (!Trace.Id || Trace.KickTime < 0.0f || Trace.TouchTime < 0.0f || Trace.Receiver.Get() != Receiver ||
+        !IsValid(Receiver) || !IsValid(Ball) || Ball != SoccerBall || Ball->GetTargetKickLaunchSerial() != Trace.LaunchSerial ||
+        LastTouchCharacter != Receiver || !GetWorld() || GetWorld()->GetTimeSeconds() - Trace.TouchTime > 0.10f) return;
+    Trace.bAerialContactConfirmed52 = true;
+    Trace.ControlWait52 = FMath::Clamp(RecoveryDelay + 1.0f, 1.0f, 2.5f);
+    if (bLogBotPassDiagnostics51)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass52] Id=%d AERIAL_FOLLOWUP receiver=%s surface=%d recovery=%.3f wait=%.3f"),
+            Trace.Id, *Receiver->GetName(), Surface, RecoveryDelay, Trace.ControlWait52);
+    }
 }
 
 void ASoccerMatchManager::FinishBotPassTrace5(const TCHAR* Outcome, bool bControlled)
@@ -27938,7 +27991,21 @@ void ASoccerMatchManager::ObserveBotPassTouch5(ASoccerCharacterBase* Toucher, bo
     FBotPassTrace5& Trace = BotPassTrace5;
     if (!Trace.Id || !IsValid(Toucher) || !Trace.Receiver.IsValid() || !Trace.Passer.IsValid() || !GetWorld()) return;
     if (Trace.KickTime < 0.0f) { FinishBotPassTrace5(TEXT("TOUCH_BEFORE_KICK")); return; }
-    if (Trace.TouchTime >= 0.0f) { FinishBotPassTrace5(TEXT("NEXT_TOUCH")); return; }
+    if (Trace.TouchTime >= 0.0f)
+    {
+        if (Trace.bAerialContactConfirmed52 && bIntentional && !bOffside && Trace.Receiver.Get() == Toucher)
+        {
+            // The regular possession path registers the second legal touch BEFORE
+            // setting logical control. Observe that result on the following update.
+            if (bLogBotPassDiagnostics51)
+            {
+                UE_LOG(LogTemp, Log, TEXT("[BotPass52] Id=%d FOLLOWUP_TOUCH receiver=%s"), Trace.Id, *Toucher->GetName());
+            }
+            return;
+        }
+        FinishBotPassTrace5(bOffside ? TEXT("FOLLOWUP_OFFSIDE") : TEXT("NEXT_TOUCH"));
+        return;
+    }
     if (bOffside) { FinishBotPassTrace5(TEXT("OFFSIDE")); return; }
     const bool bIntended = Trace.Receiver.Get() == Toucher;
     const bool bOpponent = Toucher->GetTeam() != Trace.Passer->GetTeam();
@@ -27999,7 +28066,9 @@ void ASoccerMatchManager::UpdateBotPassTrace5()
     if (Trace.TouchTime >= 0.0f)
     {
         if (HasBotPassReceiverControl5()) FinishBotPassTrace5(TEXT("RECEIVER_TOUCH"), true);
-        else if (Now - Trace.TouchTime >= 0.50f) FinishBotPassTrace5(TEXT("CONTROL_NOT_OBSERVED"));
+        else if (Trace.bAerialContactConfirmed52 && SoccerBall->GetTargetKickLaunchSerial() != Trace.LaunchSerial)
+            FinishBotPassTrace5(TEXT("FOLLOWUP_LAUNCH"));
+        else if (Now - Trace.TouchTime >= Trace.ControlWait52) FinishBotPassTrace5(TEXT("CONTROL_NOT_OBSERVED"));
         return;
     }
     if (SoccerBall->GetTargetKickLaunchSerial() != Trace.LaunchSerial)
@@ -29264,6 +29333,9 @@ bool ASoccerMatchManager::TryExecuteActiveHumanPassRequest(
 		return false;
 	}
 
+    // Keep the request alive: the normal possession approach brings the bot
+    // into physical range before another attempt. Never register a phantom touch.
+    if (bEnableOpenPlayPassContactPreparation52 && !Passer->IsReadyForOpenPlayPass52(SoccerBall)) return false;
 	const ESoccerHumanPassRequestType RequestType =
 		ActiveHumanPassRequestType;
 

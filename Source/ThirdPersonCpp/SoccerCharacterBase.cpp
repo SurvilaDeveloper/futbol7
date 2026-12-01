@@ -5434,6 +5434,35 @@ void ASoccerCharacterBase::ApplyInstantReplayVisualState(
 		FMath::Max(0.0f, InForcedDribbleTurnLocomotionSpeed);
 }
 
+float ASoccerCharacterBase::EstimateAerialPassPreparationDeficit52(const FVector& ContactLocation,
+    const FVector& IncomingVelocity, float BallTime, float KickDelay) const
+{
+    const UCapsuleComponent* Capsule = GetCapsuleComponent();
+    const float GroundZ = GetActorLocation().Z - (Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 0.0f);
+    const float Height = ContactLocation.Z - GroundZ;
+    FVector Facing = -IncomingVelocity.GetSafeNormal2D();
+    if (Facing.IsNearlyZero()) Facing = GetActorForwardVector().GetSafeNormal2D();
+    const FSoccerAerialActionProfile* Profiles[] = { &StandingAerialControlProfile, &JumpHeaderKickProfile, &JumpHeaderBlockProfile };
+    float BestDeficit = 1.0f;
+    for (const FSoccerAerialActionProfile* Profile : Profiles)
+    {
+        if (!GetAerialMontage(Profile->ActionType)) continue;
+        const bool bStanding = Profile->ActionType == ESoccerAerialActionType::StandingControl;
+        if (!bStanding && !GetAerialContactTrackCurveTable(Profile->ActionType)) continue;
+        const float MinimumHeight = bStanding ? FMath::Min(Profile->MinimumBallHeight, AerialStandingBodyControlMinimumHeight) : Profile->MinimumBallHeight;
+        if (Height < MinimumHeight || Height > Profile->MaximumBallHeight) continue;
+        FVector Prep = ContactLocation - Facing * Profile->ContactForwardOffset;
+        Prep.Z = GetActorLocation().Z;
+        const float Arrival = EstimateArrivalTimeToLocation(Prep, Profile->PreparationReachRadius);
+        BestDeficit = FMath::Min(BestDeficit, SoccerPassShared::AerialPreparationDeficit52(BallTime,
+            Profile->IdealContactTime, Profile->ContactWindowStart, Profile->ContactWindowEnd, Profile->MaximumLateStartTime,
+            Profile->PreparationSettleTime, Arrival, KickDelay));
+    }
+    // This is a preference only: the live solver still uses the full authored
+    // contact tracks, exact geometry, rules and current physics.
+    return BestDeficit;
+}
+
 bool ASoccerCharacterBase::FindBestAerialInterceptionPlan(
     ASoccerBall* SoccerBall,
     ESoccerAerialActionIntent Intent,
@@ -5508,7 +5537,8 @@ bool ASoccerCharacterBase::FindBestAerialInterceptionPlanInternal(
 
     for (const FSoccerAerialActionProfile* Profile : CandidateProfiles)
     {
-        if (Profile == nullptr)
+        if (Profile == nullptr || (bEnableAIAerialPreparation52 && Cast<ASoccerAICharacter>(this) &&
+            !IsPlayerControlled() && !GetAerialMontage(Profile->ActionType)))
         {
             continue;
         }
@@ -7448,18 +7478,18 @@ float ASoccerCharacterBase::EstimateStandingControlSelfRecoveryTime(
         : 0.65f;
 
     /*
-     * A planned standing HEAD redirects the ball and exits the full-body
-     * montage shortly after contact. Use the same delay here that execution
-     * uses, otherwise the tactical second-ball simulation and the real
-     * character would disagree about when running becomes available.
+     * A standing HEAD can exit the montage shortly after contact. The AI
+     * standing CHEST uses its own optional, longer recovery delay. Match the
+     * execution delay here; contact quality and outgoing motion remain real.
      */
     const float PostContactRecoveryDelay =
         Plan.ActionType == ESoccerAerialActionType::StandingControl &&
         Plan.PlannedContactSurface == ESoccerAerialContactSurface::Head
-        ? FMath::Max(
-            0.0f,
-            AerialStandingHeaderPostContactReleaseDelay
-        )
+        ? FMath::Max(0.0f, AerialStandingHeaderPostContactReleaseDelay)
+        : Plan.ActionType == ESoccerAerialActionType::StandingControl &&
+            Plan.PlannedContactSurface == ESoccerAerialContactSurface::Chest &&
+            bEnableAIStandingChestRecovery52 && Cast<ASoccerAICharacter>(this) && !IsPlayerControlled()
+        ? FMath::Min(RemainingMontageTime, FMath::Clamp(AIStandingChestPostContactReleaseDelay52, 0.15f, 0.80f))
         : RemainingMontageTime;
 
     const UCharacterMovementComponent* Movement =
@@ -7768,13 +7798,23 @@ bool ASoccerCharacterBase::QueueAerialPlan(
         ? GetMesh()->GetAnimInstance()
         : nullptr;
 
-    if (
-        AerialActionPhase == ESoccerAerialActionPhase::None &&
-        CurrentAnimInstance != nullptr &&
-        CurrentAnimInstance->IsAnyMontagePlaying()
-    )
+    bool bQueueDuringTail52 = bAerialQueuedDuringMontageTail52;
+    if (AerialActionPhase == ESoccerAerialActionPhase::None)
     {
-        return false;
+        bQueueDuringTail52 = false;
+        if (CurrentAnimInstance != nullptr && CurrentAnimInstance->IsAnyMontagePlaying())
+        {
+            if (!bEnableAIAerialPreparation52 || !Cast<ASoccerAICharacter>(this) || IsPlayerControlled()) return false;
+            UAnimMontage* BusyMontage52 = CurrentAnimInstance->GetCurrentActiveMontage();
+            if (!BusyMontage52) return false;
+            const float Rate52 = CurrentAnimInstance->Montage_GetPlayRate(BusyMontage52);
+            if (Rate52 <= KINDA_SMALL_NUMBER) return false;
+            const float Remaining52 = FMath::Max(0.0f, BusyMontage52->GetPlayLength() -
+                CurrentAnimInstance->Montage_GetPosition(BusyMontage52)) / Rate52;
+            if (!SoccerPassShared::CanQueueDuringMontageTail52(Remaining52, Plan.MontageStartDelay,
+                FMath::Clamp(AIAerialPreparationMontageTail52, 0.0f, 0.30f))) return false;
+            bQueueDuringTail52 = true;
+        }
     }
 
     UWorld* World = GetWorld();
@@ -7809,6 +7849,7 @@ bool ASoccerCharacterBase::QueueAerialPlan(
         return false;
     }
 
+    bAerialQueuedDuringMontageTail52 = bQueueDuringTail52;
     QueuedAerialPlan = Plan;
     QueuedAerialIntent = Intent;
     QueuedAerialStartWorldTime =
@@ -7832,6 +7873,10 @@ bool ASoccerCharacterBase::QueueAerialPlan(
         if (!IsValid(*It)) continue;
         AerialBotPassDiagnosticId51 = (*It)->GetBotPassAerialDiagnosticId51(this, Plan.Ball);
         if (AerialBotPassDiagnosticId51) break;
+    }
+    if (AerialBotPassDiagnosticId51 && bAerialQueuedDuringMontageTail52)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass52] Id=%d AERIAL_MONTAGE_TAIL receiver=%s"), AerialBotPassDiagnosticId51, *GetName());
     }
     if (AerialBotPassDiagnosticId51)
     {
@@ -8295,6 +8340,15 @@ bool ASoccerCharacterBase::TryCommitQueuedAerialMontageAtScheduledTime(
         return false;
     }
 
+    // A previous montage might have taken longer than its estimated tail.
+    // Do not perform even the existing scheduled position correction while
+    // that montage is still active. The normal late-start limit still applies.
+    if (bAerialQueuedDuringMontageTail52)
+    {
+        UAnimInstance* TailAnim52 = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+        if (!TailAnim52 || TailAnim52->IsAnyMontagePlaying()) return false;
+    }
+
     const float MaximumCommitDistance = FMath::Max(
         PreparationTolerance,
         FMath::Max(
@@ -8388,7 +8442,8 @@ bool ASoccerCharacterBase::StartQueuedAerialMontage()
         ? GetMesh()->GetAnimInstance()
         : nullptr;
 
-    if (Montage == nullptr || AnimInstance == nullptr)
+    if (Montage == nullptr || AnimInstance == nullptr ||
+        (bAerialQueuedDuringMontageTail52 && AnimInstance->IsAnyMontagePlaying()))
     {
         return false;
     }
@@ -8572,7 +8627,7 @@ void ASoccerCharacterBase::RotateTowardQueuedAerialPlan(float DeltaTime)
     SetActorRotation(FRotator(0.0f, NewYaw, 0.0f));
 }
 
-void ASoccerCharacterBase::ScheduleStandingHeaderPostContactRelease()
+void ASoccerCharacterBase::ScheduleStandingControlPostContactRelease(float Delay)
 {
     if (
         AerialActionPhase != ESoccerAerialActionPhase::Playing ||
@@ -8595,7 +8650,7 @@ void ASoccerCharacterBase::ScheduleStandingHeaderPostContactRelease()
         World->GetTimeSeconds() +
         FMath::Max(
             0.0f,
-            AerialStandingHeaderPostContactReleaseDelay
+            Delay
         );
 }
 
@@ -8682,6 +8737,7 @@ void ASoccerCharacterBase::FinishAerialAction()
     }
 
     bAerialMovementWasLocked = false;
+    bAerialQueuedDuringMontageTail52 = false;
     bStandingHeaderPostContactReleasePending = false;
     StandingHeaderPostContactReleaseWorldTime = 0.0f;
     bAerialContactTrackingInitialized = false;
@@ -9883,15 +9939,38 @@ bool ASoccerCharacterBase::TryResolveAerialContact(
     DrawAerialContactDebug(ContactResult);
     OnAerialBallContactResolved(ContactResult);
 
-    if (
-        ContactResult.bTouchAcceptedByRules &&
-        ContactResult.ActionType ==
-            ESoccerAerialActionType::StandingControl &&
-        ContactResult.ContactSurface ==
-            ESoccerAerialContactSurface::Head
-    )
+    if (ContactResult.bTouchAcceptedByRules && GetWorld())
     {
-        ScheduleStandingHeaderPostContactRelease();
+        float RecoveryDelay52 = FMath::Max(0.0f, ActiveAerialExpectedEndWorldTime - GetWorld()->GetTimeSeconds());
+        if (ContactResult.ActionType == ESoccerAerialActionType::StandingControl)
+        {
+            if (ContactResult.ContactSurface == ESoccerAerialContactSurface::Head)
+            {
+                RecoveryDelay52 = FMath::Max(0.0f, AerialStandingHeaderPostContactReleaseDelay);
+                ScheduleStandingControlPostContactRelease(RecoveryDelay52);
+            }
+            else if (ContactResult.ContactSurface == ESoccerAerialContactSurface::Chest &&
+                bEnableAIStandingChestRecovery52 && Cast<ASoccerAICharacter>(this) && !IsPlayerControlled())
+            {
+                RecoveryDelay52 = FMath::Min(RecoveryDelay52, FMath::Clamp(AIStandingChestPostContactReleaseDelay52, 0.15f, 0.80f));
+                ScheduleStandingControlPostContactRelease(RecoveryDelay52);
+                if (AerialBotPassDiagnosticId51)
+                {
+                    UE_LOG(LogTemp, Log, TEXT("[BotPass52] Id=%d CHEST_RELEASE receiver=%s delay=%.3f quality=%.2f"),
+                        AerialBotPassDiagnosticId51, *GetName(), RecoveryDelay52, ContactResult.ContactQuality);
+                }
+            }
+        }
+        // Do not grant possession. Let the normal loose-ball pursuit and
+        // legal ground-contact checks decide who actually gets the ball.
+        for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
+        {
+            if (IsValid(*It) && (*It)->GetSoccerBall() == Ball)
+            {
+                (*It)->NotifyBotPassAerialContact52(this, Ball, static_cast<int32>(ContactResult.ContactSurface), RecoveryDelay52);
+                break;
+            }
+        }
     }
 
     return true;

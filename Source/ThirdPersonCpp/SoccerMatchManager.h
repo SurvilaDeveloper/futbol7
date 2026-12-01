@@ -96,6 +96,8 @@ struct FBotPassTrace5
     uint32 LaunchSerial = 0;
     int32 LaunchRevision = 0;
     float TouchTime = -1.0f;
+    bool bAerialContactConfirmed52 = false;
+    float ControlWait52 = 0.50f;
     FVector TouchLocation = FVector::ZeroVector;
     float SpeedAtKick = -1.0f;
     float MinimumSpeed = -1.0f;
@@ -959,6 +961,9 @@ public:
         const FVector& Target, ESoccerAttackPassType Type, bool bAerial, const FBotPassPlan5& Plan);
     void NotifyBotPassKick5(ASoccerAICharacter* Passer, ASoccerBall* Ball, const FVector& Target, bool bAerial,
         const FVector& ExecutedTarget, float SpeedBeforeError, float SpeedAfterError);
+    bool IsOpenPlayPassContactPreparationEnabled52() const { return bEnableOpenPlayPassContactPreparation52; }
+    void NotifyBotPassAerialContact52(const ASoccerCharacterBase* Receiver, const ASoccerBall* Ball,
+        int32 Surface, float RecoveryDelay);
     void LogBotPassKickIssue51(const ASoccerAICharacter* Passer, const FVector& Target, bool bAerial,
         const TCHAR* Reason, const ASoccerBall* Ball) const;
     int32 GetBotPassAerialDiagnosticId51(const ASoccerCharacterBase* Receiver, const ASoccerBall* Ball) const;
@@ -3410,6 +3415,8 @@ bool IsPenaltyMatchStateActive() const;
         bool bLogBotPassResults5 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|Pass Intent|Receiver Coordination")
         bool bLogBotPassDiagnostics51 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Pass Intent|Receiver Coordination")
+        bool bEnableOpenPlayPassContactPreparation52 = true;
     mutable TSet<FName> BotPassHintReasons51;
     FBotPassTrace5 BotPassTrace5;
     int32 NextBotPassTraceId5 = 0;
@@ -4169,6 +4176,10 @@ bool IsPenaltyMatchStateActive() const;
     // Extra launch checks reuse the first physical trajectory segment, no extra previews.
     UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
         bool bEnableAttackPassEarlyInterception51 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial")
+        bool bEnableAttackPassAerialPreparation52 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Aerial", meta = (ClampMin = "0.0"))
+        float AttackPassAerialPreparationPenalty52 = 180.0f;
 
 	// Maximum horizontal distance of a reception sample from the aim.
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")

@@ -1546,6 +1546,26 @@ void ASoccerAICharacter::EstimateOpenPlayKickPreparation(
 	// Do not sample random technical errors here: the actual kick applies them once.
 }
 
+bool ASoccerAICharacter::IsReadyForOpenPlayPass52(const ASoccerBall* Ball) const
+{
+    return IsValid(Ball) && ControlledBall == Ball && bAIIsPossessingBall &&
+        !bAIKickMontageActive && IsBallWithinAIKickPhysicalContact(Ball);
+}
+
+bool ASoccerAICharacter::DispatchRegisteredImmediatePass52(ASoccerBall* Ball, const FVector& Target)
+{
+    if (!bAIKickMontageActive || !bPendingAIKickImmediateDispatch52 || bPendingAIKickHasImpactedBall ||
+        bPendingAIKickIsRestart || bPendingAIKickIsAutoPass || bPendingAIKickForceGround6AN ||
+        bPendingAIKickIsShotForStatistics5E || !IsValid(Ball) || PendingAIKickBall != Ball ||
+        !PendingAIKickTarget.Equals(Target, 1.0f)) return false;
+    // The caller has now published the pass intent and all montage flags.
+    // Reuse the same physical contact and referee snapshot path, once only.
+    GetWorldTimerManager().ClearTimer(AIKickImpactTimerHandle);
+    bPendingAIKickImmediateDispatch52 = false;
+    PerformPendingAIKickImpact();
+    return true;
+}
+
 void ASoccerAICharacter::KickAIBallToTarget(
 	const FVector& TargetLocation,
 	float HorizontalSpeed,
@@ -2391,6 +2411,7 @@ bool ASoccerAICharacter::StartAIKickMontageWithBall(
 	bPendingAIKickUsesAirTarget = bUseAirTarget;
 	bPendingAIKickForceGround6AN = false;
 	bPendingAIKickHasImpactedBall = false;
+    bPendingAIKickImmediateDispatch52 = false;
 	bLastAIKickMontageEndedAfterImpact = false;
 	bPendingAIKickIsAutoPass = bTreatAsAutoPass;
 	bPendingAIKickIsRestart = bTreatAsRestart;
@@ -2415,6 +2436,7 @@ bool ASoccerAICharacter::StartAIKickMontageWithBall(
 	}
 
 	const float ImpactDelay = CalculateAIKickImpactDelay(AuthoredImpactDelay, MontageDuration, MontagePlayRate);
+    bPendingAIKickImmediateDispatch52 = ImpactDelay <= 0.0f;
 
 	GetWorldTimerManager().ClearTimer(AIKickImpactTimerHandle);
 	GetWorldTimerManager().ClearTimer(AIKickFinishTimerHandle);
@@ -2486,6 +2508,7 @@ float ASoccerAICharacter::CalculateAIKickImpactDelay(
 
 void ASoccerAICharacter::PerformPendingAIKickImpact()
 {
+    bPendingAIKickImmediateDispatch52 = false;
 	if (!bAIKickMontageActive || bPendingAIKickHasImpactedBall)
 	{
 		return;
@@ -2676,6 +2699,7 @@ void ASoccerAICharacter::FinishPendingAIKickAnimation()
 	bPendingAIKickUsesAirTarget = false;
 	bPendingAIKickForceGround6AN = false;
 	bPendingAIKickHasImpactedBall = false;
+    bPendingAIKickImmediateDispatch52 = false;
 	bPendingAIKickIsAutoPass = false;
 	bPendingAIKickIsRestart = false;
     bPendingAIKickIsShotForStatistics5E = false;
@@ -2746,6 +2770,7 @@ void ASoccerAICharacter::CancelPendingAIKickAnimation(
 	bPendingAIKickUsesAirTarget = false;
 	bPendingAIKickForceGround6AN = false;
 	bPendingAIKickHasImpactedBall = false;
+    bPendingAIKickImmediateDispatch52 = false;
 	bLastAIKickMontageEndedAfterImpact = false;
 	bPendingAIKickIsAutoPass = false;
 	bPendingAIKickIsRestart = false;

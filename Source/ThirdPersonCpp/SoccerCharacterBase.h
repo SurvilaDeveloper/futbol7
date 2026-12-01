@@ -194,6 +194,9 @@ public:
 	 * Etapa 3: busca el primer punto controlable de una trayectoria terrestre
 	 * o aerea. Si no llega a tiempo, conserva el mejor punto tardio.
 	 */
+    // Cheap approximation using the authored animation's timing and reach.
+    float EstimateAerialPassPreparationDeficit52(const FVector& ContactLocation,
+        const FVector& IncomingVelocity, float BallTime, float KickDelay) const;
 	bool FindBestBallInterception(
 		const ASoccerBall* SoccerBall,
 		FSoccerBallInterceptionResult& OutResult,
@@ -794,7 +797,7 @@ protected:
 	bool StartQueuedAerialMontage();
 	void ResetAerialStartTimingDebug();
 	void FinishAerialAction();
-	void ScheduleStandingHeaderPostContactRelease();
+	void ScheduleStandingControlPostContactRelease(float Delay);
 	void ReleaseStandingHeaderAfterContact();
 	void RotateTowardQueuedAerialPlan(float DeltaTime);
 	void SnapFacingToQueuedAerialPlan();
@@ -1228,6 +1231,15 @@ protected:
 	 */
 	UPROPERTY(EditAnywhere, Category = "Soccer|Aerial|Standing Control|Header Redirect|Recovery", meta = (ClampMin = "0.0", ClampMax = "0.50"))
 	float AerialStandingHeaderPostContactReleaseDelay = 0.06f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Aerial|Planning|Preparation")
+    bool bEnableAIAerialPreparation52 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Aerial|Planning|Preparation", meta = (ClampMin = "0.0", ClampMax = "0.30"))
+    float AIAerialPreparationMontageTail52 = 0.20f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Aerial|Standing Control|Recovery")
+    bool bEnableAIStandingChestRecovery52 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Aerial|Standing Control|Recovery", meta = (ClampMin = "0.15", ClampMax = "0.80"))
+    float AIStandingChestPostContactReleaseDelay52 = 0.35f;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Aerial|Standing Control|Header Redirect|Recovery", meta = (ClampMin = "0.0", ClampMax = "0.50"))
 	float AerialStandingHeaderPostContactBlendOutTime = 0.12f;
@@ -1897,6 +1909,7 @@ FVector PreviousTackleBallLocation = FVector::ZeroVector;
 	bool bStandingHeaderPostContactReleasePending = false;
 	float StandingHeaderPostContactReleaseWorldTime = 0.0f;
 	bool bAerialContactTrackingInitialized = false;
+    bool bAerialQueuedDuringMontageTail52 = false;
 	bool bAerialContactResolved = false;
 	float PreviousAerialMontagePosition = 0.0f;
 	FVector PreviousAerialBallLocation = FVector::ZeroVector;

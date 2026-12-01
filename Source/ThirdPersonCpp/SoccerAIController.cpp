@@ -21793,6 +21793,8 @@ bool ASoccerAIController::UpdateAerialBallInterceptionMovement(
 		);
 
 		bool bStartedAerialApproach = false;
+        bool bPhysicalAerialPlanFound52 = false;
+        bool bTacticalAerialIntentAvailable52 = false;
 
 		for (ESoccerAerialActionIntent CandidateIntent : IntentPriority)
 		{
@@ -21807,6 +21809,7 @@ bool ASoccerAIController::UpdateAerialBallInterceptionMovement(
 				continue;
 			}
 
+            bTacticalAerialIntentAvailable52 = true;
 			FSoccerAerialInterceptionPlan CandidatePlan;
 
 			if (!SoccerCharacter->FindBestAerialInterceptionPlan(
@@ -21819,6 +21822,7 @@ bool ASoccerAIController::UpdateAerialBallInterceptionMovement(
 				continue;
 			}
 
+            bPhysicalAerialPlanFound52 = true;
 			const bool bJumpContestIntent =
 				CandidateIntent == ESoccerAerialActionIntent::ActiveHeader ||
 				CandidateIntent == ESoccerAerialActionIntent::DefensiveBlock;
@@ -21903,6 +21907,13 @@ bool ASoccerAIController::UpdateAerialBallInterceptionMovement(
 
 		if (!bStartedAerialApproach)
 		{
+            // Deduplicated per traced receiver, not per Tick. Do not infer that
+            // absence of a queued plan is a failed physical contact.
+            if (IsValid(MatchManager) && MatchManager->GetBotPassAerialDiagnosticId51(SoccerCharacter, SoccerBall))
+            {
+                MatchManager->LogBotPassHintGate51(SoccerCharacter, bPhysicalAerialPlanFound52 ? TEXT("AERIAL_QUEUE_REJECTED") :
+                    bTacticalAerialIntentAvailable52 ? TEXT("AERIAL_NO_PHYSICAL_PLAN") : TEXT("AERIAL_TACTIC_UNAVAILABLE"));
+            }
 			SoccerCharacter->ClearAIAerialHeaderDecision();
 			ClearAerialBallInterceptionMovement();
 			return false;
@@ -24214,8 +24225,11 @@ bool ASoccerAIController::UpdatePhysicalPossessionApproach(
 		SoccerBall->GetActorLocation()
 	);
 
-	const bool bNeedsContactApproach =
-		DistanceToBall > FMath::Max(1.0f, AIPhysicalKickReadyDistance);
+    const bool bUseContactPreparation52 = MatchManager->IsOpenPlayPassContactPreparationEnabled52();
+    const float ReadyDistance52 = bUseContactPreparation52 ?
+        FMath::Min(FMath::Max(1.0f, AIPhysicalKickReadyDistance), SoccerCharacter->GetAIKickPhysicalContactRadius52()) :
+        FMath::Max(1.0f, AIPhysicalKickReadyDistance);
+	const bool bNeedsContactApproach = DistanceToBall > ReadyDistance52;
 	const bool bNeedsHesitationTracking =
 		bTrackMovingBallWhileHesitating &&
 		BallSpeed >= FMath::Max(0.0f, AIPhysicalHesitationTrackMinBallSpeed);
@@ -24251,7 +24265,12 @@ bool ASoccerAIController::UpdatePhysicalPossessionApproach(
 		FMath::Max(1.0f, AIPhysicalApproachAcceptanceRadius)
 		)
 	{
-		return false;
+        if (!bUseContactPreparation52 || !bNeedsContactApproach) return false;
+        // The behind-ball target can already be within its acceptance radius
+        // while the actual ball is out of kick reach. Approach the live ball
+        // instead of starting a kick from that misleading target.
+        ApproachLocation = SoccerBall->GetActorLocation();
+        ApproachLocation.Z = SoccerCharacter->GetActorLocation().Z;
 	}
 
 	SoccerCharacter->RequestAIMovementMode(
@@ -26228,6 +26247,9 @@ bool ASoccerAIController::TrySmartAttackPass(
 	if (bSpatial && bLastFailedSpatialAttackPassRetention == bUsePossessionRetentionThreshold &&
 		Now >= LastFailedSpatialAttackPassTime &&
 		Now - LastFailedSpatialAttackPassTime < MatchManager->GetAttackPassSpatialRetryInterval()) return false;
+
+    if (bSpatial && MatchManager->IsOpenPlayPassContactPreparationEnabled52() &&
+        !SoccerCharacter->IsReadyForOpenPlayPass52(MatchManager->GetSoccerBall())) return false;
 
 	ASoccerCharacterBase* Receiver = nullptr;
 	FVector PassTargetLocation = FVector::ZeroVector;

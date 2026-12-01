@@ -3,6 +3,27 @@
 
 namespace SoccerPassShared
 {
+    // PasesBots5.2: preparation time is part of the aerial reception, not a
+    // new physical contact window. Deficit in seconds; no random sampling.
+    inline float AerialPreparationDeficit52(float BallTime, float IdealTime,
+        float WindowStart, float WindowEnd, float MaxLate, float SettleTime,
+        float ArrivalTime, float ContactDelay)
+    {
+        if (!FMath::IsFinite(ArrivalTime) || WindowEnd <= WindowStart ||
+            IdealTime < WindowStart || IdealTime > WindowEnd) return 1.0f;
+        const float EarliestContact = FMath::Max(WindowStart, IdealTime - FMath::Max(0.0f, MaxLate));
+        const float LatestArrival = FMath::Max(0.0f, BallTime - IdealTime - FMath::Max(0.0f, SettleTime));
+        // Match the standing planner's existing 40 ms preparation tolerance.
+        return FMath::Max(0.0f, FMath::Max(EarliestContact - BallTime,
+            ArrivalTime - LatestArrival - FMath::Max(0.0f, ContactDelay) - 0.04f));
+    }
+
+    inline bool CanQueueDuringMontageTail52(float Remaining, float StartDelay, float MaxTail)
+    {
+        return FMath::IsFinite(Remaining) && Remaining >= 0.0f &&
+            Remaining <= FMath::Max(0.0f, MaxTail) && StartDelay >= Remaining + 0.03f;
+    }
+
     // PasesBots4.1: match referee geometry, including its existing tolerance.
     // Positive margin means beyond all three reference lines; target is irrelevant.
     inline float OffsideProgressMargin(float ReceiverProgress, float BallProgress,

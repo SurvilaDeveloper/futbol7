@@ -186,6 +186,11 @@ public:
 	void EstimateOpenPlayKickPreparation(const FVector& TargetLocation, float RequestedSpeed,
 		float& OutContactDelay, float& OutNominalSpeed) const;
 
+    bool IsReadyForOpenPlayPass52(const ASoccerBall* Ball) const;
+    float GetAIKickPhysicalContactRadius52() const { return FMath::Max(1.0f, AIPendingKickMaxPhysicalContactDistance); }
+    // Returns true only when this exact pending immediate pass was dispatched.
+    bool DispatchRegisteredImmediatePass52(ASoccerBall* Ball, const FVector& Target);
+
 	void KickAIBallToTarget(
 		const FVector& TargetLocation,
 		float HorizontalSpeed,
@@ -648,6 +653,7 @@ private:
 	bool bPendingAIKickUsesAirTarget = false;
 	bool bPendingAIKickForceGround6AN = false;
 	bool bPendingAIKickHasImpactedBall = false;
+    bool bPendingAIKickImmediateDispatch52 = false;
 	bool bLastAIKickMontageEndedAfterImpact = false;
 	bool bPendingAIKickIsAutoPass = false;
 	bool bPendingAIKickIsRestart = false;
