@@ -3,6 +3,69 @@
 
 namespace SoccerPassShared
 {
+    // PasesBots4.1: match referee geometry, including its existing tolerance.
+    // Positive margin means beyond all three reference lines; target is irrelevant.
+    inline float OffsideProgressMargin(float ReceiverProgress, float BallProgress,
+        float DefenderProgress, float MidfieldProgress, float Tolerance)
+    {
+        return ReceiverProgress - (FMath::Max(MidfieldProgress, FMath::Max(BallProgress, DefenderProgress)) + Tolerance);
+    }
+
+    // High anticipation projects the entire available preparation interval.
+    // Current position is always checked exactly, independently of the profile.
+    inline float OffsidePredictionTime(float ContactDelay, float MaxPredictionTime, float Anticipation)
+    {
+        return FMath::Clamp(ContactDelay, 0.0f, FMath::Clamp(MaxPredictionTime, 0.0f, 1.0f)) *
+            (0.5f + 0.5f * FMath::Clamp(Anticipation, 0.0f, 1.0f));
+    }
+
+    // PasesBots4.2: off-ball perception, not a referee decision or a movement buff.
+    struct FOffsideRecoveryPolicy
+    {
+        float ReactionDelay;
+        float RecognitionMargin;
+        float PredictionTime;
+        float RecoveryBuffer;
+        float LateralSearchDistance;
+    };
+
+    inline FOffsideRecoveryPolicy BuildOffsideRecoveryPolicy(float Positioning, float Anticipation,
+        float Decision, float Vision, float Creativity)
+    {
+        Positioning = FMath::Clamp(Positioning, 0.0f, 1.0f);
+        Anticipation = FMath::Clamp(Anticipation, 0.0f, 1.0f);
+        Decision = FMath::Clamp(Decision, 0.0f, 1.0f);
+        Vision = FMath::Clamp(Vision, 0.0f, 1.0f);
+        Creativity = FMath::Clamp(Creativity, 0.0f, 1.0f);
+        const float Reading = 0.50f * Positioning + 0.25f * Anticipation + 0.15f * Decision + 0.10f * Vision;
+        FOffsideRecoveryPolicy P;
+        P.ReactionDelay = FMath::Lerp(0.65f, 0.12f, Reading);
+        P.RecognitionMargin = FMath::Lerp(85.0f, 0.0f, Reading);
+        P.PredictionTime = FMath::Lerp(0.08f, 0.38f, 0.70f * Anticipation + 0.30f * Positioning);
+        // Better positioning permits a smaller cushion; slow readers retreat farther once aware.
+        P.RecoveryBuffer = FMath::Lerp(190.0f, 115.0f, Positioning);
+        P.LateralSearchDistance = FMath::Lerp(80.0f, 300.0f, Creativity);
+        return P;
+    }
+
+    inline bool NeedsOffsideRecovery(float CurrentMargin, float FutureMargin,
+        const FOffsideRecoveryPolicy& Policy, bool bAlreadyRecovering)
+    {
+        if (bAlreadyRecovering)
+        {
+            // Hysteresis prevents rapid alternation at the line. The referee is unchanged.
+            return CurrentMargin > -65.0f || FutureMargin > 0.0f;
+        }
+        return CurrentMargin > Policy.RecognitionMargin || FutureMargin > Policy.RecognitionMargin;
+    }
+
+    inline float OffsideRecoveryTargetProgress(float CurrentProgress, float CurrentLine,
+        float FutureLine, const FOffsideRecoveryPolicy& Policy)
+    {
+        return FMath::Min(CurrentProgress - 35.0f,
+            FMath::Min(CurrentLine, FutureLine) - Policy.RecoveryBuffer);
+    }
+
     // Original 6AN rolling-pass calibration. No new trajectory model.
     inline float GroundPassRequiredInput6AN(float DistanceCm, float Damping, float HorizontalLaunchScale)
     {

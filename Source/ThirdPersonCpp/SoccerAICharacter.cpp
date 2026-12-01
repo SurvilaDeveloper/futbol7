@@ -2499,6 +2499,16 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 		return;
 	}
 
+    if (!bPendingAIKickIsRestart && !bPendingAIKickIsAutoPass && !bPendingAIKickForceGround6AN)
+    {
+        if (UWorld* World = GetWorld())
+        {
+            for (TActorIterator<ASoccerMatchManager> It(World); It; ++It)
+            {
+                if (IsValid(*It)) (*It)->NotifyDelayedOpenPlayPassContact(this, BallToKick);
+            }
+        }
+    }
 	bPendingAIKickHasImpactedBall = true;
 
 	FVector ExecutedKickTarget = PendingAIKickTarget;

@@ -2148,6 +2148,19 @@ private:
 
 	float CurrentAttackMoveForcedRefreshInterval = 0.0f;
 
+	// PasesBots4.2: local, transient recognition and recovery episode.
+	TWeakObjectPtr<ASoccerAICharacter> OffsideRecoveryPawn;
+	float LastOffsideRecoveryUpdate = -1000.0f;
+	float NextOffsideRecoverySample = -1000.0f;
+	float OffsideRecoveryDetectedAt = -1000.0f;
+	float OffsideRecoveryStartedAt = -1000.0f;
+	float OffsideRecoveryPeakMargin = 0.0f;
+	bool bOffsideRecoveryActive = false;
+	FVector OffsideRecoveryTarget = FVector::ZeroVector;
+	void ResetOffsideRecovery(bool bLogCancellation);
+	FVector ApplyOffsideReceiverRecovery(ASoccerAICharacter* RecoveringCharacter, const FVector& TacticalTarget,
+		ESoccerAIOrder Order);
+
 	void ClearFilteredMoveRequest();
 
 	bool MoveToLocationFilteredForAttack(

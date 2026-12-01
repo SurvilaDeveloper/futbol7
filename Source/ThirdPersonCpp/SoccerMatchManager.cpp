@@ -5588,6 +5588,7 @@ void ASoccerMatchManager::RegisterOpenPlayPassIntent(
     // A new pass replaces any previously completed assist opportunity.
     ClearAssistCandidate5G();
 	bOpenPlayPassIntentActive = true;
+    bOpenPlayPassAwaitingOffsideContact = false;
 	OpenPlayPasser = Passer;
 	OpenPlayIntendedReceiver = IntendedReceiver;
 OpenPlayPassIntentStartTime =
@@ -5604,6 +5605,28 @@ OpenPlayPassIntentStartTime =
 		PossessionTeam = ESoccerPossessionTeam::None;
 	}
 
+    if (bRefreshDelayedPassOffsideAtContact && bEnableOffsideRule && !IsRestartContextActive() && LastTouchCharacter == Passer)
+    {
+        if (const ASoccerAICharacter* AI = Cast<ASoccerAICharacter>(Passer))
+        {
+            if (AI->IsAIKickMontageActive() && !AI->HasAIKickMontageImpactedBall())
+            {
+                bOpenPlayPassAwaitingOffsideContact = true;
+                ClearPendingOffsideSnapshot();
+                ClearAttackRunRelease();
+                if (bLogAIPassOffside)
+                {
+                    UE_LOG(LogTemp, Log, TEXT("[BotPass41] DEFERRED passer=%s receiver=%s"),
+                        *Passer->GetName(), *IntendedReceiver->GetName());
+                }
+            }
+        }
+    }
+    if (bLogAIPassOffside && bEnableOffsideRule && !bOpenPlayPassAwaitingOffsideContact && LastTouchCharacter == Passer)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass41] ORDER_SNAPSHOT passer=%s receiver=%s restricted=%d"),
+            *Passer->GetName(), *IntendedReceiver->GetName(), PendingOffsideRestrictedPlayers.Contains(IntendedReceiver) ? 1 : 0);
+    }
 	ClearAssignedAI();
 
 	if (HasActiveAttack())
@@ -5631,7 +5654,18 @@ void ASoccerMatchManager::UpdateOpenPlayPassIntent()
 
 void ASoccerMatchManager::ClearOpenPlayPassIntent()
 {
+    if (bOpenPlayPassAwaitingOffsideContact && bLogAIPassOffside)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass41] CONTACT_NOT_OBSERVED passer=%s receiver=%s"),
+            *GetNameSafe(OpenPlayPasser), *GetNameSafe(OpenPlayIntendedReceiver));
+    }
+    if (bRestrictAttackRunReleaseToPassReceiver && bEnableOffsideRule && bOpenPlayPassIntentActive &&
+        IsValid(OpenPlayPasser) && AttackRunReleaseTeam == OpenPlayPasser->GetTeam())
+    {
+        ClearAttackRunRelease();
+    }
 	bOpenPlayPassIntentActive = false;
+    bOpenPlayPassAwaitingOffsideContact = false;
 	OpenPlayPasser = nullptr;
 	OpenPlayIntendedReceiver = nullptr;
 OpenPlayPassIntentStartTime = -1000.0f;
@@ -5665,6 +5699,15 @@ bool ASoccerMatchManager::IsOpenPlayPassIntentValid() const
 	{
 		return false;
 	}
+
+    // The ball may be slow during an authored montage; do not expire the
+    // intent before the contact notification. A cancelled montage expires it.
+    if (bOpenPlayPassAwaitingOffsideContact)
+    {
+        const ASoccerAICharacter* AI = Cast<ASoccerAICharacter>(OpenPlayPasser);
+        return IsValid(AI) && LastTouchCharacter == OpenPlayPasser &&
+            AI->IsAIKickMontageActive() && !AI->HasAIKickMontageImpactedBall();
+    }
 
 	const float ElapsedTime =
 		World->GetTimeSeconds() - OpenPlayPassIntentStartTime;
@@ -7360,6 +7403,222 @@ bool ASoccerMatchManager::CanCharacterBePassReceiverNow(
 	return IsValid(Passer) && Passer != NoRetouchRestrictedCharacter;
 }
 
+// Share the exact defender reference used by the existing referee. At t=0 this
+// is the original last-field-player rule (not a new interpretation of Law 11).
+bool ASoccerMatchManager::TryGetOffsideDefenderProgress(ESoccerTeam AttackingTeam,
+    const FVector& OwnGoalLocation, const FVector& AttackDirection,
+    float PredictionTime, float& OutProgress) const
+{
+    OutProgress = -TNumericLimits<float>::Max();
+    UWorld* World = GetWorld();
+    if (!World) return false;
+    bool bFound = false;
+    const ESoccerTeam DefendingTeam = GetOppositeTeam(AttackingTeam);
+    for (TActorIterator<ASoccerCharacterBase> It(World); It; ++It)
+    {
+        const ASoccerCharacterBase* Defender = *It;
+        if (!IsValid(Defender) || Defender->GetTeam() != DefendingTeam ||
+            Defender->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper) continue;
+        FVector Location = Defender->GetActorLocation();
+        if (PredictionTime > 0.0f) Location += Defender->GetVelocity() * PredictionTime;
+        const float Progress = FVector::DotProduct(Location - OwnGoalLocation, AttackDirection);
+        OutProgress = FMath::Max(OutProgress, Progress);
+        bFound = true;
+    }
+    return bFound;
+}
+
+bool ASoccerMatchManager::IsAIPassReceiverOffside(const ASoccerAICharacter* Passer,
+    const ASoccerCharacterBase* Receiver, float ContactDelay, bool bLog) const
+{
+    if (!bEnableAIPassOffsideAwareness || !bEnableOffsideRule ||
+        MatchPlayState != ESoccerMatchPlayState::Playing || IsRestartContextActive() ||
+        !IsValid(Passer) || !IsValid(Receiver) || !IsValid(SoccerBall) || Passer == Receiver ||
+        Passer->GetTeam() != Receiver->GetTeam() || Receiver->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper)
+    {
+        return false;
+    }
+    const ESoccerTeam Team = Passer->GetTeam();
+    FVector OwnGoal, Direction;
+    float FieldLength = 0.0f, DefenderProgress = 0.0f;
+    if (!TryGetAttackFieldFrame(Team, OwnGoal, Direction, FieldLength) ||
+        !TryGetOffsideDefenderProgress(Team, OwnGoal, Direction, 0.0f, DefenderProgress)) return false;
+    const float Midfield = FieldLength * 0.5f;
+    const float BallProgress = FVector::DotProduct(SoccerBall->GetActorLocation() - OwnGoal, Direction);
+    const float ReceiverProgress = FVector::DotProduct(Receiver->GetActorLocation() - OwnGoal, Direction);
+    const float NowMargin = SoccerPassShared::OffsideProgressMargin(ReceiverProgress, BallProgress,
+        DefenderProgress, Midfield, OffsidePositionTolerance);
+    const float Anticipation = bEnableAttackPassProfileIntelligence ? Passer->GetPlayerProfileAnticipationAlpha() : 1.0f;
+    const float Time = SoccerPassShared::OffsidePredictionTime(ContactDelay, AIPassOffsideMaxPredictionTime, Anticipation);
+    float FutureMargin = NowMargin;
+    if (NowMargin <= 0.0f && Time > KINDA_SMALL_NUMBER)
+    {
+        float FutureDefender = DefenderProgress;
+        if (TryGetOffsideDefenderProgress(Team, OwnGoal, Direction, Time, FutureDefender))
+        {
+            const float FutureReceiver = ReceiverProgress + FVector::DotProduct(Receiver->GetVelocity(), Direction) * Time;
+            // The kick montage stops the carrier. Do not project a new kick's
+            // flight before contact; for a loose ball use its current velocity.
+            const float FutureBall = BallProgress + (Passer->IsAIPossessingBall() ? 0.0f :
+                FVector::DotProduct(SoccerBall->GetBallPhysicsVelocity(), Direction) * Time);
+            FutureMargin = SoccerPassShared::OffsideProgressMargin(FutureReceiver, FutureBall,
+                FutureDefender, Midfield, OffsidePositionTolerance);
+        }
+    }
+    const bool bOffside = NowMargin > 0.0f || FutureMargin > 0.0f;
+    if (bOffside && bLog && bLogAIPassOffside)
+    {
+        const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+        const uint64 Key = (static_cast<uint64>(Passer->GetUniqueID()) << 32) |
+            static_cast<uint64>(Receiver->GetUniqueID());
+        const float* Last = LastAIPassOffsideRejectLogTime.Find(Key);
+        if (Last && Now >= *Last && Now - *Last < FMath::Max(0.0f, AIPassOffsideRejectLogInterval))
+        {
+            return bOffside; // Never skip the actual check, only the repeated log.
+        }
+        if (LastAIPassOffsideRejectLogTime.Num() >= 512) LastAIPassOffsideRejectLogTime.Reset();
+        LastAIPassOffsideRejectLogTime.Add(Key, Now);
+        UE_LOG(LogTemp, Log, TEXT("[BotPass41] REJECT_OFFSIDE passer=%s receiver=%s reason=%s now=%.1f predicted=%.1f delay=%.3f horizon=%.3f"),
+            *Passer->GetName(), *Receiver->GetName(), NowMargin > 0.0f ? TEXT("CURRENT") : TEXT("CONTACT"),
+            NowMargin, FutureMargin, ContactDelay, Time);
+    }
+    return bOffside;
+}
+
+bool ASoccerMatchManager::ShouldConsiderAIOffsideRecovery(const ASoccerAICharacter* Character, ESoccerAIOrder Order) const
+{
+    if (!bEnableAIOffsideRecovery || !bEnableOffsideRule || !bEnableOffsideAwareAttackPositioning ||
+        MatchPlayState != ESoccerMatchPlayState::Playing || IsRestartContextActive() ||
+        !IsValid(Character) || !IsValid(SoccerBall) || Character->IsAIPossessingBall() ||
+        Character->IsAIAutoPassActive() || Character->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper ||
+        !ShouldApplyOffsideSafetyToAttackOrder(Order)) return false;
+
+    // Do not interrupt the receiver of a live pass (including kick preparation),
+    // the ball chaser, defensive cover, rest defence, or an individual action.
+    if (IsValid(PossessingCharacter))
+    {
+        return PossessingCharacter != Character && PossessingCharacter->GetTeam() == Character->GetTeam();
+    }
+    return IsOpenPlayPassIntentValid() && OpenPlayIntendedReceiver != Character &&
+        OpenPlayPasser != Character && OpenPlayPasser->GetTeam() == Character->GetTeam();
+}
+
+bool ASoccerMatchManager::TryBuildAIOffsideRecoveryTarget(const ASoccerAICharacter* Character,
+    const FVector& TacticalTarget, bool bAlreadyRecovering, const FVector& PreviousTarget,
+    FVector& OutTarget, float& OutMargin, float& OutFutureMargin, float& OutReactionDelay) const
+{
+    OutMargin = OutFutureMargin = 0.0f;
+    OutReactionDelay = 0.0f;
+    if (!IsValid(Character) || !IsValid(SoccerBall) || !GetWorld()) return false;
+    const ESoccerTeam Team = Character->GetTeam();
+    FVector OwnGoal, Direction;
+    float Length = 0.0f, Defender = 0.0f;
+    if (!TryGetAttackFieldFrame(Team, OwnGoal, Direction, Length) ||
+        !TryGetOffsideDefenderProgress(Team, OwnGoal, Direction, 0.0f, Defender)) return false;
+    const FVector Location = Character->GetActorLocation();
+    const float Progress = FVector::DotProduct(Location - OwnGoal, Direction);
+    const float BallProgress = FVector::DotProduct(SoccerBall->GetActorLocation() - OwnGoal, Direction);
+    const float Midfield = Length * 0.5f;
+    const auto Policy = SoccerPassShared::BuildOffsideRecoveryPolicy(
+        Character->GetPlayerProfileOffBallPositioningAlpha(), Character->GetPlayerProfileAnticipationAlpha(),
+        Character->GetPlayerProfileDecisionMakingAlpha(), Character->GetPlayerProfileVisionAlpha(),
+        Character->GetPlayerProfileCreativityAlpha());
+    OutReactionDelay = Policy.ReactionDelay;
+    OutMargin = SoccerPassShared::OffsideProgressMargin(Progress, BallProgress, Defender, Midfield, OffsidePositionTolerance);
+    // Project the same referee geometry with a short, imperfect reading of motion.
+    float FutureDefender = Defender;
+    if (!TryGetOffsideDefenderProgress(Team, OwnGoal, Direction, Policy.PredictionTime, FutureDefender))
+    {
+        FutureDefender = Defender;
+    }
+    const FVector BallVelocity = IsValid(PossessingCharacter) ? PossessingCharacter->GetVelocity() : SoccerBall->GetBallPhysicsVelocity();
+    const float FutureBall = BallProgress + FVector::DotProduct(BallVelocity, Direction) * Policy.PredictionTime;
+    const float FutureProgress = Progress + FVector::DotProduct(Character->GetVelocity(), Direction) * Policy.PredictionTime;
+    OutFutureMargin = SoccerPassShared::OffsideProgressMargin(FutureProgress, FutureBall, FutureDefender, Midfield, OffsidePositionTolerance);
+    if (!SoccerPassShared::NeedsOffsideRecovery(OutMargin, OutFutureMargin, Policy, bAlreadyRecovering)) return false;
+
+    // Aim behind the stricter of the observed and predicted lines, but do not
+    // chase a moving line forward during recovery. Normal locomotion remains in charge.
+    const float CurrentLine = FMath::Max(Midfield, FMath::Max(BallProgress, Defender));
+    const float FutureLine = FMath::Max(Midfield, FMath::Max(FutureBall, FutureDefender));
+    const float TargetProgress = SoccerPassShared::OffsideRecoveryTargetProgress(Progress, CurrentLine, FutureLine, Policy);
+    const FVector Right(-Direction.Y, Direction.X, 0.0f);
+    const FVector Straight = Location + Direction * (TargetProgress - Progress);
+    auto MakeTarget = [&](float SideOffset)
+    {
+        FVector Target = Straight + Right * SideOffset;
+        Target = IsValid(SoccerField) ? SoccerField->ClampWorldLocationInsidePitch(Target, 100.0f)
+            : SoccerFieldDimensions::ClampLocationInsidePitch(Target, 100.0f);
+        Target.Z = Location.Z;
+        return Target;
+    };
+    if (bAlreadyRecovering)
+    {
+        // Keep the chosen lateral corridor throughout this episode.
+        OutTarget = MakeTarget(FVector::DotProduct(PreviousTarget - Location, Right));
+        return true;
+    }
+
+    const float Preferred = TacticalTarget.IsNearlyZero() || TacticalTarget.ContainsNaN() ? 0.0f :
+        FMath::Clamp(FVector::DotProduct(TacticalTarget - Location, Right), -Policy.LateralSearchDistance, Policy.LateralSearchDistance);
+    FVector Candidates[3] = { MakeTarget(Preferred), MakeTarget(0.0f),
+        MakeTarget(Preferred >= 0.0f ? -Policy.LateralSearchDistance : Policy.LateralSearchDistance) };
+    const int32 Count = Character->GetPlayerProfileCreativityAlpha() >= 0.55f ? 3 : 1;
+    // Cheap local spacing comparison, only when choosing a new recovery corridor.
+    float Clearance[3] = { 650.0f, 650.0f, 650.0f };
+    for (TActorIterator<ASoccerCharacterBase> It(GetWorld()); It; ++It)
+    {
+        const ASoccerCharacterBase* Other = *It;
+        if (!IsValid(Other) || Other == Character) continue;
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const float Distance = FVector::Dist2D(Candidates[I], Other->GetActorLocation());
+            Clearance[I] = FMath::Min(Clearance[I], Distance + (Other->GetTeam() == Team ? 100.0f : 0.0f));
+        }
+    }
+    int32 Best = 0;
+    float BestScore = -BIG_NUMBER;
+    for (int32 I = 0; I < Count; ++I)
+    {
+        const float Score = Clearance[I] - 0.30f * FMath::Abs(FVector::DotProduct(Candidates[I] - Candidates[0], Right));
+        if (Score > BestScore) { BestScore = Score; Best = I; }
+    }
+    OutTarget = Candidates[Best];
+    return true;
+}
+
+bool ASoccerMatchManager::CanAIExecuteOpenPlayPass(const ASoccerAICharacter* Passer,
+    const ASoccerCharacterBase* Receiver, const FVector& Target, float Speed) const
+{
+    if (!IsValid(Passer) || !IsValid(Receiver) || Passer == Receiver || Passer->GetTeam() != Receiver->GetTeam()) return false;
+    if (!bEnableAIPassOffsideAwareness || !bEnableOffsideRule ||
+        MatchPlayState != ESoccerMatchPlayState::Playing || IsRestartContextActive()) return true;
+    float ContactDelay = 0.0f, NominalSpeed = Speed;
+    Passer->EstimateOpenPlayKickPreparation(Target, Speed, ContactDelay, NominalSpeed);
+    return !IsAIPassReceiverOffside(Passer, Receiver, ContactDelay);
+}
+
+void ASoccerMatchManager::NotifyDelayedOpenPlayPassContact(ASoccerAICharacter* Passer, ASoccerBall* Ball)
+{
+    // The existing order-time touch already applied rules/statistics. Only
+    // refresh the snapshot and release window, never register a second touch.
+    if (!bRefreshDelayedPassOffsideAtContact || !bEnableOffsideRule ||
+        MatchPlayState != ESoccerMatchPlayState::Playing || IsRestartContextActive() ||
+        !IsValid(Passer) || !IsValid(Ball) || Ball != SoccerBall || LastTouchCharacter != Passer ||
+        !bOpenPlayPassIntentActive || !bOpenPlayPassAwaitingOffsideContact || OpenPlayPasser != Passer || !IsValid(OpenPlayIntendedReceiver) ||
+        (IsValid(PossessingCharacter) && PossessingCharacter != Passer)) return;
+    bOpenPlayPassAwaitingOffsideContact = false;
+    OpenPlayPassIntentStartTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+    RefreshPendingOffsideSnapshotForTouch(Passer);
+    StartAttackRunReleaseForTeam(Passer->GetTeam());
+    if (bLogAIPassOffside)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass41] CONTACT passer=%s receiver=%s restricted=%d count=%d"),
+            *Passer->GetName(), *OpenPlayIntendedReceiver->GetName(), PendingOffsideRestrictedPlayers.Contains(OpenPlayIntendedReceiver) ? 1 : 0,
+            PendingOffsideRestrictedPlayers.Num());
+    }
+}
+
 void ASoccerMatchManager::ClearPendingOffsideSnapshot()
 {
 	bHasPendingOffsideSnapshot = false;
@@ -7397,25 +7656,8 @@ bool ASoccerMatchManager::IsCharacterInOffsidePositionForCurrentTouch(
 			AttackDirection
 		);
 
-	// En mitad propia no hay offside.
-	if (CandidateProgress <= MidfieldProgress + OffsidePositionTolerance)
-	{
-		return false;
-	}
-
-	// No hay offside si está detrás o en línea con la pelota.
-	if (CandidateProgress <= BallProgress + OffsidePositionTolerance)
-	{
-		return false;
-	}
-
-	// Usamos último jugador de campo rival como referencia práctica.
-	if (CandidateProgress <= LastFieldDefenderProgress + OffsidePositionTolerance)
-	{
-		return false;
-	}
-
-	return true;
+    return SoccerPassShared::OffsideProgressMargin(CandidateProgress, BallProgress,
+        LastFieldDefenderProgress, MidfieldProgress, OffsidePositionTolerance) > 0.0f;
 }
 
 bool ASoccerMatchManager::IsCharacterStillInOffsidePositionAtReception(
@@ -7461,50 +7703,8 @@ bool ASoccerMatchManager::IsCharacterStillInOffsidePositionAtReception(
 		return false;
 	}
 
-	const ESoccerTeam DefendingTeam =
-		GetOppositeTeam(AttackingTeam);
-
-	bool bFoundFieldDefender = false;
-
-	float LastFieldDefenderProgress =
-		-TNumericLimits<float>::Max();
-
-	for (TActorIterator<ASoccerCharacterBase> It(World); It; ++It)
-	{
-		const ASoccerCharacterBase* Defender = *It;
-
-		if (!IsValid(Defender))
-		{
-			continue;
-		}
-
-		if (Defender->GetTeam() != DefendingTeam)
-		{
-			continue;
-		}
-
-		if (Defender->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper)
-		{
-			continue;
-		}
-
-		const float DefenderProgress =
-			FVector::DotProduct(
-				Defender->GetActorLocation() - OwnGoalLocation,
-				AttackDirection
-			);
-
-		if (
-			!bFoundFieldDefender ||
-			DefenderProgress > LastFieldDefenderProgress
-			)
-		{
-			bFoundFieldDefender = true;
-			LastFieldDefenderProgress = DefenderProgress;
-		}
-	}
-
-	if (!bFoundFieldDefender)
+	float LastFieldDefenderProgress = 0.0f;
+	if (!TryGetOffsideDefenderProgress(AttackingTeam, OwnGoalLocation, AttackDirection, 0.0f, LastFieldDefenderProgress))
 	{
 		return false;
 	}
@@ -7583,57 +7783,10 @@ void ASoccerMatchManager::RefreshPendingOffsideSnapshotForTouch(
 		return;
 	}
 
-	const ESoccerTeam DefendingTeam =
-		GetOppositeTeam(AttackingTeam);
-
 	UWorld* World = GetWorld();
-
-	if (World == nullptr)
-	{
-		return;
-	}
-
-	bool bFoundFieldDefender = false;
-
-	float LastFieldDefenderProgress =
-		-TNumericLimits<float>::Max();
-
-	for (TActorIterator<ASoccerCharacterBase> It(World); It; ++It)
-	{
-		const ASoccerCharacterBase* Candidate = *It;
-
-		if (!IsValid(Candidate))
-		{
-			continue;
-		}
-
-		if (Candidate->GetTeam() != DefendingTeam)
-		{
-			continue;
-		}
-
-		if (Candidate->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper)
-		{
-			continue;
-		}
-
-		const float CandidateProgress =
-			FVector::DotProduct(
-				Candidate->GetActorLocation() - OwnGoalLocation,
-				AttackDirection
-			);
-
-		if (
-			!bFoundFieldDefender ||
-			CandidateProgress > LastFieldDefenderProgress
-			)
-		{
-			bFoundFieldDefender = true;
-			LastFieldDefenderProgress = CandidateProgress;
-		}
-	}
-
-	if (!bFoundFieldDefender)
+	if (!World) return;
+	float LastFieldDefenderProgress = 0.0f;
+	if (!TryGetOffsideDefenderProgress(AttackingTeam, OwnGoalLocation, AttackDirection, 0.0f, LastFieldDefenderProgress))
 	{
 		return;
 	}
@@ -7749,6 +7902,12 @@ void ASoccerMatchManager::HandleOffsideOffense(
 	{
 		return;
 	}
+
+    if (bLogAIPassOffside)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass41] OFFSIDE lastTouch=%s receiver=%s team=%d"),
+            *GetNameSafe(LastTouchCharacter), *OffendingCharacter->GetName(), static_cast<int32>(OffendingCharacter->GetTeam()));
+    }
 
 	const ESoccerTeam RestartTeam =
 		GetOppositeTeam(OffendingCharacter->GetTeam());
@@ -27154,11 +27313,14 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 	};
 	TArray<FSpatialCandidate> Candidates;
 	int32 Generated = 0, AirGenerated = 0;
+	int32 OffsideReceivers = 0, OffsideCandidates = 0;
 	const ESoccerAttackPassType Types[] = { ESoccerAttackPassType::ForwardSpace,
 		ESoccerAttackPassType::ToFeet, ESoccerAttackPassType::RetentionSpace };
 	const int32 TypeCount = bUsePossessionRetentionThreshold ? 3 : 2;
 	for (ASoccerCharacterBase* Receiver : Receivers)
 	{
+        if (IsAIPassReceiverOffside(BallCarrier, Receiver)) { ++OffsideReceivers; continue; }
+        TMap<float, bool> PredictedOffsideByDelay;
 		const FVector ReceiverLocation = Receiver->GetActorLocation();
 		// Short passes and teammates in front of the carrier are easier to notice.
 		// No receiver is hidden by a hard cutoff; this only changes shortlist rank.
@@ -27235,6 +27397,13 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 							- FMath::Max(0.0f, AttackPassAerialReceiverPenalty) * (1.0f - AirAbility);
 					}
 					BallCarrier->EstimateOpenPlayKickPreparation(C.Target, bAir ? AirSpeed : RequestedSpeed, C.Contact, C.KickSpeed);
+                    if (C.Contact > KINDA_SMALL_NUMBER)
+                    {
+                        const bool* Cached = PredictedOffsideByDelay.Find(C.Contact);
+                        const bool bOffside = Cached ? *Cached : IsAIPassReceiverOffside(BallCarrier, Receiver, C.Contact);
+                        if (!Cached) PredictedOffsideByDelay.Add(C.Contact, bOffside);
+                        if (bOffside) { ++OffsideCandidates; return; }
+                    }
 					float NominalTime = 0.0f;
 					if (!SoccerBall->EstimateTargetKickTravelTime(C.Target, C.KickSpeed, C.MinTravel, C.MaxTravel, bAir, NominalTime)) return;
 					const float RunDistance = SoccerPassShared::PredictAcceleratingRunDistance(Speed, DesiredSpeed, Acceleration, C.Contact + NominalTime);
@@ -27392,6 +27561,11 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 		if (bValid) { ++Valid; if (C.bAerial) ++AirValid; else ++GroundValid; }
 		else if (bIntercepted) ++Intercepted; else ++NoReception;
 	}
+    if (bLogAIPassOffside && bEnableAIPassOffsideAwareness && bEnableOffsideRule && (OffsideReceivers > 0 || OffsideCandidates > 0))
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass41] FILTER passer=%s receivers=%d contactCandidates=%d"),
+            *BallCarrier->GetName(), OffsideReceivers, OffsideCandidates);
+    }
 	if (OutAerial) *OutAerial = bBestAerial;
 	if (bLogAttackPassSpatialEvaluation)
 	{
@@ -27496,6 +27670,7 @@ bool ASoccerMatchManager::FindBestAttackPassOption(
 				continue;
 			}
 
+            if (bRequireCurrentPossession && IsAIPassReceiverOffside(BallCarrier, Candidate)) continue;
 			ESoccerAIOrder CandidateOrder =
 				ESoccerAIOrder::MaintainTeamShape;
 
@@ -27969,6 +28144,8 @@ bool ASoccerMatchManager::ShouldWaitForHumanPassRequestIntent(
 		return false;
 	}
 
+	if (IsAIPassReceiverOffside(Passer, ActiveHumanPassRequestingHuman, 0.0f, false)) return false;
+
 	// Do not reserve the ball for an out-of-range request or a pressured carrier.
 	const float MaxReach = FMath::Max(HumanPassRequestMinDistance + 1.0f,
 		HumanPassRequestMaxDistance) + FMath::Max(0.0f, HumanPassRequestMaximumLeadDistance);
@@ -28324,7 +28501,13 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 		OutSelection.RejectReason = TEXT("solicitud invalida");
 		return false;
 	}
-	const FVector HumanLocation = RequestingHuman->GetActorLocation();
+	if (IsAIPassReceiverOffside(Passer, RequestingHuman))
+    {
+        OutSelection.RejectReason = TEXT("receptor en posicion adelantada");
+        return false;
+    }
+    TMap<float, bool> PredictedOffsideByDelay;
+    const FVector HumanLocation = RequestingHuman->GetActorLocation();
 	const FVector BallOrigin = SoccerBall->GetActorLocation();
 	const ESoccerTeam Team = Passer->GetTeam();
 	const FVector AttackDirection = GetFieldAttackDirectionForTeam(Team).GetSafeNormal2D();
@@ -28397,6 +28580,17 @@ bool ASoccerMatchManager::FindBestHumanRequestedPassTarget(
 			return;
 		}
 		Passer->EstimateOpenPlayKickPreparation(Target, RequestedSpeed, Candidate.ContactDelay, Candidate.NominalSpeed);
+        if (Candidate.ContactDelay > KINDA_SMALL_NUMBER)
+        {
+            const bool* Cached = PredictedOffsideByDelay.Find(Candidate.ContactDelay);
+            const bool bOffside = Cached ? *Cached : IsAIPassReceiverOffside(Passer, RequestingHuman, Candidate.ContactDelay);
+            if (!Cached) PredictedOffsideByDelay.Add(Candidate.ContactDelay, bOffside);
+            if (bOffside)
+            {
+                if (OutSelection.RejectReason.IsEmpty()) OutSelection.RejectReason = TEXT("riesgo de fuera de juego al golpear");
+                return;
+            }
+        }
 		float NominalTravel = 0.0f;
 		if (!SoccerBall->EstimateTargetKickTravelTime(Target, Candidate.NominalSpeed, MinTravel, MaxTravel, bAerial, NominalTravel))
 		{
@@ -29043,50 +29237,8 @@ bool ASoccerMatchManager::TryGetOffsideSafeProgressForTeam(
 		return false;
 	}
 
-	const ESoccerTeam DefendingTeam =
-		GetOppositeTeam(AttackingTeam);
-
-	bool bFoundFieldDefender = false;
-	float LastFieldDefenderProgress =
-		-TNumericLimits<float>::Max();
-
-	for (TActorIterator<ASoccerCharacterBase> It(World); It; ++It)
-	{
-		const ASoccerCharacterBase* Candidate = *It;
-
-		if (!IsValid(Candidate))
-		{
-			continue;
-		}
-
-		if (Candidate->GetTeam() != DefendingTeam)
-		{
-			continue;
-		}
-
-		// Usamos "último jugador de campo", no arquero.
-		if (Candidate->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper)
-		{
-			continue;
-		}
-
-		const float CandidateProgress =
-			FVector::DotProduct(
-				Candidate->GetActorLocation() - OutOwnGoalLocation,
-				OutAttackDirection
-			);
-
-		if (
-			!bFoundFieldDefender ||
-			CandidateProgress > LastFieldDefenderProgress
-			)
-		{
-			bFoundFieldDefender = true;
-			LastFieldDefenderProgress = CandidateProgress;
-		}
-	}
-
-	if (!bFoundFieldDefender)
+	float LastFieldDefenderProgress = 0.0f;
+	if (!TryGetOffsideDefenderProgress(AttackingTeam, OutOwnGoalLocation, OutAttackDirection, 0.0f, LastFieldDefenderProgress))
 	{
 		return false;
 	}
@@ -29144,7 +29296,25 @@ FVector ASoccerMatchManager::ApplyOffsideSafetyToAttackMoveLocation(
 			)
 		)
 	{
-		return DesiredLocation;
+        if (!bRestrictAttackRunReleaseToPassReceiver || !bEnableOffsideRule ||
+            MatchPlayState != ESoccerMatchPlayState::Playing || IsRestartContextActive())
+        {
+            return DesiredLocation;
+        }
+        // No team-wide permission survives a new possession. When a known
+        // pass is in flight, only its intended and originally eligible receiver
+        // may run beyond the defensive line.
+        if (!IsValid(PossessingCharacter))
+        {
+            if (!bOpenPlayPassIntentActive ||
+                (IsValid(OpenPlayPasser) && OpenPlayPasser->GetTeam() == AttackingTeam &&
+                 OpenPlayIntendedReceiver == SoccerAICharacter && IsOpenPlayPassIntentValid() &&
+                 !bOpenPlayPassAwaitingOffsideContact &&
+                 !PendingOffsideRestrictedPlayers.Contains(OpenPlayIntendedReceiver)))
+            {
+                return DesiredLocation;
+            }
+        }
 	}
 
 	float SafeProgress = 0.0f;

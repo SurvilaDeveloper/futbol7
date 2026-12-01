@@ -217,11 +217,24 @@ void ASoccerAIController::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
+	if (bOffsideRecoveryActive || OffsideRecoveryDetectedAt >= 0.0f)
+	{
+		const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+		// If a higher-priority branch did not update the episode last frame,
+		// do not count its time as continuous observation on returning.
+		if (Now < LastOffsideRecoveryUpdate ||
+			Now - LastOffsideRecoveryUpdate > FMath::Max(0.10f, DeltaTime * 2.5f))
+		{
+			ResetOffsideRecovery(true);
+		}
+	}
+
 	ASoccerAICharacter* SoccerCharacter =
 		Cast<ASoccerAICharacter>(GetPawn());
 
 	if (SoccerCharacter == nullptr)
 	{
+		ResetOffsideRecovery(true);
 		ClearNavigationRecoveryState();
 		ClearPendingGoalkeeperSaveAction();
 		ClearPendingGoalkeeperSaveImpact();
@@ -239,6 +252,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 		MatchManager->IsCharacterInVisualSubstitution(SoccerCharacter)
 	)
 	{
+		ResetOffsideRecovery(true);
 		StopMovement();
 		ClearAerialBallInterceptionMovement();
 		ClearPredictiveBallChaseMovement(SoccerCharacter);
@@ -249,6 +263,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	if (SoccerCharacter->IsTackleFallReactionActive())
 	{
+		ResetOffsideRecovery(true);
 		StopMovement();
 		ClearAerialBallInterceptionMovement();
 		ClearFocus(EAIFocusPriority::Gameplay);
@@ -258,6 +273,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	if (SoccerCharacter->IsTackleEvasionActive())
 	{
+		ResetOffsideRecovery(true);
 		// CharacterBase owns world-space inertia during the in-place jump.
 		// Do not StopMovement here because that would erase the preserved speed.
 		ClearAerialBallInterceptionMovement();
@@ -273,6 +289,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	if (SoccerCharacter->IsTackleActive())
 	{
+		ResetOffsideRecovery(true);
 		// TryStartTackle() already stopped path-following when the action began.
 		// Do NOT call StopMovement() here: tackle inertia is authored by
 		// ASoccerCharacterBase::UpdateTackle() through CharacterMovement velocity.
@@ -287,6 +304,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 	// overwrite movement while the kick is still being authored.
 	if (SoccerCharacter->ShouldAIKickMontageLockController())
 	{
+		ResetOffsideRecovery(true);
 		StopMovement();
 		ClearAerialBallInterceptionMovement();
 		ClearPredictiveBallChaseMovement(SoccerCharacter);
@@ -297,6 +315,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	if (bAerialDebugIsolationEnabled)
 	{
+		ResetOffsideRecovery(true);
 		ASoccerBall* DebugBall = AerialDebugIsolationBall.Get();
 
 		if (!IsValid(DebugBall))
@@ -347,6 +366,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	if (SoccerCharacter->IsAerialActionLocked())
 	{
+		ResetOffsideRecovery(true);
 		StopMovement();
 		ClearAerialBallInterceptionMovement();
 		ClearFocus(EAIFocusPriority::Gameplay);
@@ -356,6 +376,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	if (SoccerCharacter->IsAIDribbleTurnAutoPassActive())
 	{
+		ResetOffsideRecovery(true);
 		if (SoccerCharacter->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper)
 		{
 			ClearPendingGoalkeeperSaveAction();
@@ -422,6 +443,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	if (MatchManager->IsHalfTimeFieldTransitionActive())
 	{
+		ResetOffsideRecovery(true);
 		SoccerCharacter->SetAIChasingBall(false);
 
 		if (SoccerCharacter->IsAIPossessingBall())
@@ -1055,6 +1077,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	if (MatchManager->GetMatchPlayState() != ESoccerMatchPlayState::Playing)
 	{
+		ResetOffsideRecovery(true);
 		SoccerCharacter->SetAIChasingBall(false);
 
 		if (SoccerCharacter->IsAIPossessingBall())
@@ -1083,6 +1106,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	if (bShouldFreezeThisAI)
 	{
+		ResetOffsideRecovery(true);
 		SoccerCharacter->SetAIChasingBall(false);
 
 		if (
@@ -1140,6 +1164,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	if (UpdateAIAutoPassFollow(SoccerCharacter))
 	{
+		ResetOffsideRecovery(true);
 		return;
 	}
 
@@ -1153,6 +1178,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	if (SoccerCharacter->IsAIPossessingBall())
 	{
+		ResetOffsideRecovery(true);
 		if (ReleasePhysicalPossessionIfBallEscaped(SoccerCharacter))
 		{
 			ClearInitialPossessionEscape();
@@ -1237,6 +1263,13 @@ void ASoccerAIController::Tick(float DeltaTime)
 		ClearDefensivePressureOvertakeState();
 	}
 
+	const bool bOffsideRecoverySupportOrder =
+		CurrentOrder == ESoccerAIOrder::AttackSupportShort ||
+		CurrentOrder == ESoccerAIOrder::AttackSupportForward ||
+		CurrentOrder == ESoccerAIOrder::AttackRunIntoSpace ||
+		CurrentOrder == ESoccerAIOrder::AttackWideSupport;
+	if (!bOffsideRecoverySupportOrder) ResetOffsideRecovery(true);
+
 	const bool bProfileDefensiveShapeOrder =
 		CurrentOrder == ESoccerAIOrder::DefendProtectGoalLane ||
 		CurrentOrder == ESoccerAIOrder::DefendCoverCenter ||
@@ -1255,6 +1288,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 		)
 		)
 	{
+		ResetOffsideRecovery(true);
 		return;
 	}
 
@@ -1473,12 +1507,16 @@ void ASoccerAIController::Tick(float DeltaTime)
 			? MatchManager->GetAttackCompensateCoverMoveLocation(SoccerCharacter)
 			: MatchManager->GetAttackShapeMoveLocation(SoccerCharacter);
 
-		const FVector AttackMoveLocation =
+		const FVector ProfileAttackMoveLocation =
 			ApplyAttackingProfileTargetExecution(
 				SoccerCharacter,
 				IdealAttackMoveLocation,
 				CurrentOrder
 			);
+
+		// Run after the profile's positional error, rather than making that error illegal.
+		const FVector AttackMoveLocation = ApplyOffsideReceiverRecovery(
+			SoccerCharacter, ProfileAttackMoveLocation, CurrentOrder);
 
 		if (!AttackMoveLocation.IsNearlyZero())
 		{
@@ -17814,7 +17852,7 @@ bool ASoccerAIController::TryPassToTeammateIfReady(
 			Teammate
 		);
 
-	if (PassTargetLocation.IsNearlyZero())
+	if (PassTargetLocation.IsNearlyZero() || !MatchManager->CanAIExecuteOpenPlayPass(SoccerCharacter, Teammate, PassTargetLocation, AISimplePassHorizontalSpeed))
 	{
 		return false;
 	}
@@ -17927,6 +17965,7 @@ ASoccerCharacterBase* ASoccerAIController::FindSimplePassTeammate(
 			continue;
 		}
 
+        if (IsValid(MatchManager) && MatchManager->IsAIPassReceiverOffside(SoccerCharacter, Candidate)) continue;
 		const float DistanceToCandidate = FVector::Dist2D(
 			SoccerCharacter->GetActorLocation(),
 			Candidate->GetActorLocation()
@@ -19666,6 +19705,12 @@ bool ASoccerAIController::TryExecutePendingMainActionAfterPreparation(
 
 	ClearPendingMainActionAfterPreparation();
 
+    if (ActionToExecute == ESoccerAIPendingMainAction::PassToTeammate &&
+        (!IsValid(MatchManager) || !MatchManager->CanAIExecuteOpenPlayPass(SoccerCharacter, PassReceiverToUse, TargetLocation, AISimplePassHorizontalSpeed)))
+    {
+        return false;
+    }
+
 	// Todo pase, autopase o remate intencional pasa primero
 	// por el sistema de reglas: offside, doble toque, etc.
 	if (!TryRegisterAIKickTouchForRules(SoccerCharacter))
@@ -20574,6 +20619,8 @@ ASoccerAIController::FindBestAerialHeaderTeammate(
 		{
 			continue;
 		}
+
+        if (MatchManager->IsAIPassReceiverOffside(SoccerCharacter, Candidate)) continue;
 
 		const float CandidateDistance =
 			FVector::Dist2D(
@@ -25134,6 +25181,7 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntent(
 		return true;
 
 	case ESoccerAIPendingMainAction::PassToTeammate:
+        if (!IsValid(MatchManager) || !MatchManager->CanAIExecuteOpenPlayPass(SoccerCharacter, CharacterToUse, TargetLocation, RecoveryPassSpeedToUse)) return false;
 		if (
 			TryPrepareMainActionIfBlocked(
 				SoccerCharacter,
@@ -25342,7 +25390,8 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntentAtDefensiveContact(
 
 	if (ActionToExecute == ESoccerAIPendingMainAction::PassToTeammate)
 	{
-		if (!IsValid(TargetCharacter) || TargetCharacter->GetTeam() != SoccerCharacter->GetTeam())
+		if (!IsValid(TargetCharacter) || TargetCharacter->GetTeam() != SoccerCharacter->GetTeam() ||
+            MatchManager->IsAIPassReceiverOffside(SoccerCharacter, TargetCharacter))
 		{
 			ActionToExecute = ESoccerAIPendingMainAction::AutoPass;
 		}
@@ -25720,6 +25769,92 @@ FVector ASoccerAIController::BuildAIAutoPassFollowMoveLocation(
 	}
 
 	return MoveLocation;
+}
+
+void ASoccerAIController::ResetOffsideRecovery(bool bLogCancellation)
+{
+    if (bOffsideRecoveryActive)
+    {
+        if (bLogCancellation && IsValid(MatchManager) && MatchManager->IsAIOffsideRecoveryLoggingEnabled())
+        {
+            UE_LOG(LogTemp, Log, TEXT("[BotPass42] CANCEL receiver=%s peak=%.1f"),
+                *GetNameSafe(OffsideRecoveryPawn.Get()), OffsideRecoveryPeakMargin);
+        }
+        ClearFilteredMoveRequest();
+    }
+    OffsideRecoveryPawn.Reset();
+    LastOffsideRecoveryUpdate = NextOffsideRecoverySample = -1000.0f;
+    OffsideRecoveryDetectedAt = OffsideRecoveryStartedAt = -1000.0f;
+    OffsideRecoveryPeakMargin = 0.0f;
+    bOffsideRecoveryActive = false;
+    OffsideRecoveryTarget = FVector::ZeroVector;
+}
+
+FVector ASoccerAIController::ApplyOffsideReceiverRecovery(ASoccerAICharacter* RecoveringCharacter,
+    const FVector& TacticalTarget, ESoccerAIOrder Order)
+{
+    if (!IsValid(MatchManager) || !IsValid(RecoveringCharacter) || !GetWorld() ||
+        !MatchManager->ShouldConsiderAIOffsideRecovery(RecoveringCharacter, Order))
+    {
+        ResetOffsideRecovery(true);
+        return TacticalTarget;
+    }
+    const float Now = GetWorld()->GetTimeSeconds();
+    // A montage, restart, stoppage, substitution or other higher-priority branch
+    // may bypass this method. Never resume a stale episode afterward.
+    if (OffsideRecoveryPawn.Get() != RecoveringCharacter || Now < LastOffsideRecoveryUpdate ||
+        Now - LastOffsideRecoveryUpdate > 0.50f)
+    {
+        ResetOffsideRecovery(true);
+        OffsideRecoveryPawn = RecoveringCharacter;
+        // Stable phase spreads the extra geometry observations across frames;
+        // it is not a random error in the player's understanding of offside.
+        NextOffsideRecoverySample = Now + MatchManager->GetAIOffsideRecoverySampleInterval() *
+            (static_cast<float>(RecoveringCharacter->GetUniqueID() % 7u) / 7.0f);
+    }
+    LastOffsideRecoveryUpdate = Now;
+    if (Now >= NextOffsideRecoverySample)
+    {
+        NextOffsideRecoverySample = Now + MatchManager->GetAIOffsideRecoverySampleInterval();
+        FVector Target;
+        float Margin = 0.0f, Future = 0.0f, ReactionDelay = 0.0f;
+        const bool bNeedsRecovery = MatchManager->TryBuildAIOffsideRecoveryTarget(RecoveringCharacter, TacticalTarget,
+            bOffsideRecoveryActive, OffsideRecoveryTarget, Target, Margin, Future, ReactionDelay);
+        if (!bNeedsRecovery)
+        {
+            if (bOffsideRecoveryActive && MatchManager->IsAIOffsideRecoveryLoggingEnabled())
+            {
+                UE_LOG(LogTemp, Log, TEXT("[BotPass42] END receiver=%s elapsed=%.2f moving=%.2f peak=%.1f margin=%.1f predicted=%.1f"),
+                    *RecoveringCharacter->GetName(), Now - OffsideRecoveryDetectedAt, Now - OffsideRecoveryStartedAt,
+                    OffsideRecoveryPeakMargin, Margin, Future);
+            }
+            if (bOffsideRecoveryActive) ClearFilteredMoveRequest();
+            OffsideRecoveryDetectedAt = OffsideRecoveryStartedAt = -1000.0f;
+            OffsideRecoveryPeakMargin = 0.0f;
+            bOffsideRecoveryActive = false;
+        }
+        else
+        {
+            if (OffsideRecoveryDetectedAt < 0.0f) OffsideRecoveryDetectedAt = Now;
+            OffsideRecoveryPeakMargin = FMath::Max(OffsideRecoveryPeakMargin, Margin);
+            if (!bOffsideRecoveryActive && Now - OffsideRecoveryDetectedAt >= ReactionDelay)
+            {
+                bOffsideRecoveryActive = true;
+                OffsideRecoveryStartedAt = Now;
+                ClearFilteredMoveRequest(); // Only once on entry; no forced repath every tick.
+                if (MatchManager->IsAIOffsideRecoveryLoggingEnabled())
+                {
+                    UE_LOG(LogTemp, Log, TEXT("[BotPass42] START receiver=%s positioning=%.0f anticipation=%.0f decision=%.0f vision=%.0f creativity=%.0f reaction=%.2f elapsed=%.2f margin=%.1f predicted=%.1f target=%s"),
+                        *RecoveringCharacter->GetName(), 100.0f * RecoveringCharacter->GetPlayerProfileOffBallPositioningAlpha(),
+                        100.0f * RecoveringCharacter->GetPlayerProfileAnticipationAlpha(), 100.0f * RecoveringCharacter->GetPlayerProfileDecisionMakingAlpha(),
+                        100.0f * RecoveringCharacter->GetPlayerProfileVisionAlpha(), 100.0f * RecoveringCharacter->GetPlayerProfileCreativityAlpha(),
+                        ReactionDelay, Now - OffsideRecoveryDetectedAt, Margin, Future, *Target.ToString());
+                }
+            }
+            if (bOffsideRecoveryActive) OffsideRecoveryTarget = Target;
+        }
+    }
+    return bOffsideRecoveryActive ? OffsideRecoveryTarget : TacticalTarget;
 }
 
 void ASoccerAIController::ClearFilteredMoveRequest()
@@ -26118,6 +26253,15 @@ bool ASoccerAIController::TrySmartAttackPass(
 		}
 		return false;
 	}
+    if (!MatchManager->CanAIExecuteOpenPlayPass(SoccerCharacter, Receiver, PassTargetLocation, PassHorizontalSpeed))
+    {
+        if (bSpatial)
+        {
+            LastFailedSpatialAttackPassTime = Now;
+            bLastFailedSpatialAttackPassRetention = bUsePossessionRetentionThreshold;
+        }
+        return false;
+    }
 	LastFailedSpatialAttackPassTime = -1000.0f;
 
 	if (!TryRegisterAIKickTouchForRules(SoccerCharacter))

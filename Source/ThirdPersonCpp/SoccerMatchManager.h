@@ -912,6 +912,21 @@ public:
 		const FVector& PassTargetLocation
 	);
 
+	// PasesBots4.1: preventive open-play selection, never a referee decision.
+	bool IsAIPassReceiverOffside(const ASoccerAICharacter* Passer,
+		const ASoccerCharacterBase* Receiver, float ContactDelay = 0.0f, bool bLog = true) const;
+	bool CanAIExecuteOpenPlayPass(const ASoccerAICharacter* Passer,
+		const ASoccerCharacterBase* Receiver, const FVector& Target, float Speed) const;
+	void NotifyDelayedOpenPlayPassContact(ASoccerAICharacter* Passer, ASoccerBall* Ball);
+
+	// PasesBots4.2: optional recovery of legal receiving positions in open play.
+	bool ShouldConsiderAIOffsideRecovery(const ASoccerAICharacter* Character, ESoccerAIOrder Order) const;
+	bool TryBuildAIOffsideRecoveryTarget(const ASoccerAICharacter* Character, const FVector& TacticalTarget,
+		bool bAlreadyRecovering, const FVector& PreviousTarget, FVector& OutTarget,
+		float& OutMargin, float& OutFutureMargin, float& OutReactionDelay) const;
+	float GetAIOffsideRecoverySampleInterval() const { return FMath::Clamp(AIOffsideRecoverySampleInterval, 0.10f, 0.40f); }
+	bool IsAIOffsideRecoveryLoggingEnabled() const { return bLogAIOffsideRecovery; }
+
 	//offside
 
 	void StartAttackRunReleaseForTeam(ESoccerTeam Team);
@@ -2308,6 +2323,9 @@ bool IsPenaltyMatchStateActive() const;
 		float& OutFieldLength
 	) const;
 
+	bool TryGetOffsideDefenderProgress(ESoccerTeam AttackingTeam, const FVector& OwnGoalLocation,
+		const FVector& AttackDirection, float PredictionTime, float& OutProgress) const;
+
 	bool TryGetOffsideSafeProgressForTeam(
 		ESoccerTeam AttackingTeam,
 		float& OutSafeProgress,
@@ -3325,6 +3343,7 @@ bool IsPenaltyMatchStateActive() const;
 	// solo evita que la IA trate inmediatamente el pase como una pelota
 	// neutral y vuelva a mandar al pasador a perseguirla.
 	bool bOpenPlayPassIntentActive = false;
+	bool bOpenPlayPassAwaitingOffsideContact = false;
 
 	UPROPERTY()
 		ASoccerCharacterBase* OpenPlayPasser = nullptr;
@@ -4846,6 +4865,37 @@ bool IsPenaltyMatchStateActive() const;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Offside")
 		float OffsidePositionTolerance = 65.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Offside|Pass Intelligence")
+		bool bEnableAIPassOffsideAwareness = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Offside|Pass Intelligence", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+		float AIPassOffsideMaxPredictionTime = 0.50f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Offside|Pass Intelligence")
+		bool bRestrictAttackRunReleaseToPassReceiver = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Offside|Pass Intelligence")
+		bool bRefreshDelayedPassOffsideAtContact = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Offside|Pass Intelligence")
+		bool bLogAIPassOffside = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Offside|Receiver Intelligence")
+		bool bEnableAIOffsideRecovery = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Offside|Receiver Intelligence", meta = (ClampMin = "0.10", ClampMax = "0.40"))
+		float AIOffsideRecoverySampleInterval = 0.18f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Offside|Receiver Intelligence")
+		bool bLogAIOffsideRecovery = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Offside|Pass Intelligence", meta = (ClampMin = "0.0", ClampMax = "5.0"))
+		float AIPassOffsideRejectLogInterval = 0.75f;
+
+	// Diagnostics only: bounded, per passer/receiver, not a gameplay cache.
+	mutable TMap<uint64, float> LastAIPassOffsideRejectLogTime;
+
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Offside|Freeze")
 		bool bEnableOffsideFreezePresentation = true;
