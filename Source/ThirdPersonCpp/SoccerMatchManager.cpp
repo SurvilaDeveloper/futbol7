@@ -27070,9 +27070,9 @@ void ASoccerMatchManager::ClearActiveRestartExecutionReceiver()
 	bActiveRestartExecutionReceiverIsHuman = false;
 }
 
-// PasesBots2: open-play ground passes from a carrier who already owns the ball.
-// The receiver's movement is observed; no manual input or profile-dependent
-// search budget is used here. Tactical score and legal kick path stay unchanged.
+// PasesBots3: autonomous open-play ground passes from a carrier with possession.
+// Individual intelligence belongs to the AI carrier, not the receiving player.
+// The profile limits perceived opportunities; legality and physics stay common.
 bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 	const ASoccerAICharacter* BallCarrier, ASoccerCharacterBase*& OutReceiver,
 	FVector& OutTargetLocation, ESoccerAttackPassType& OutPassType, float& OutScore,
@@ -27104,6 +27104,28 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 		else if (Player->GetPlayerRole() != ESoccerPlayerRole::Goalkeeper &&
 			CanCharacterBePassReceiverNow(BallCarrier, Player)) Receivers.Add(Player);
 	}
+	// Read the current profile on each decision, including after substitutions.
+	const float Vision = BallCarrier->GetPlayerProfileVisionAlpha();
+	const float Creativity = BallCarrier->GetPlayerProfileCreativityAlpha();
+	const float Anticipation = BallCarrier->GetPlayerProfileAnticipationAlpha();
+	const float Decision = BallCarrier->GetPlayerProfileDecisionMakingAlpha();
+	const float Composure = BallCarrier->GetPlayerProfileComposureAlpha();
+	const FVector CarrierLocation = BallCarrier->GetActorLocation();
+	const FVector CarrierFacing = BallCarrier->GetActorForwardVector().GetSafeNormal2D();
+	float Pressure = 0.0f;
+	if (bEnableAttackPassProfileIntelligence)
+	{
+		const float PressureRadius = FMath::Max(50.0f, AttackCarrierPressureRadius);
+		for (const ASoccerCharacterBase* Opponent : Opponents)
+		{
+			Pressure = FMath::Max(Pressure, 1.0f - FMath::Clamp(
+				FVector::Dist2D(CarrierLocation, Opponent->GetActorLocation()) / PressureRadius, 0.0f, 1.0f));
+		}
+	}
+	const SoccerPassShared::FAutonomousPassSearchPolicy Policy = SoccerPassShared::BuildAutonomousPassSearchPolicy(
+		bEnableAttackPassProfileIntelligence, AttackPassSpatialTrajectoryBudget, Vision, Creativity,
+		Anticipation, Decision, Composure, Pressure, AttackPassProfileMinimumBudgetFraction,
+		AttackPassProfilePressureSearchPenalty, AttackPassProfilePerceptionPenalty);
 	struct FSpatialCandidate
 	{
 		ASoccerCharacterBase* Receiver = nullptr;
@@ -27129,6 +27151,14 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 	for (ASoccerCharacterBase* Receiver : Receivers)
 	{
 		const FVector ReceiverLocation = Receiver->GetActorLocation();
+		// Short passes and teammates in front of the carrier are easier to notice.
+		// No receiver is hidden by a hard cutoff; this only changes shortlist rank.
+		const FVector ToReceiver = ReceiverLocation - CarrierLocation;
+		const float DistanceComplexity = FMath::Clamp(ToReceiver.Size2D() /
+			FMath::Max(1.0f, AttackDecisionMaxPassDistance), 0.0f, 1.0f);
+		const float BehindComplexity = FMath::Max(0.0f, -FVector::DotProduct(
+			CarrierFacing, ToReceiver.GetSafeNormal2D()));
+		const float PerceptionCost = Policy.PerceptionPenalty * (0.65f * DistanceComplexity + 0.35f * BehindComplexity);
 		const FVector Velocity = Receiver->GetVelocity();
 		const float Speed = Velocity.Size2D();
 		const bool bRunning = Speed >= FMath::Max(1.0f, AttackPassForwardRunMinSpeed);
@@ -27187,7 +27217,7 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 				if (!SoccerBall->EstimateTargetKickTravelTime(Target, C.KickSpeed, MinTravel, MaxTravel, false, NominalTime)) return;
 				const float RunDistance = SoccerPassShared::PredictAcceleratingRunDistance(Speed, DesiredSpeed, Acceleration, C.Contact + NominalTime);
 				const float Continuity = SoccerPassShared::ScoreRunningContinuity(ReceiverLocation, RunDirection, DesiredSpeed, RunDistance, Target);
-				C.Rank = Tactical + (bRunning ? Weight * (Continuity - 0.5f) : 0.0f);
+				C.Rank = Tactical + (bRunning ? Weight * Policy.ContinuityWeight * (Continuity - 0.5f) : 0.0f) - PerceptionCost;
 				Candidates.Add(C);
 			};
 			AddTarget(Seed);
@@ -27208,19 +27238,27 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 			SoccerBall->EstimateTargetKickTravelTime(Seed, NominalSpeed, MinTravel, MaxTravel, false, NominalTime);
 			const bool bAligned = bRunning && FVector::DotProduct(RunDirection, TypeDirection) >= 0.35f;
 			const float PhysicalLead = bAligned ? SoccerPassShared::PredictAcceleratingRunDistance(
-				Speed, DesiredSpeed, Acceleration, Contact + NominalTime) : BaseLead;
+				Speed, DesiredSpeed, Acceleration, Contact + NominalTime) * Policy.PhysicalLeadScale : BaseLead;
 			const float Distances[] = {BaseLead, BaseLead * 0.65f, FMath::Max(BaseLead * 1.35f, PhysicalLead),
 				FMath::Max(BaseLead * 1.75f, PhysicalLead * 1.60f)};
-			const float Angles[] = {0.0f, -HalfAngle, HalfAngle};
-			for (float Angle : Angles)
+			const float EffectiveHalfAngle = HalfAngle * Policy.HalfAngleScale;
+			const float Angles[] = {0.0f, -EffectiveHalfAngle, EffectiveHalfAngle,
+				-EffectiveHalfAngle * 0.5f, EffectiveHalfAngle * 0.5f};
+			const int32 AngleCount = Policy.bUseIntermediateAngles ? 5 : Policy.bUseSideAngles ? 3 : 1;
+			for (int32 AngleIndex = 0; AngleIndex < AngleCount; ++AngleIndex)
 			{
-				const FVector Direction = SearchDirection.RotateAngleAxis(Angle, FVector::UpVector).GetSafeNormal2D();
-				for (float Distance : Distances) AddTarget(ReceiverLocation + Direction * FMath::Min(MaxLead, Distance));
+				const FVector Direction = SearchDirection.RotateAngleAxis(Angles[AngleIndex], FVector::UpVector).GetSafeNormal2D();
+				// Extra intermediate angles cost at most two additional targets per type.
+				const int32 DistanceCount = AngleIndex >= 3 ? 1 : Policy.DistanceCount;
+				for (int32 DistanceIndex = 0; DistanceIndex < DistanceCount; ++DistanceIndex)
+				{
+					AddTarget(ReceiverLocation + Direction * FMath::Min(MaxLead, Distances[DistanceIndex]));
+				}
 			}
 		}
 	}
 	Candidates.Sort([](const FSpatialCandidate& A, const FSpatialCandidate& B) { return A.Rank > B.Rank; });
-	const int32 Budget = FMath::Min(Candidates.Num(), FMath::Clamp(AttackPassSpatialTrajectoryBudget, 1, 20));
+	const int32 Budget = FMath::Min(Candidates.Num(), Policy.Budget);
 	// Give each receiver's best option a chance before using the remaining budget
 	// on alternative spaces. This avoids simulating only one receiver's many aims.
 	TArray<int32> PreviewIndices;
@@ -27288,8 +27326,10 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 			if (bRunning && C.Type == ESoccerAttackPassType::ForwardSpace && Continuity < MinimumContinuity) continue;
 			const float Proximity = 1.0f - FMath::Clamp(DistanceToAim / Radius, 0.0f, 1.0f);
 			const float Alignment = bRunning ? FVector::DotProduct(Offset.GetSafeNormal2D(), C.RunDirection) : 1.0f;
-			const float Quality = SoccerPassShared::ScorePassReception(0.0f, bRunning ? 1.0f : 0.0f,
-				Continuity, Timing.EffectiveMargin, Proximity, Alignment, Timing.ReceptionTime) - (bRunning ? 0.5f : 0.0f);
+			const float ContinuityWeight = bRunning ? Policy.ContinuityWeight : 0.0f;
+			const float Quality = SoccerPassShared::ScorePassReception(0.0f, ContinuityWeight,
+				Continuity, Timing.EffectiveMargin, Proximity, Alignment, Timing.ReceptionTime) - 0.5f * ContinuityWeight
+				+ 0.15f * (Policy.MarginWeight - 1.0f) * FMath::Clamp(Timing.EffectiveMargin, -0.5f, 1.0f);
 			const float Score = C.TacticalScore + Weight * Quality;
 			bValid = true;
 			if (Score > OutScore)
@@ -27304,6 +27344,13 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 	if (bLogAttackPassSpatialEvaluation)
 	{
 		const double ElapsedMs = (FPlatformTime::Seconds() - StartSeconds) * 1000.0;
+		// Keep the original BotPass2 PLAN/NO_RECEPTION format for comparisons.
+		UE_LOG(LogTemp, Log, TEXT("[BotPass3] PROFILE passer=%s enabled=%d profile=%d vision=%.0f creativity=%.0f anticipation=%.0f decision=%.0f composure=%.0f pressure=%.2f focus=%.2f effectiveVision=%.2f budget=%d simulated=%d angles=%d halfAngle=%.1f distances=%d leadScale=%.2f qualityWeight=%.2f ms=%.2f"),
+			*BallCarrier->GetName(), bEnableAttackPassProfileIntelligence ? 1 : 0, BallCarrier->HasPlayerProfile() ? 1 : 0,
+			Vision * 100.0f, Creativity * 100.0f, Anticipation * 100.0f, Decision * 100.0f, Composure * 100.0f,
+			Pressure, Policy.Focus, Policy.EffectiveVision, Policy.Budget, PreviewIndices.Num(),
+			Policy.bUseIntermediateAngles ? 5 : Policy.bUseSideAngles ? 3 : 1, HalfAngle * Policy.HalfAngleScale,
+			Policy.DistanceCount, Policy.PhysicalLeadScale, Policy.ContinuityWeight, ElapsedMs);
 		const TCHAR* Type = OutPassType == ESoccerAttackPassType::ForwardSpace ? TEXT("FORWARD_SPACE") :
 			OutPassType == ESoccerAttackPassType::RetentionSpace ? TEXT("RETENTION_SPACE") : TEXT("TO_FEET");
 		if (IsValid(OutReceiver))

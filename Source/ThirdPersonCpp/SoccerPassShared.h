@@ -97,6 +97,58 @@ namespace SoccerPassShared
             0.08f * AimProximity + 0.08f * TacticalAlignment - 0.03f * ReceptionTime;
     }
 
+    // PasesBots3: the carrier's tactical attributes limit the search, never the
+    // physical feasibility checks. Values are normalized, independent of a pawn.
+    struct FAutonomousPassSearchPolicy
+    {
+        float EffectiveVision = 0.5f;
+        float EffectiveCreativity = 0.5f;
+        float EffectiveAnticipation = 0.5f;
+        float EffectiveDecision = 0.5f;
+        float Focus = 1.0f;
+        int32 Budget = 12;
+        int32 DistanceCount = 4;
+        float HalfAngleScale = 1.0f;
+        bool bUseSideAngles = true;
+        bool bUseIntermediateAngles = false;
+        float PhysicalLeadScale = 1.0f;
+        float ContinuityWeight = 1.0f;
+        float MarginWeight = 1.0f;
+        float PerceptionPenalty = 0.0f;
+    };
+
+    inline FAutonomousPassSearchPolicy BuildAutonomousPassSearchPolicy(bool bEnabled,
+        int32 GlobalBudget, float Vision, float Creativity, float Anticipation,
+        float Decision, float Composure, float Pressure, float MinBudgetFraction,
+        float PressureSearchPenalty, float MaxPerceptionPenalty)
+    {
+        FAutonomousPassSearchPolicy P;
+        P.Budget = FMath::Clamp(GlobalBudget, 1, 20);
+        if (!bEnabled) return P; // exact PasesBots2.1 search policy
+        const float V = FMath::Clamp(Vision, 0.0f, 1.0f);
+        const float C = FMath::Clamp(Creativity, 0.0f, 1.0f);
+        const float A = FMath::Clamp(Anticipation, 0.0f, 1.0f);
+        const float D = FMath::Clamp(Decision, 0.0f, 1.0f);
+        const float Calm = FMath::Clamp(Composure, 0.0f, 1.0f);
+        P.Focus = 1.0f - FMath::Clamp(PressureSearchPenalty, 0.0f, 0.5f) *
+            FMath::Clamp(Pressure, 0.0f, 1.0f) * (1.0f - Calm);
+        P.EffectiveVision = V * P.Focus;
+        P.EffectiveCreativity = C * P.Focus;
+        P.EffectiveAnticipation = A * P.Focus;
+        P.EffectiveDecision = D * P.Focus;
+        P.Budget = FMath::Clamp(FMath::RoundToInt(P.Budget * FMath::Lerp(
+            FMath::Clamp(MinBudgetFraction, 0.1f, 1.0f), 1.0f, P.EffectiveVision)), 1, P.Budget);
+        P.DistanceCount = P.EffectiveCreativity < 0.25f ? 2 : P.EffectiveCreativity < 0.45f ? 3 : 4;
+        P.HalfAngleScale = FMath::Lerp(0.4f, 1.0f, P.EffectiveCreativity);
+        P.bUseSideAngles = P.EffectiveCreativity >= 0.20f;
+        P.bUseIntermediateAngles = P.EffectiveCreativity >= 0.80f;
+        P.PhysicalLeadScale = FMath::Lerp(0.65f, 1.35f, P.EffectiveAnticipation);
+        P.ContinuityWeight = FMath::Lerp(0.5f, 1.5f, P.EffectiveDecision);
+        P.MarginWeight = FMath::Lerp(0.5f, 1.5f, P.EffectiveDecision);
+        P.PerceptionPenalty = FMath::Max(0.0f, MaxPerceptionPenalty) * (1.0f - P.EffectiveVision);
+        return P;
+    }
+
     // Original open-play pass-intent expiry criterion. Role, team, restart
     // and possession checks remain the responsibility of each game mode.
     inline bool IsPassTravelActive(float Elapsed, float Speed, float ReceiverDistance,

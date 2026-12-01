@@ -4002,6 +4002,22 @@ bool IsPenaltyMatchStateActive() const;
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
 		int32 AttackPassSpatialTrajectoryBudget = 12;
 
+	// PasesBots3: individual tactical profile of the autonomous carrier only.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Player Intelligence")
+		bool bEnableAttackPassProfileIntelligence = true;
+
+	// Minimum fraction of the global trajectory budget for zero effective vision.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Player Intelligence", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+		float AttackPassProfileMinimumBudgetFraction = 0.33333334f;
+
+	// Maximum relative search-focus loss under pressure, moderated by composure.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Player Intelligence", meta = (ClampMin = "0.0", ClampMax = "0.5"))
+		float AttackPassProfilePressureSearchPenalty = 0.35f;
+
+	// Shortlist-only penalty for distant/less obvious receivers with low vision.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass|Player Intelligence", meta = (ClampMin = "0.0"))
+		float AttackPassProfilePerceptionPenalty = 160.0f;
+
 	// Maximum lead from receiver, independent of the legacy seed cap.
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
 		float AttackPassSpatialMaxLeadDistance = 1500.0f;
