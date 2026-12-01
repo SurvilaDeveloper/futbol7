@@ -1507,7 +1507,11 @@ namespace
 			Ball->GetTargetKickLaunchSerial() == PreviousLaunchSerial) return;
 		for (TActorIterator<ASoccerMatchManager> It(Passer->GetWorld()); It; ++It)
 		{
-			if (IsValid(*It)) (*It)->NotifyHumanRequestedPassKick(Passer, Ball, PlannedTarget, bAerial);
+            if (IsValid(*It))
+            {
+                (*It)->NotifyHumanRequestedPassKick(Passer, Ball, PlannedTarget, bAerial);
+                (*It)->NotifyBotPassKick5(Passer, Ball, PlannedTarget, bAerial);
+            }
 		}
 	}
 }

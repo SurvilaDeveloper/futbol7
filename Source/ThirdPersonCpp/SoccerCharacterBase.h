@@ -19,6 +19,7 @@ class USoccerPlayerProfile;
 class USkeletalMesh;
 class USkeletalMeshComponent;
 class ASoccerMatchManager;
+struct FBotPassReceptionHint5;
 class USoccerFootstepAudioComponent;
 
 UCLASS(Blueprintable)
@@ -195,7 +196,8 @@ public:
 	 */
 	bool FindBestBallInterception(
 		const ASoccerBall* SoccerBall,
-		FSoccerBallInterceptionResult& OutResult
+		FSoccerBallInterceptionResult& OutResult,
+        const FBotPassReceptionHint5* ReceptionHint5 = nullptr
 	) const;
 
 	/*
@@ -207,7 +209,8 @@ public:
 		FVector& OutPursuitLocation,
 		FSoccerBallInterceptionResult* OutResult = nullptr,
 		float RefreshIntervalOverride = -1.0f,
-		bool bForceRefresh = false
+		bool bForceRefresh = false,
+        const ASoccerMatchManager* ReceptionManager5 = nullptr
 	);
 
 	void ClearBallPursuitTarget();
@@ -605,7 +608,8 @@ protected:
 	bool FindBestBallInterceptionFromTrajectory(
 		const TArray<FSoccerBallTrajectorySample>& Trajectory,
 		int32 TrajectoryRevision,
-		FSoccerBallInterceptionResult& OutResult
+		FSoccerBallInterceptionResult& OutResult,
+        const FBotPassReceptionHint5* ReceptionHint5 = nullptr
 	) const;
 
 	void UpdateGroundInterceptionPredictionDebug(float DeltaTime);
@@ -1805,6 +1809,7 @@ private:
 	float StableGroundBallPursuitSelectionTime = -1000.0f;
 	float StableGroundBallPursuitLastRefreshTime = -1000.0f;
 	int32 StableBallPursuitTrajectoryRevision = 0;
+    int32 StableBallPursuitReceptionId5 = 0;
 
 	// One playback per actual tackle; never a static/global notify cooldown.
 	bool bTackleSlideAudioPlayed = false;

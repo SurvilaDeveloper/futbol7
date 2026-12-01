@@ -17,6 +17,7 @@ class ASoccerCharacterBase;
 class AThirdPersonCppCharacter;
 class AActor;
 enum class ESoccerAttackPassType : uint8;
+struct FBotPassPlan5;
 
 
 enum class ESoccerAIIntent : uint8
@@ -2186,7 +2187,7 @@ private:
 		FVector& OutTargetLocation,
 		ESoccerAttackPassType& OutPassType,
 		float& OutPassScore,
-		float& OutHorizontalSpeed, bool* OutAerial = nullptr
+		float& OutHorizontalSpeed, bool* OutAerial = nullptr, FBotPassPlan5* OutPlan5 = nullptr
 	) const;
 
 	void ClearFilteredDefenseMoveRequest();

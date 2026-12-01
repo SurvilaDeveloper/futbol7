@@ -66,6 +66,35 @@ namespace SoccerPassShared
             FMath::Min(CurrentLine, FutureLine) - Policy.RecoveryBuffer);
     }
 
+    // PasesBots5: only a small preference among already reachable live samples.
+    struct FBotReceptionPolicy5
+    {
+        float Readiness;
+        float ReactionTime;
+        float ExtraTravelTime;
+        float ContinuityWeight;
+    };
+
+    inline FBotReceptionPolicy5 BuildBotReceptionPolicy5(float Anticipation, float Positioning, float Decision)
+    {
+        const float Reading = 0.45f * FMath::Clamp(Anticipation, 0.0f, 1.0f) +
+            0.35f * FMath::Clamp(Positioning, 0.0f, 1.0f) + 0.20f * FMath::Clamp(Decision, 0.0f, 1.0f);
+        FBotReceptionPolicy5 P;
+        P.Readiness = Reading;
+        P.ReactionTime = FMath::Lerp(0.25f, 0.08f, Reading);
+        P.ExtraTravelTime = FMath::Lerp(0.05f, 0.16f, Reading);
+        P.ContinuityWeight = FMath::Lerp(0.35f, 0.70f, Reading);
+        return P;
+    }
+
+    inline bool CanCompareReceptionSample5(float EarliestTime, float CandidateTime, float MaxExtraTime,
+        float EarliestMargin, float CandidateMargin)
+    {
+        return EarliestTime >= 0.20f && CandidateTime >= EarliestTime &&
+            CandidateTime - EarliestTime <= FMath::Clamp(MaxExtraTime, 0.0f, 0.16f) + KINDA_SMALL_NUMBER &&
+            CandidateMargin >= FMath::Max(0.0f, EarliestMargin - 0.05f);
+    }
+
     // Original 6AN rolling-pass calibration. No new trajectory model.
     inline float GroundPassRequiredInput6AN(float DistanceCm, float Damping, float HorizontalLaunchScale)
     {

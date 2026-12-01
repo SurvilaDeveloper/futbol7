@@ -22,6 +22,7 @@
 #include "SoccerMatchManager.generated.h"
 
 class ASoccerBall;
+class ASoccerMatchManager;
 class ASoccerField;
 class ASoccerAICharacter;
 class ASoccerCharacterBase;
@@ -68,6 +69,47 @@ enum class ESoccerAttackPassType : uint8
 	ToFeet,
 	ForwardSpace,
 	RetentionSpace
+};
+
+// PasesBots5: one prediction copied by value from the winning spatial sample.
+struct FBotPassPlan5
+{
+    bool bValid = false;
+    FVector Reception = FVector::ZeroVector;
+    float ReceptionTime = 0.0f;
+    float ContactDelay = 0.0f;
+    float Continuity = 0.0f;
+    float Margin = 0.0f;
+};
+
+struct FBotPassTrace5
+{
+    int32 Id = 0;
+    TWeakObjectPtr<ASoccerAICharacter> Passer;
+    TWeakObjectPtr<ASoccerCharacterBase> Receiver;
+    FVector Target = FVector::ZeroVector;
+    FBotPassPlan5 Plan;
+    ESoccerAttackPassType Type = ESoccerAttackPassType::ToFeet;
+    bool bAerial = false;
+    float DecisionTime = 0.0f;
+    float KickTime = -1.0f;
+    uint32 LaunchSerial = 0;
+    int32 LaunchRevision = 0;
+    float TouchTime = -1.0f;
+    FVector TouchLocation = FVector::ZeroVector;
+    float SpeedAtKick = -1.0f;
+    float MinimumSpeed = -1.0f;
+    float SpeedAtTouch = -1.0f;
+};
+
+// Optional, short-lived reference for the existing shared ground pursuit solver.
+struct FBotPassReceptionHint5
+{
+    int32 Id = 0;
+    FVector Reception = FVector::ZeroVector;
+    float MaxExtraTime = 0.0f;
+    float ContinuityWeight = 0.0f;
+    const ASoccerMatchManager* Manager = nullptr;
 };
 
 // Diagnostic result for one requested-pass evaluation. Not persisted or replicated.
@@ -809,7 +851,7 @@ public:
 		float& OutScore,
 		bool bUsePossessionRetentionThreshold = false,
 		bool bRequireCurrentPossession = true,
-		bool* OutAerial = nullptr
+		bool* OutAerial = nullptr, FBotPassPlan5* OutPlan5 = nullptr
 	) const;
 
 	/*
@@ -911,6 +953,16 @@ public:
 		ASoccerCharacterBase* IntendedReceiver,
 		const FVector& PassTargetLocation
 	);
+
+    // PasesBots5: live launch telemetry and optional reception coordination.
+    void BeginBotPassTrace5(ASoccerAICharacter* Passer, ASoccerCharacterBase* Receiver,
+        const FVector& Target, ESoccerAttackPassType Type, bool bAerial, const FBotPassPlan5& Plan);
+    void NotifyBotPassKick5(ASoccerAICharacter* Passer, ASoccerBall* Ball, const FVector& Target, bool bAerial);
+    bool TryGetBotPassReceptionHint5(const ASoccerCharacterBase* Receiver, const ASoccerBall* Ball,
+        FBotPassReceptionHint5& OutHint) const;
+    void LogBotPassReceptionChoice5(int32 Id, const FVector& First, const FVector& Selected,
+        float ExtraTime, float QualityGain) const;
+    bool IsBotPassReceptionSampleSafe5(const ASoccerCharacterBase* Receiver, const FVector& Location, float BallTime) const;
 
 	// PasesBots4.1: preventive open-play selection, never a referee decision.
 	bool IsAIPassReceiverOffside(const ASoccerAICharacter* Passer,
@@ -1439,6 +1491,11 @@ bool IsPenaltyMatchStateActive() const;
 		const AThirdPersonCppCharacter* RequestingHuman
 	) const;
 
+
+    void UpdateBotPassTrace5();
+    void ObserveBotPassTouch5(ASoccerCharacterBase* Toucher, bool bIntentional, bool bOffside);
+    void FinishBotPassTrace5(const TCHAR* Outcome, bool bControlled = false);
+    bool HasBotPassReceiverControl5() const;
 
 	void UpdateOpenPlayPassIntent();
 
@@ -1997,7 +2054,7 @@ bool IsPenaltyMatchStateActive() const;
 	bool FindBestSpatialAttackPassOption(
 		const ASoccerAICharacter* BallCarrier, ASoccerCharacterBase*& OutReceiver,
 		FVector& OutTargetLocation, ESoccerAttackPassType& OutPassType, float& OutScore,
-		bool bUsePossessionRetentionThreshold, bool* OutAerial) const;
+		bool bUsePossessionRetentionThreshold, bool* OutAerial, FBotPassPlan5* OutPlan5) const;
 
 	float ScoreAttackPassOption(
 		const ASoccerAICharacter* BallCarrier,
@@ -3342,6 +3399,14 @@ bool IsPenaltyMatchStateActive() const;
 	// Intencion temporal del pase de juego abierto. No representa posesion:
 	// solo evita que la IA trate inmediatamente el pase como una pelota
 	// neutral y vuelva a mandar al pasador a perseguirla.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Pass Intent|Receiver Coordination")
+        bool bEnableBotPassReceptionCoordination5 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Pass Intent|Receiver Coordination")
+        bool bLogBotPassResults5 = true;
+    FBotPassTrace5 BotPassTrace5;
+    int32 NextBotPassTraceId5 = 0;
+    mutable int32 LastBotPassChoiceLogId5 = 0;
+
 	bool bOpenPlayPassIntentActive = false;
 	bool bOpenPlayPassAwaitingOffsideContact = false;
 

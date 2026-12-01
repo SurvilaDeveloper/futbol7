@@ -22111,7 +22111,8 @@ bool ASoccerAIController::ResolvePredictiveBallChaseLocation(
 			SoccerBall,
 			OutMoveLocation,
 			nullptr,
-			FMath::Max(0.02f, EffectivePredictiveTargetRefreshInterval)
+			FMath::Max(0.02f, EffectivePredictiveTargetRefreshInterval), false,
+            IsValid(MatchManager) ? MatchManager : nullptr
 		);
 
 		if (bProfileDefensivePrediction)
@@ -26148,7 +26149,7 @@ bool ASoccerAIController::TryBuildSmartAttackPassPlan(
 	FVector& OutTargetLocation,
 	ESoccerAttackPassType& OutPassType,
 	float& OutPassScore,
-	float& OutHorizontalSpeed, bool* OutAerial
+	float& OutHorizontalSpeed, bool* OutAerial, FBotPassPlan5* OutPlan5
 ) const
 {
 	if (OutAerial) *OutAerial = false;
@@ -26176,7 +26177,7 @@ bool ASoccerAIController::TryBuildSmartAttackPassPlan(
 			OutPassType,
 			OutPassScore,
 			bUsePossessionRetentionThreshold,
-			bRequireCurrentPossession, OutAerial
+			bRequireCurrentPossession, OutAerial, OutPlan5
 		);
 
 	if (!bFoundPass || !IsValid(OutReceiver) || OutTargetLocation.IsNearlyZero())
@@ -26234,6 +26235,7 @@ bool ASoccerAIController::TrySmartAttackPass(
 	float PassScore = 0.0f;
 	float PassHorizontalSpeed = 0.0f;
 	bool bAerial = false;
+    FBotPassPlan5 Plan5;
 
 	if (!TryBuildSmartAttackPassPlan(
 		SoccerCharacter,
@@ -26243,7 +26245,7 @@ bool ASoccerAIController::TrySmartAttackPass(
 		PassTargetLocation,
 		PassType,
 		PassScore,
-		PassHorizontalSpeed, &bAerial
+		PassHorizontalSpeed, &bAerial, &Plan5
 	))
 	{
 		if (bSpatial)
@@ -26268,6 +26270,11 @@ bool ASoccerAIController::TrySmartAttackPass(
 	{
 		return true;
 	}
+
+    if (bSpatial && Plan5.bValid)
+    {
+        MatchManager->BeginBotPassTrace5(SoccerCharacter, Receiver, PassTargetLocation, PassType, bAerial, Plan5);
+    }
 
 	if (bAerial)
 	{

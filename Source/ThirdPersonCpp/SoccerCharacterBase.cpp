@@ -11,6 +11,7 @@
 #include "DrawDebugHelpers.h"
 #include "SoccerBall.h"
 #include "SoccerMatchManager.h"
+#include "SoccerPassShared.h"
 #include "SoccerDebugManager.h"
 #include "SoccerAICharacter.h"
 #include "SoccerFieldDimensions.h"
@@ -4680,7 +4681,8 @@ float ASoccerCharacterBase::EstimateArrivalTimeToLocation(
 
 bool ASoccerCharacterBase::FindBestBallInterception(
 	const ASoccerBall* SoccerBall,
-	FSoccerBallInterceptionResult& OutResult
+	FSoccerBallInterceptionResult& OutResult,
+    const FBotPassReceptionHint5* ReceptionHint5
 ) const
 {
 	OutResult = FSoccerBallInterceptionResult();
@@ -4706,7 +4708,7 @@ bool ASoccerCharacterBase::FindBestBallInterception(
 	return FindBestBallInterceptionFromTrajectory(
 		Trajectory,
 		SoccerBall->GetTrajectoryRevision(),
-		OutResult
+		OutResult, ReceptionHint5
 	);
 }
 
@@ -4715,7 +4717,8 @@ bool ASoccerCharacterBase::ResolveStableBallPursuitTarget(
 	FVector& OutPursuitLocation,
 	FSoccerBallInterceptionResult* OutResult,
 	float RefreshIntervalOverride,
-	bool bForceRefresh
+	bool bForceRefresh,
+    const ASoccerMatchManager* ReceptionManager5
 )
 {
 	OutPursuitLocation = FVector::ZeroVector;
@@ -4836,7 +4839,14 @@ bool ASoccerCharacterBase::ResolveStableBallPursuitTarget(
 		}
 	}
 
+    FBotPassReceptionHint5 Hint5;
+    const bool bHasHint5 = IsValid(ReceptionManager5) &&
+        ReceptionManager5->TryGetBotPassReceptionHint5(this, SoccerBall, Hint5);
+    const int32 CurrentHintId5 = bHasHint5 ? Hint5.Id : 0;
+    const bool bHintChanged5 = StableBallPursuitReceptionId5 != CurrentHintId5;
+
 	const bool bRefreshDue =
+        bHintChanged5 ||
 		bForceRefresh ||
 		!bHasStableGroundBallPursuitTarget ||
 		bActiveTargetExpired ||
@@ -4859,7 +4869,7 @@ bool ASoccerCharacterBase::ResolveStableBallPursuitTarget(
 
 	FSoccerBallInterceptionResult CandidateResult;
 
-	if (!FindBestBallInterception(SoccerBall, CandidateResult))
+	if (!FindBestBallInterception(SoccerBall, CandidateResult, bHasHint5 ? &Hint5 : nullptr))
 	{
 		ClearBallPursuitTarget();
 		OutPursuitLocation = SoccerBall->GetActorLocation();
@@ -4868,12 +4878,13 @@ bool ASoccerCharacterBase::ResolveStableBallPursuitTarget(
 
 	const FVector CandidateLocation = CandidateResult.InterceptionLocation;
 	bool bAcceptCandidate =
+        (bHintChanged5 && StableBallPursuitReceptionId5 != 0) ||
 		!bHasStableGroundBallPursuitTarget ||
 		bTrajectoryChanged;
 
 	if (
 		bHasStableGroundBallPursuitTarget &&
-		!bTrajectoryChanged
+		!bTrajectoryChanged && !(bHintChanged5 && StableBallPursuitReceptionId5 != 0)
 	)
 	{
 		const float TargetAge = FMath::Max(
@@ -4936,6 +4947,7 @@ bool ASoccerCharacterBase::ResolveStableBallPursuitTarget(
 		StableBallPursuitTrajectoryRevision =
 			CurrentTrajectoryRevision;
 	}
+    StableBallPursuitReceptionId5 = CurrentHintId5;
 
 	if (bHasStableGroundBallPursuitTarget)
 	{
@@ -4962,12 +4974,14 @@ void ASoccerCharacterBase::ClearBallPursuitTarget()
 	StableGroundBallPursuitSelectionTime = -1000.0f;
 	StableGroundBallPursuitLastRefreshTime = -1000.0f;
 	StableBallPursuitTrajectoryRevision = 0;
+    StableBallPursuitReceptionId5 = 0;
 }
 
 bool ASoccerCharacterBase::FindBestBallInterceptionFromTrajectory(
 	const TArray<FSoccerBallTrajectorySample>& Trajectory,
 	int32 TrajectoryRevision,
-	FSoccerBallInterceptionResult& OutResult
+	FSoccerBallInterceptionResult& OutResult,
+    const FBotPassReceptionHint5* ReceptionHint5
 ) const
 {
 	OutResult = FSoccerBallInterceptionResult();
@@ -4986,11 +5000,36 @@ bool ASoccerCharacterBase::FindBestBallInterceptionFromTrajectory(
 
 	float BestLateArrival = TNumericLimits<float>::Max();
 	FSoccerBallInterceptionResult BestFallback;
+    FSoccerBallInterceptionResult FirstFeasible5;
+    const FVector ReceiverVelocity5 = ReceptionHint5 ? GetVelocity() : FVector::ZeroVector;
+    const float RunSpeed5 = ReceiverVelocity5.Size2D();
+    const bool bUseHint5 = ReceptionHint5 && IsValid(ReceptionHint5->Manager) && RunSpeed5 >= 220.0f;
+    const FVector RunDirection5 = ReceiverVelocity5.GetSafeNormal2D();
+    float BestQuality5 = -BIG_NUMBER;
+    float FirstQuality5 = -BIG_NUMBER;
+    int32 ExtraSamples5 = 0;
+    auto Quality5 = [&](const FSoccerBallInterceptionResult& Result)
+    {
+        const float Continuity = SoccerPassShared::ScoreRunningContinuity(GetActorLocation(), RunDirection5,
+            RunSpeed5, RunSpeed5 * Result.BallArrivalTime, Result.InterceptionLocation);
+        const float Proximity = 1.0f - FMath::Clamp(FVector::Dist2D(Result.InterceptionLocation, ReceptionHint5->Reception) / 450.0f, 0.0f, 1.0f);
+        return ReceptionHint5->ContinuityWeight * Continuity + (1.0f - ReceptionHint5->ContinuityWeight) * Proximity;
+    };
 
 	for (int32 SampleIndex = 0; SampleIndex < Trajectory.Num(); ++SampleIndex)
 	{
 		const FSoccerBallTrajectorySample& Sample =
 			Trajectory[SampleIndex];
+        if (FirstFeasible5.bHasSolution &&
+            (Sample.TimeFromNow - FirstFeasible5.BallArrivalTime > ReceptionHint5->MaxExtraTime + KINDA_SMALL_NUMBER ||
+             Sample.bHitObstacle || Sample.bTrajectoryTerminated || Sample.BounceCount != FirstFeasible5.BounceCount ||
+             !Sample.bNearGround || Sample.bBallStopped || ExtraSamples5 >= 2)) break;
+        if (FirstFeasible5.bHasSolution)
+        {
+            ++ExtraSamples5;
+            // Do not defer a playable contact across an unsafe section of the trajectory.
+            if (!ReceptionHint5->Manager->IsBotPassReceptionSampleSafe5(this, Sample.Location, Sample.TimeFromNow)) break;
+        }
 
 		const float BallHeightAboveGround =
 			Sample.Location.Z - CharacterGroundZ;
@@ -5062,8 +5101,25 @@ bool ASoccerCharacterBase::FindBestBallInterceptionFromTrajectory(
 
 		if (Candidate.bCanArriveInTime)
 		{
-			OutResult = Candidate;
-			return true;
+            if (!FirstFeasible5.bHasSolution)
+            {
+                OutResult = Candidate;
+                if (!bUseHint5 || !Sample.bNearGround || Sample.bBallStopped || Sample.bHitObstacle ||
+                    Sample.bTrajectoryTerminated || Candidate.BallArrivalTime < 0.20f ||
+                    !ReceptionHint5->Manager->IsBotPassReceptionSampleSafe5(this, Candidate.InterceptionLocation, Candidate.BallArrivalTime)) return true;
+                FirstFeasible5 = Candidate;
+                BestQuality5 = FirstQuality5 = Quality5(Candidate);
+                continue;
+            }
+            const float Quality = Quality5(Candidate);
+            if (SoccerPassShared::CanCompareReceptionSample5(FirstFeasible5.BallArrivalTime,
+                    Candidate.BallArrivalTime, ReceptionHint5->MaxExtraTime, FirstFeasible5.ArrivalTimeMargin, Candidate.ArrivalTimeMargin) &&
+                Quality > BestQuality5 + 0.06f)
+            {
+                OutResult = Candidate;
+                BestQuality5 = Quality;
+            }
+            continue;
 		}
 
 		const float LateArrival =
@@ -5079,6 +5135,15 @@ bool ASoccerCharacterBase::FindBestBallInterceptionFromTrajectory(
 		}
 	}
 
+    if (FirstFeasible5.bHasSolution)
+    {
+        if (BestQuality5 > FirstQuality5 + 0.06f)
+        {
+            ReceptionHint5->Manager->LogBotPassReceptionChoice5(ReceptionHint5->Id, FirstFeasible5.InterceptionLocation,
+                OutResult.InterceptionLocation, OutResult.BallArrivalTime - FirstFeasible5.BallArrivalTime, BestQuality5 - FirstQuality5);
+        }
+        return true;
+    }
 	if (BestFallback.bHasSolution)
 	{
 		OutResult = BestFallback;
