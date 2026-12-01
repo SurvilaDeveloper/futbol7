@@ -1501,16 +1501,21 @@ void ASoccerAICharacter::UpdateAIPossessedBallLocation()
 namespace
 {
 	void ReportActualHumanRequestedPassKick(ASoccerAICharacter* Passer, ASoccerBall* Ball,
-		const FVector& PlannedTarget, bool bAerial, uint32 PreviousLaunchSerial)
+		const FVector& PlannedTarget, bool bAerial, uint32 PreviousLaunchSerial,
+        const FVector& ExecutedTarget, float SpeedBeforeError, float SpeedAfterError)
 	{
-		if (!IsValid(Passer) || !IsValid(Ball) || !Passer->GetWorld() ||
-			Ball->GetTargetKickLaunchSerial() == PreviousLaunchSerial) return;
+		if (!IsValid(Passer) || !IsValid(Ball) || !Passer->GetWorld()) return;
 		for (TActorIterator<ASoccerMatchManager> It(Passer->GetWorld()); It; ++It)
 		{
             if (IsValid(*It))
             {
+                if (Ball->GetTargetKickLaunchSerial() == PreviousLaunchSerial)
+                {
+                    (*It)->LogBotPassKickIssue51(Passer, PlannedTarget, bAerial, TEXT("LAUNCH_SERIAL_UNCHANGED"), Ball);
+                    continue;
+                }
                 (*It)->NotifyHumanRequestedPassKick(Passer, Ball, PlannedTarget, bAerial);
-                (*It)->NotifyBotPassKick5(Passer, Ball, PlannedTarget, bAerial);
+                (*It)->NotifyBotPassKick5(Passer, Ball, PlannedTarget, bAerial, ExecutedTarget, SpeedBeforeError, SpeedAfterError);
             }
 		}
 	}
@@ -1554,6 +1559,13 @@ void ASoccerAICharacter::KickAIBallToTarget(
 		!IsValid(ControlledBall)
 		)
 	{
+        if (GetWorld())
+        {
+            const TCHAR* Reason51 = bAIKickMontageActive ? TEXT("ALREADY_KICKING") :
+                !bAIIsPossessingBall ? TEXT("NO_POSSESSION") : TEXT("INVALID_BALL");
+            for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
+                if (IsValid(*It)) (*It)->LogBotPassKickIssue51(this, TargetLocation, false, Reason51, ControlledBall);
+        }
 		return;
 	}
 
@@ -1608,7 +1620,8 @@ void ASoccerAICharacter::KickAIBallToTarget(
 		MinTravelTime,
 		MaxTravelTime
 	);
-	ReportActualHumanRequestedPassKick(this, BallToKick, TargetLocation, false, PreviousLaunchSerial);
+	ReportActualHumanRequestedPassKick(this, BallToKick, TargetLocation, false, PreviousLaunchSerial,
+        ExecutedTarget, HorizontalSpeed, ExecutedHorizontalSpeed);
 }
 
 void ASoccerAICharacter::KickAIBallToAirTarget(
@@ -1625,6 +1638,13 @@ void ASoccerAICharacter::KickAIBallToAirTarget(
 		!IsValid(ControlledBall)
 		)
 	{
+        if (GetWorld())
+        {
+            const TCHAR* Reason51 = bAIKickMontageActive ? TEXT("ALREADY_KICKING") :
+                !bAIIsPossessingBall ? TEXT("NO_POSSESSION") : TEXT("INVALID_BALL");
+            for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
+                if (IsValid(*It)) (*It)->LogBotPassKickIssue51(this, TargetLocation, true, Reason51, ControlledBall);
+        }
 		return;
 	}
 
@@ -1678,7 +1698,8 @@ void ASoccerAICharacter::KickAIBallToAirTarget(
 		MinTravelTime,
 		MaxTravelTime
 	);
-	ReportActualHumanRequestedPassKick(this, BallToKick, TargetLocation, true, PreviousLaunchSerial);
+	ReportActualHumanRequestedPassKick(this, BallToKick, TargetLocation, true, PreviousLaunchSerial,
+        ExecutedTarget, HorizontalSpeed, ExecutedHorizontalSpeed);
     if (bRecordShotForStatistics5E)
     {
         if (UWorld* StatisticsWorld = GetWorld())
@@ -2470,12 +2491,19 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 		return;
 	}
 
+    auto LogIssue51 = [&](const TCHAR* Reason)
+    {
+        if (bPendingAIKickIsRestart || bPendingAIKickIsAutoPass || bPendingAIKickForceGround6AN || !GetWorld()) return;
+        for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
+            if (IsValid(*It)) (*It)->LogBotPassKickIssue51(this, PendingAIKickTarget, bPendingAIKickUsesAirTarget, Reason, PendingAIKickBall);
+    };
 	if (ShouldCancelPendingAIKickAnimation())
 	{
 		if (ASoccerRondoGameMode::Find(this))
 		{
 			UE_LOG(LogTemp, Display, TEXT("[AIKickContact2] CANCEL actor=%s reason=state_or_carrier"), *GetName());
 		}
+		LogIssue51(TEXT("STATE_OR_CARRIER"));
 		CancelPendingAIKickAnimation(true);
 		return;
 	}
@@ -2484,6 +2512,7 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 
 	if (!IsValid(BallToKick))
 	{
+        LogIssue51(TEXT("INVALID_BALL"));
 		CancelPendingAIKickAnimation(false);
 		return;
 	}
@@ -2497,6 +2526,7 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 		{
 			UE_LOG(LogTemp, Display, TEXT("[AIKickContact2] CANCEL actor=%s reason=physical_contact distance=%.1f"), *GetName(), FVector::Dist2D(GetActorLocation(), BallToKick->GetActorLocation()));
 		}
+        LogIssue51(TEXT("PHYSICAL_CONTACT_MISSED"));
 		// A moving ball escaped before the authored contact frame. Missing the
 		// kick is preferable to pulling it back or striking it remotely.
 		CancelPendingAIKickAnimation(false);
@@ -2588,7 +2618,8 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 	}
 	if (!bPendingAIKickIsRestart && !bPendingAIKickIsAutoPass && !bPendingAIKickForceGround6AN)
 	{
-		ReportActualHumanRequestedPassKick(this, BallToKick, PendingAIKickTarget, bPendingAIKickUsesAirTarget, PreviousLaunchSerial);
+		ReportActualHumanRequestedPassKick(this, BallToKick, PendingAIKickTarget, bPendingAIKickUsesAirTarget, PreviousLaunchSerial,
+            ExecutedKickTarget, PendingAIKickHorizontalSpeed, ExecutedKickHorizontalSpeed);
 	}
 	if (ASoccerRondoGameMode::Find(this))
 	{
@@ -2686,6 +2717,11 @@ void ASoccerAICharacter::CancelPendingAIKickAnimation(
 				continue;
 			}
 
+            if (!bBallAlreadyKicked && !bPendingAIKickIsRestart && !bPendingAIKickIsAutoPass && !bPendingAIKickForceGround6AN)
+            {
+                MatchManager->LogBotPassKickIssue51(this, PendingAIKickTarget, bPendingAIKickUsesAirTarget,
+                    TEXT("MONTAGE_CANCEL_BEFORE_IMPACT"), BallToRelease);
+            }
 			ASoccerCharacterBase* PossessingCharacter =
 				MatchManager->GetPossessingCharacter();
 

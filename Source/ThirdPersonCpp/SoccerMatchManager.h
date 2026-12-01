@@ -957,7 +957,12 @@ public:
     // PasesBots5: live launch telemetry and optional reception coordination.
     void BeginBotPassTrace5(ASoccerAICharacter* Passer, ASoccerCharacterBase* Receiver,
         const FVector& Target, ESoccerAttackPassType Type, bool bAerial, const FBotPassPlan5& Plan);
-    void NotifyBotPassKick5(ASoccerAICharacter* Passer, ASoccerBall* Ball, const FVector& Target, bool bAerial);
+    void NotifyBotPassKick5(ASoccerAICharacter* Passer, ASoccerBall* Ball, const FVector& Target, bool bAerial,
+        const FVector& ExecutedTarget, float SpeedBeforeError, float SpeedAfterError);
+    void LogBotPassKickIssue51(const ASoccerAICharacter* Passer, const FVector& Target, bool bAerial,
+        const TCHAR* Reason, const ASoccerBall* Ball) const;
+    int32 GetBotPassAerialDiagnosticId51(const ASoccerCharacterBase* Receiver, const ASoccerBall* Ball) const;
+    void LogBotPassHintGate51(const ASoccerCharacterBase* Receiver, const TCHAR* Reason) const;
     bool TryGetBotPassReceptionHint5(const ASoccerCharacterBase* Receiver, const ASoccerBall* Ball,
         FBotPassReceptionHint5& OutHint) const;
     void LogBotPassReceptionChoice5(int32 Id, const FVector& First, const FVector& Selected,
@@ -3403,6 +3408,9 @@ bool IsPenaltyMatchStateActive() const;
         bool bEnableBotPassReceptionCoordination5 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|Pass Intent|Receiver Coordination")
         bool bLogBotPassResults5 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Pass Intent|Receiver Coordination")
+        bool bLogBotPassDiagnostics51 = true;
+    mutable TSet<FName> BotPassHintReasons51;
     FBotPassTrace5 BotPassTrace5;
     int32 NextBotPassTraceId5 = 0;
     mutable int32 LastBotPassChoiceLogId5 = 0;
@@ -4157,6 +4165,10 @@ bool IsPenaltyMatchStateActive() const;
 	// Trajectory sample interval in seconds.
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
 		float AttackPassSpatialSampleInterval = 0.10f;
+
+    // Extra launch checks reuse the first physical trajectory segment, no extra previews.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")
+        bool bEnableAttackPassEarlyInterception51 = true;
 
 	// Maximum horizontal distance of a reception sample from the aim.
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Decision|Spatial Pass")

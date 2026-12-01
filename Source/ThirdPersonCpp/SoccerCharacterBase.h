@@ -1810,6 +1810,9 @@ private:
 	float StableGroundBallPursuitLastRefreshTime = -1000.0f;
 	int32 StableBallPursuitTrajectoryRevision = 0;
     int32 StableBallPursuitReceptionId5 = 0;
+    // Diagnostic only: kept through montage end even if a passive touch ends the pass trace.
+    int32 AerialBotPassDiagnosticId51 = 0;
+    uint32 AerialBotPassLaunchSerial51 = 0;
 
 	// One playback per actual tackle; never a static/global notify cooldown.
 	bool bTackleSlideAudioPlayed = false;

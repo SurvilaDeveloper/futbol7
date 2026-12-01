@@ -4759,6 +4759,7 @@ bool ASoccerCharacterBase::ResolveStableBallPursuitTarget(
 
 	if (bShouldUseDirectTarget)
 	{
+        if (IsValid(ReceptionManager5)) ReceptionManager5->LogBotPassHintGate51(this, TEXT("DIRECT_PURSUIT"));
 		ClearBallPursuitTarget();
 
 		if (OutResult != nullptr)
@@ -4871,6 +4872,7 @@ bool ASoccerCharacterBase::ResolveStableBallPursuitTarget(
 
 	if (!FindBestBallInterception(SoccerBall, CandidateResult, bHasHint5 ? &Hint5 : nullptr))
 	{
+        if (bHasHint5) ReceptionManager5->LogBotPassHintGate51(this, TEXT("NO_INTERCEPTION"));
 		ClearBallPursuitTarget();
 		OutPursuitLocation = SoccerBall->GetActorLocation();
 		return true;
@@ -4936,6 +4938,8 @@ bool ASoccerCharacterBase::ResolveStableBallPursuitTarget(
 			);
 	}
 
+    if (bHasHint5) ReceptionManager5->LogBotPassHintGate51(this,
+        bAcceptCandidate ? TEXT("STABLE_TARGET_ACCEPTED") : TEXT("STABLE_TARGET_RETAINED"));
 	if (bAcceptCandidate)
 	{
 		StableGroundBallPursuitBall =
@@ -5004,6 +5008,8 @@ bool ASoccerCharacterBase::FindBestBallInterceptionFromTrajectory(
     const FVector ReceiverVelocity5 = ReceptionHint5 ? GetVelocity() : FVector::ZeroVector;
     const float RunSpeed5 = ReceiverVelocity5.Size2D();
     const bool bUseHint5 = ReceptionHint5 && IsValid(ReceptionHint5->Manager) && RunSpeed5 >= 220.0f;
+    if (ReceptionHint5 && IsValid(ReceptionHint5->Manager) && !bUseHint5)
+        ReceptionHint5->Manager->LogBotPassHintGate51(this, TEXT("SLOW_RECEIVER"));
     const FVector RunDirection5 = ReceiverVelocity5.GetSafeNormal2D();
     float BestQuality5 = -BIG_NUMBER;
     float FirstQuality5 = -BIG_NUMBER;
@@ -5106,7 +5112,11 @@ bool ASoccerCharacterBase::FindBestBallInterceptionFromTrajectory(
                 OutResult = Candidate;
                 if (!bUseHint5 || !Sample.bNearGround || Sample.bBallStopped || Sample.bHitObstacle ||
                     Sample.bTrajectoryTerminated || Candidate.BallArrivalTime < 0.20f ||
-                    !ReceptionHint5->Manager->IsBotPassReceptionSampleSafe5(this, Candidate.InterceptionLocation, Candidate.BallArrivalTime)) return true;
+                    !ReceptionHint5->Manager->IsBotPassReceptionSampleSafe5(this, Candidate.InterceptionLocation, Candidate.BallArrivalTime))
+                {
+                    if (bUseHint5) ReceptionHint5->Manager->LogBotPassHintGate51(this, TEXT("FIRST_SAMPLE_NOT_COMPARABLE"));
+                    return true;
+                }
                 FirstFeasible5 = Candidate;
                 BestQuality5 = FirstQuality5 = Quality5(Candidate);
                 continue;
@@ -5137,6 +5147,8 @@ bool ASoccerCharacterBase::FindBestBallInterceptionFromTrajectory(
 
     if (FirstFeasible5.bHasSolution)
     {
+        if (BestQuality5 <= FirstQuality5 + 0.06f)
+            ReceptionHint5->Manager->LogBotPassHintGate51(this, TEXT("NO_SAFE_GAIN"));
         if (BestQuality5 > FirstQuality5 + 0.06f)
         {
             ReceptionHint5->Manager->LogBotPassReceptionChoice5(ReceptionHint5->Id, FirstFeasible5.InterceptionLocation,
@@ -5144,6 +5156,7 @@ bool ASoccerCharacterBase::FindBestBallInterceptionFromTrajectory(
         }
         return true;
     }
+    if (bUseHint5) ReceptionHint5->Manager->LogBotPassHintGate51(this, TEXT("NO_FEASIBLE_SAMPLE"));
 	if (BestFallback.bHasSolution)
 	{
 		OutResult = BestFallback;
@@ -7810,6 +7823,24 @@ bool ASoccerCharacterBase::QueueAerialPlan(
         ? ESoccerAerialActionPhase::WaitingToStart
         : ESoccerAerialActionPhase::Approaching;
 
+    // Bind the diagnostic at queue time as well as montage start: the action may
+    // be abandoned during approach, or its pass trace may already have ended.
+    AerialBotPassDiagnosticId51 = 0;
+    AerialBotPassLaunchSerial51 = Plan.Ball->GetTargetKickLaunchSerial();
+    for (TActorIterator<ASoccerMatchManager> It(World); It; ++It)
+    {
+        if (!IsValid(*It)) continue;
+        AerialBotPassDiagnosticId51 = (*It)->GetBotPassAerialDiagnosticId51(this, Plan.Ball);
+        if (AerialBotPassDiagnosticId51) break;
+    }
+    if (AerialBotPassDiagnosticId51)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass51] Id=%d AERIAL_QUEUE receiver=%s action=%d surface=%d phase=%d preparationDist=%.1f arrival=%.3f startDelay=%.3f margin=%.3f revision=%d"),
+            AerialBotPassDiagnosticId51, *GetName(), static_cast<int32>(Plan.ActionType), static_cast<int32>(Plan.PlannedContactSurface),
+            static_cast<int32>(AerialActionPhase), DistanceToPreparation, Plan.BallArrivalTime, Plan.MontageStartDelay,
+            Plan.PreparationArrivalMargin, Plan.TrajectoryRevision);
+    }
+
     if (AerialActionPhase == ESoccerAerialActionPhase::WaitingToStart)
     {
         if (Controller != nullptr)
@@ -7922,6 +7953,11 @@ bool ASoccerCharacterBase::RefreshQueuedAerialPlan(bool bForceRefresh)
         return false;
     }
 
+    if (AerialBotPassDiagnosticId51 && Ball->GetTargetKickLaunchSerial() != AerialBotPassLaunchSerial51)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass51] Id=%d AERIAL_REPLACED_LAUNCH receiver=%s"), AerialBotPassDiagnosticId51, *GetName());
+        AerialBotPassDiagnosticId51 = 0;
+    }
     QueuedAerialPlan = RefreshedPlan;
     QueuedAerialStartWorldTime =
         World->GetTimeSeconds() + RefreshedPlan.MontageStartDelay;
@@ -8454,6 +8490,30 @@ bool ASoccerCharacterBase::StartQueuedAerialMontage()
     AerialBodyContactProcessedOpponents.Empty();
     LastAerialContactResult = FSoccerAerialContactResult();
     InitializeAerialContactTracking();
+    if (AerialBotPassDiagnosticId51 && IsValid(QueuedAerialPlan.Ball) &&
+        QueuedAerialPlan.Ball->GetTargetKickLaunchSerial() != AerialBotPassLaunchSerial51)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass51] Id=%d AERIAL_REPLACED_LAUNCH receiver=%s"), AerialBotPassDiagnosticId51, *GetName());
+        AerialBotPassDiagnosticId51 = 0;
+    }
+    if (!AerialBotPassDiagnosticId51 && GetWorld() && IsValid(QueuedAerialPlan.Ball))
+    {
+        AerialBotPassLaunchSerial51 = QueuedAerialPlan.Ball->GetTargetKickLaunchSerial();
+        for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
+        {
+            if (!IsValid(*It)) continue;
+            AerialBotPassDiagnosticId51 = (*It)->GetBotPassAerialDiagnosticId51(this, QueuedAerialPlan.Ball);
+            if (AerialBotPassDiagnosticId51) break;
+        }
+    }
+    if (AerialBotPassDiagnosticId51)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass51] Id=%d AERIAL_START receiver=%s action=%d surface=%d montage=%.3f expectedContact=%.3f lateness=%.3f preparationMargin=%.3f planHeight=%.1f revision=%d"),
+            AerialBotPassDiagnosticId51, *GetName(), static_cast<int32>(ActiveAerialActionType),
+            static_cast<int32>(QueuedAerialPlan.PlannedContactSurface), MontageStartPosition,
+            QueuedAerialPlan.ExpectedContactTimeFromMontageStart, RawScheduledLateness,
+            QueuedAerialPlan.PreparationArrivalMargin, QueuedAerialPlan.BallHeightAboveGround, ActiveAerialContactTrajectoryRevision);
+    }
 
     const UWorld* World = GetWorld();
     ActiveAerialExpectedEndWorldTime =
@@ -8591,6 +8651,14 @@ void ASoccerCharacterBase::FinishAerialAction()
         ? CompletedBall->GetTrajectoryRevision()
         : QueuedAerialPlan.TrajectoryRevision;
     const FVector ExitImpulse = PendingAerialContestExitImpulse;
+    if (AerialBotPassDiagnosticId51)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass51] Id=%d AERIAL_END receiver=%s played=%d resolved=%d legal=%d revision=%d"),
+            AerialBotPassDiagnosticId51, *GetName(), bCompletedPlayingAction ? 1 : 0,
+            bCompletedPlayingAction && LastAerialContactResult.bContactResolved ? 1 : 0,
+            bCompletedPlayingAction && LastAerialContactResult.bTouchAcceptedByRules ? 1 : 0, CompletedRevision);
+        AerialBotPassDiagnosticId51 = 0;
+    }
 
     if (bAerialMovementWasLocked)
     {
@@ -9584,6 +9652,11 @@ void ASoccerCharacterBase::UpdateAerialContact(float DeltaTime)
             ActiveAerialContactTrajectoryRevision
     )
     {
+        if (AerialBotPassDiagnosticId51)
+        {
+            UE_LOG(LogTemp, Log, TEXT("[BotPass51] Id=%d AERIAL_REVISION_CHANGED receiver=%s expected=%d actual=%d"),
+                AerialBotPassDiagnosticId51, *GetName(), ActiveAerialContactTrajectoryRevision, Ball->GetTrajectoryRevision());
+        }
         bAerialContactResolved = true;
 return;
     }
@@ -9781,6 +9854,13 @@ bool ASoccerCharacterBase::TryResolveAerialContact(
 
     ContactResult.bTouchAcceptedByRules =
         bTouchAcceptedByRules;
+    if (AerialBotPassDiagnosticId51)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass51] Id=%d AERIAL_CONTACT receiver=%s surface=%d planned=%d legal=%d montage=%.3f quality=%.2f pressure=%.2f incoming=%s outgoing=%s"),
+            AerialBotPassDiagnosticId51, *GetName(), static_cast<int32>(Candidate.ContactSurface),
+            static_cast<int32>(QueuedAerialPlan.PlannedContactSurface), bTouchAcceptedByRules ? 1 : 0, MontagePosition,
+            EffectiveContactQuality, OpponentPressure, *IncomingVelocity.ToCompactString(), *OutgoingVelocity.ToCompactString());
+    }
 
     if (bTouchAcceptedByRules)
     {

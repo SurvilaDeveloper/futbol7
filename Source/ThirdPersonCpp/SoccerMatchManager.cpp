@@ -27504,6 +27504,7 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 	AppendShortlist(GroundIndices, GroundBudget);
 	AppendShortlist(AirIndices, AirBudget);
 	int32 Valid = 0, Intercepted = 0, NoReception = 0, GroundValid = 0, AirValid = 0;
+    int32 EarlyRejected51 = 0, EarlyChecks51 = 0;
 	bool bBestAerial = false;
 	float BestAirAbility = 0.0f, BestHeight = 0.0f;
 	float BestContinuity = 0.0f, BestMargin = 0.0f, BestBallTime = 0.0f, BestReceiverETA = 0.0f, BestReceiveTime = 0.0f, BestContact = 0.0f;
@@ -27519,6 +27520,36 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 		const bool bRunning = !C.RunDirection.IsNearlyZero();
 		bool bValid = false, bIntercepted = false;
 		float PathMargin = 2.0f;
+        // Check the first continuous segment at three intermediate points. Do not
+        // use a fabricated point across a bounce or an obstacle. Keep the original
+        // 100 cm exclusion for reception, not for the risk of an opponent touching.
+        if (bEnableAttackPassEarlyInterception51 && Samples.Num() >= 2)
+        {
+            const FSoccerBallTrajectorySample& Start51 = Samples[0];
+            const FSoccerBallTrajectorySample& End51 = Samples[1];
+            const float SegmentTime51 = End51.TimeFromNow - Start51.TimeFromNow;
+            if (SegmentTime51 > KINDA_SMALL_NUMBER && !End51.bHitObstacle && !End51.bTrajectoryTerminated &&
+                Start51.BounceCount == End51.BounceCount && !Start51.bBallStopped)
+            {
+                const float Duration51 = FMath::Min(0.12f, SegmentTime51);
+                for (int32 Step51 = 1; Step51 <= 3; ++Step51)
+                {
+                    const float Time51 = Duration51 * (static_cast<float>(Step51) / 4.0f);
+                    const FVector Point51 = FMath::Lerp(Start51.Location, End51.Location, Time51 / SegmentTime51);
+                    const float Height51 = Point51.Z - C.GroundZ;
+                    if (Height51 < 0.0f || Height51 > 260.0f) continue;
+                    ++EarlyChecks51;
+                    for (const ASoccerCharacterBase* Opponent : Opponents)
+                    {
+                        if (SoccerPassShared::OpponentArrivalMargin(Opponent->EstimateArrivalTimeToLocation(Point51),
+                            C.Contact + Start51.TimeFromNow + Time51) < MinMargin)
+                        { bIntercepted = true; break; }
+                    }
+                    if (bIntercepted) break;
+                }
+            }
+            if (bIntercepted) { ++Intercepted; ++EarlyRejected51; continue; }
+        }
 		for (const FSoccerBallTrajectorySample& Sample : Samples)
 		{
 			if (Sample.TimeFromNow <= KINDA_SMALL_NUMBER) continue;
@@ -27526,12 +27557,21 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
 				: SoccerFieldDimensions::ClampLocationInsidePitch(Sample.Location, 0.0f);
 			if (Sample.bHitObstacle || Sample.bTrajectoryTerminated || FVector::Dist2D(Inside, Sample.Location) > 5.0f) break;
 			const float Height = Sample.Location.Z - C.GroundZ;
-			if (Height < 0.0f || Height > 260.0f || FVector::Dist2D(BallOrigin, Sample.Location) < 100.0f) continue;
+            const bool bNearOrigin51 = FVector::Dist2D(BallOrigin, Sample.Location) < 100.0f;
+            if (Height < 0.0f || Height > 260.0f || (bNearOrigin51 && !bEnableAttackPassEarlyInterception51)) continue;
 			const float BallTime = C.Contact + Sample.TimeFromNow;
 			float OpponentArrival = TNumericLimits<float>::Max();
 			for (const ASoccerCharacterBase* Opponent : Opponents)
 				OpponentArrival = FMath::Min(OpponentArrival, Opponent->EstimateArrivalTimeToLocation(Sample.Location));
 			const float Margin = SoccerPassShared::OpponentArrivalMargin(OpponentArrival, BallTime);
+            if (bNearOrigin51)
+            {
+                ++EarlyChecks51;
+                if (Margin < MinMargin) { bIntercepted = true; ++EarlyRejected51; break; }
+                // Near-origin samples never qualify for reception or affect the
+                // aerial minimum reception margin when no interception is predicted.
+                continue;
+            }
 			PathMargin = FMath::Min(PathMargin, Margin);
 			if (Margin < MinMargin) { bIntercepted = true; break; }
 			const float DistanceToAim = FVector::Dist2D(C.Target, Sample.Location);
@@ -27572,6 +27612,11 @@ bool ASoccerMatchManager::FindBestSpatialAttackPassOption(
     {
         UE_LOG(LogTemp, Log, TEXT("[BotPass41] FILTER passer=%s receivers=%d contactCandidates=%d"),
             *BallCarrier->GetName(), OffsideReceivers, OffsideCandidates);
+    }
+    if (bLogBotPassDiagnostics51 && bLogAttackPassSpatialEvaluation && bEnableAttackPassEarlyInterception51)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass51] EARLY_SEARCH passer=%s checks=%d rejected=%d previews=%d"),
+            *BallCarrier->GetName(), EarlyChecks51, EarlyRejected51, PreviewIndices.Num());
     }
     if (OutPlan5 && IsValid(OutReceiver))
     {
@@ -27788,6 +27833,7 @@ void ASoccerMatchManager::BeginBotPassTrace5(ASoccerAICharacter* Passer, ASoccer
         MatchPlayState != ESoccerMatchPlayState::Playing || IsRestartContextActive() || !IsMatchPeriodGameplayActive()) return;
     FBotPassTrace5& Trace = BotPassTrace5;
     Trace.Id = ++NextBotPassTraceId5;
+    BotPassHintReasons51.Reset();
     Trace.Passer = Passer;
     Trace.Receiver = Receiver;
     Trace.Target = Target;
@@ -27806,7 +27852,7 @@ void ASoccerMatchManager::BeginBotPassTrace5(ASoccerAICharacter* Passer, ASoccer
 }
 
 void ASoccerMatchManager::NotifyBotPassKick5(ASoccerAICharacter* Passer, ASoccerBall* Ball,
-    const FVector& Target, bool bAerial)
+    const FVector& Target, bool bAerial, const FVector& ExecutedTarget, float SpeedBeforeError, float SpeedAfterError)
 {
     FBotPassTrace5& Trace = BotPassTrace5;
     // Called only after the target-kick launch serial changes. Works with immediate and deferred kicks.
@@ -27823,6 +27869,39 @@ void ASoccerMatchManager::NotifyBotPassKick5(ASoccerAICharacter* Passer, ASoccer
         UE_LOG(LogTemp, Log, TEXT("[BotPass5] Id=%d KICK delay=%.3f receiverSpeed=%.0f ballSpeedXY=%.0f"),
             Trace.Id, Trace.KickTime - Trace.DecisionTime, Trace.SpeedAtKick, Ball->GetBallPhysicsVelocity().Size2D());
     }
+    if (bLogBotPassDiagnostics51)
+    {
+        UE_LOG(LogTemp, Log, TEXT("[BotPass51] Id=%d LAUNCH targetErrorXY=%.1f targetErrorZ=%.1f speedBefore=%.1f speedAfter=%.1f velocity=%s serial=%u revision=%d"),
+            Trace.Id, FVector::Dist2D(Target, ExecutedTarget), ExecutedTarget.Z - Target.Z, SpeedBeforeError, SpeedAfterError,
+            *Ball->GetBallPhysicsVelocity().ToCompactString(), Trace.LaunchSerial, Trace.LaunchRevision);
+    }
+}
+
+void ASoccerMatchManager::LogBotPassKickIssue51(const ASoccerAICharacter* Passer, const FVector& Target,
+    bool bAerial, const TCHAR* Reason, const ASoccerBall* Ball) const
+{
+    const FBotPassTrace5& Trace = BotPassTrace5;
+    if (!bLogBotPassDiagnostics51 || !Trace.Id || Trace.KickTime >= 0.0f || !IsValid(Passer) ||
+        Trace.Passer.Get() != Passer || Trace.bAerial != bAerial || !Trace.Target.Equals(Target, 1.0f)) return;
+    UE_LOG(LogTemp, Log, TEXT("[BotPass51] Id=%d KICK_ISSUE passer=%s reason=%s distanceXY=%.1f"),
+        Trace.Id, *Passer->GetName(), Reason, IsValid(Ball) ? FVector::Dist2D(Passer->GetActorLocation(), Ball->GetActorLocation()) : -1.0f);
+}
+
+int32 ASoccerMatchManager::GetBotPassAerialDiagnosticId51(const ASoccerCharacterBase* Receiver, const ASoccerBall* Ball) const
+{
+    const FBotPassTrace5& Trace = BotPassTrace5;
+    return bLogBotPassDiagnostics51 && Trace.Id && Trace.KickTime >= 0.0f && Trace.Receiver.Get() == Receiver &&
+        IsValid(Ball) && Ball == SoccerBall && Ball->GetTargetKickLaunchSerial() == Trace.LaunchSerial ? Trace.Id : 0;
+}
+
+void ASoccerMatchManager::LogBotPassHintGate51(const ASoccerCharacterBase* Receiver, const TCHAR* Reason) const
+{
+    const FBotPassTrace5& Trace = BotPassTrace5;
+    if (!bLogBotPassDiagnostics51 || !Trace.Id || !IsValid(Receiver) || Trace.Receiver.Get() != Receiver) return;
+    const FName Key(Reason);
+    if (BotPassHintReasons51.Contains(Key)) return;
+    BotPassHintReasons51.Add(Key);
+    UE_LOG(LogTemp, Log, TEXT("[BotPass51] Id=%d HINT receiver=%s reason=%s"), Trace.Id, *Receiver->GetName(), Reason);
 }
 
 bool ASoccerMatchManager::HasBotPassReceiverControl5() const
@@ -27871,6 +27950,18 @@ void ASoccerMatchManager::ObserveBotPassTouch5(ASoccerCharacterBase* Toucher, bo
     }
     if (!bIntentional)
     {
+        if (bLogBotPassDiagnostics51 && bIntended)
+        {
+            FSoccerAerialDebugSnapshot Snapshot51;
+            const bool bSnapshot51 = Toucher->GetAerialDebugSnapshot(Snapshot51);
+            UE_LOG(LogTemp, Log, TEXT("[BotPass51] Id=%d PASSIVE_RECEIVER actor=%s phase=%d action=%d snapshot=%d montage=%.3f window=%d headDist=%.1f chestDist=%.1f ball=%s revision=%d"),
+                Trace.Id, *Toucher->GetName(), static_cast<int32>(Toucher->GetAerialActionPhase()),
+                static_cast<int32>(Toucher->GetActiveAerialActionType()), bSnapshot51 ? 1 : 0,
+                bSnapshot51 ? Snapshot51.MontagePosition : -1.0f, bSnapshot51 && Snapshot51.bContactWindowActive ? 1 : 0,
+                bSnapshot51 ? Snapshot51.BallToHeadDistance : -1.0f, bSnapshot51 ? Snapshot51.BallToChestDistance : -1.0f,
+                *(IsValid(SoccerBall) ? SoccerBall->GetActorLocation() : Toucher->GetActorLocation()).ToCompactString(),
+                IsValid(SoccerBall) ? SoccerBall->GetTrajectoryRevision() : -1);
+        }
         FinishBotPassTrace5(bOpponent ? TEXT("OPPONENT_DEFLECTION") : bIntended ? TEXT("RECEIVER_DEFLECTION") : TEXT("TEAM_DEFLECTION"));
         return;
     }
@@ -27926,17 +28017,24 @@ bool ASoccerMatchManager::TryGetBotPassReceptionHint5(const ASoccerCharacterBase
     // Never steer the human, a defender chasing a loose ball, or an aerial animation.
     // Aerial passes use the established aerial interception logic; the optional ground hint
     // is restricted to normal forward-space passes with a predicted safety surplus.
-    if (!bEnableBotPassReceptionCoordination5 || !Trace.Id || Trace.KickTime < 0.0f || Trace.TouchTime >= 0.0f ||
-        Trace.bAerial || Trace.Type != ESoccerAttackPassType::ForwardSpace || Trace.Plan.Margin < 0.25f ||
-        !IsValid(Receiver) || !Cast<ASoccerAICharacter>(Receiver) || Receiver->IsPlayerControlled() ||
-        Trace.Receiver.Get() != Receiver || !IsValid(Ball) || Ball != SoccerBall || !GetWorld() ||
-        Ball->GetTargetKickLaunchSerial() != Trace.LaunchSerial || Ball->GetTrajectoryRevision() != Trace.LaunchRevision ||
-        OpenPlayPasser != Trace.Passer.Get() || OpenPlayIntendedReceiver != Receiver ||
-        !IsOpenPlayPassIntentValid() || PendingOffsideRestrictedPlayers.Contains(const_cast<ASoccerCharacterBase*>(Receiver))) return false;
+    if (!Trace.Id || Trace.Receiver.Get() != Receiver || !IsValid(Receiver)) return false;
+    auto Reject51 = [&](const TCHAR* Reason) { LogBotPassHintGate51(Receiver, Reason); return false; };
+    if (!bEnableBotPassReceptionCoordination5) return Reject51(TEXT("DISABLED"));
+    if (Trace.KickTime < 0.0f || Trace.TouchTime >= 0.0f) return Reject51(TEXT("NOT_IN_FLIGHT"));
+    if (Trace.bAerial || Trace.Type != ESoccerAttackPassType::ForwardSpace) return Reject51(TEXT("MODE_OR_TYPE"));
+    if (Trace.Plan.Margin < 0.25f) return Reject51(TEXT("PLAN_MARGIN"));
+    if (!Cast<ASoccerAICharacter>(Receiver) || Receiver->IsPlayerControlled()) return Reject51(TEXT("NOT_BOT"));
+    if (!IsValid(Ball) || Ball != SoccerBall || !GetWorld()) return Reject51(TEXT("INVALID_BALL"));
+    if (Ball->GetTargetKickLaunchSerial() != Trace.LaunchSerial || Ball->GetTrajectoryRevision() != Trace.LaunchRevision)
+        return Reject51(TEXT("TRAJECTORY_CHANGED"));
+    if (OpenPlayPasser != Trace.Passer.Get() || OpenPlayIntendedReceiver != Receiver || !IsOpenPlayPassIntentValid())
+        return Reject51(TEXT("INTENT_NOT_VALID"));
+    if (PendingOffsideRestrictedPlayers.Contains(const_cast<ASoccerCharacterBase*>(Receiver))) return Reject51(TEXT("OFFSIDE"));
     const SoccerPassShared::FBotReceptionPolicy5 Policy = SoccerPassShared::BuildBotReceptionPolicy5(
         Receiver->GetPlayerProfileAnticipationAlpha(), Receiver->GetPlayerProfileOffBallPositioningAlpha(),
         Receiver->GetPlayerProfileDecisionMakingAlpha());
-    if (GetWorld()->GetTimeSeconds() - Trace.KickTime < Policy.ReactionTime) return false;
+    if (GetWorld()->GetTimeSeconds() - Trace.KickTime < Policy.ReactionTime) return Reject51(TEXT("REACTION"));
+    LogBotPassHintGate51(Receiver, TEXT("READY"));
     OutHint.Id = Trace.Id;
     OutHint.Reception = Trace.Plan.Reception;
     OutHint.MaxExtraTime = Policy.ExtraTravelTime;
