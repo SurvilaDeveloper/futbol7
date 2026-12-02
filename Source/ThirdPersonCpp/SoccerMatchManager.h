@@ -69,6 +69,15 @@ struct FCollectiveTriangleDiagnosticsIC31
     int32 CandidateZeroQuality = 0;
     int32 CandidateZeroAngle = 0;
     int32 CandidateZeroLanes = 0;
+    // IC3.2 counts per raw candidate request, not unique geometry calls.
+    int32 RawCandidateOffsideIC32 = 0;
+    int32 ProjectedCandidatesIC32 = 0;
+    int32 RescuedCandidatesIC32 = 0;
+    int32 RescuedPositiveIC32 = 0;
+    int32 GeometryCacheHitsIC32 = 0;
+    int32 RescuedBaseIC32 = 0;
+    int32 SelectedProjectedIC32 = 0;
+    int32 ChangedProjectedIC32 = 0;
     int32 BaseOffside = 0;
     int32 BaseRange = 0;
     int32 BaseValid = 0;
@@ -2456,6 +2465,12 @@ bool IsPenaltyMatchStateActive() const;
 		FVector& OutAttackDirection
 	) const;
 
+    // Shared with the IC3.2 preview; the original rule/positioning gates stay authoritative.
+    bool ShouldConstrainAttackMoveOffsideIC32(const ASoccerAICharacter* SoccerAICharacter,
+        ESoccerAIOrder CurrentOrder) const;
+    static FVector ClampAttackMoveOffsideIC32(const FVector& DesiredLocation, float SafeProgress,
+        const FVector& OwnGoalLocation, const FVector& AttackDirection);
+
 	FVector ApplyOffsideSafetyToAttackMoveLocation(
 		const ASoccerAICharacter* SoccerAICharacter,
 		const FVector& DesiredLocation,
@@ -4115,6 +4130,10 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3")
     bool bLogCollectiveAI3 = true;
+
+    // IC3.2: score the actual offside-clamped destination, not the raw target.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3")
+    bool bEnableCollectiveOffsideProjectionIC32 = true;
 
     // IC3.1 only changes diagnostic output; bLogCollectiveAI3 is the master switch.
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3|Diagnostics", meta = (ClampMin = "5.0", ClampMax = "120.0"))

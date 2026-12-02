@@ -1054,20 +1054,25 @@ void ASoccerMatchManager::FlushCollectiveTriangleDiagnosticsIC31(const TCHAR* Re
         const double EvalDenom = static_cast<double>(FMath::Max(1, Stats.Evaluated));
         const double ChangeDenom = static_cast<double>(FMath::Max(1, Stats.Changed));
         const double SearchDenom = static_cast<double>(FMath::Max(1, Stats.Searches));
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.1] SUMMARY reason=%s time=%.2f team=%d player=%s searches=%d contextRejected=%d noControl=%d noMates=%d evaluated=%d changed=%d sameTarget=%d belowGain=%d positive=%d avgOldQuality=%.4f avgQuality=%.4f avgGain=%.2f avgShift=%.1f"),
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.2] SUMMARY reason=%s time=%.2f team=%d player=%s searches=%d contextRejected=%d noControl=%d noMates=%d evaluated=%d changed=%d sameTarget=%d belowGain=%d positive=%d avgOldQuality=%.4f avgQuality=%.4f avgGain=%.2f avgShift=%.1f"),
             Reason, Now, Stats.TeamIndex, *Stats.PlayerName, Stats.Searches, Stats.ContextRejected, Stats.NoControl, Stats.NoMates,
             Stats.Evaluated, Stats.Changed, Stats.SameTarget, Stats.BelowGain, Stats.SelectedPositive,
             Stats.SumBaseQuality / EvalDenom, Stats.SumSelectedQuality / EvalDenom,
             Stats.SumGain / ChangeDenom, Stats.SumShift / ChangeDenom);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.1] REJECT time=%.2f team=%d player=%s noPossession=%d emergency=%d carrier=%d self=%d mateSlots=%d mateIdentity=%d mateIneligible=%d mateOffside=%d mateRange=%d mateAccepted=%d baseOffside=%d baseRange=%d baseValid=%d baseZero=%d"),
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.2] REJECT time=%.2f team=%d player=%s noPossession=%d emergency=%d carrier=%d self=%d mateSlots=%d mateIdentity=%d mateIneligible=%d mateOffside=%d mateRange=%d mateAccepted=%d baseOffside=%d baseRange=%d baseValid=%d baseZero=%d"),
             Now, Stats.TeamIndex, *Stats.PlayerName, Stats.NoPossession, Stats.Emergency, Stats.CarrierRejected, Stats.SelfRejected,
             Stats.MateSlots, Stats.MateIdentity, Stats.MateIneligible, Stats.MateOffside, Stats.MateRange, Stats.MateAccepted,
             Stats.BaseOffside, Stats.BaseRange, Stats.BaseValid, Stats.BaseZeroQuality);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.1] PERF time=%.2f team=%d player=%s candidates=%d candOffside=%d candRange=%d candValid=%d candZero=%d candZeroAngle=%d candZeroLanes=%d geometryMs=%.3f geometryAvgMs=%.4f geometryMaxMs=%.4f spaceMs=%.3f spaceAvgMs=%.4f spaceMaxMs=%.4f"),
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.2] PERF time=%.2f team=%d player=%s candidates=%d candOffside=%d candRange=%d candValid=%d candZero=%d candZeroAngle=%d candZeroLanes=%d geometryMs=%.3f geometryAvgMs=%.4f geometryMaxMs=%.4f spaceMs=%.3f spaceAvgMs=%.4f spaceMaxMs=%.4f"),
             Now, Stats.TeamIndex, *Stats.PlayerName, Stats.Candidates, Stats.CandidateOffside, Stats.CandidateRange,
             Stats.CandidateValid, Stats.CandidateZeroQuality, Stats.CandidateZeroAngle, Stats.CandidateZeroLanes,
             Stats.SumGeometryMs, Stats.SumGeometryMs / SearchDenom, Stats.MaxGeometryMs,
             Stats.SumSpaceMs, Stats.SumSpaceMs / SearchDenom, Stats.MaxSpaceMs);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.2] OFFSIDE time=%.2f team=%d player=%s enabled=%d rawOffside=%d projected=%d rescued=%d rescuedPositive=%d cacheHits=%d uniqueGeometry=%d baseRescued=%d selectedProjected=%d changedProjected=%d"),
+            Now, Stats.TeamIndex, *Stats.PlayerName, bEnableCollectiveOffsideProjectionIC32 ? 1 : 0,
+            Stats.RawCandidateOffsideIC32, Stats.ProjectedCandidatesIC32, Stats.RescuedCandidatesIC32,
+            Stats.RescuedPositiveIC32, Stats.GeometryCacheHitsIC32, Stats.Candidates - Stats.GeometryCacheHitsIC32,
+            Stats.RescuedBaseIC32, Stats.SelectedProjectedIC32, Stats.ChangedProjectedIC32);
     }
     bCollectiveTriangleDiagnosticsDirtyIC31 = false;
 }
@@ -26573,6 +26578,9 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         const ASoccerAICharacter* Mate = nullptr;
         float Bonus = 0.0f;
         ECandidateResultIC31 ResultIC31 = ECandidateResultIC31::NoMate;
+        FVector EffectiveLocationIC32 = FVector::ZeroVector;
+        bool bProjectedIC32 = false;
+        bool bRescuedIC32 = false;
     };
     TArray<FTriangleMateIC3, TInlineAllocator<2>> TriangleMatesIC3;
     TArray<FPointIC3, TInlineAllocator<8>> TriangleRivalsIC3;
@@ -26590,6 +26598,10 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
     float ReadingIC3 = 0.5f;
     bool bLimitOffsideIC3 = false;
     float SafeDepthIC3 = 0.0f;
+    float SafeProgressIC32 = 0.0f;
+    FVector SafeOriginIC32 = FVector::ZeroVector;
+    FVector SafeDirectionIC32 = FVector::ZeroVector;
+    bool bProjectOffsideIC32 = false;
     const auto IsSafePointIC3 = [&](const FPointIC3& Point)
     {
         return !bLimitOffsideIC3 || Point.X <= SafeDepthIC3;
@@ -26625,15 +26637,17 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
                     SoccerAICharacter->GetPlayerProfileDecisionMakingAlpha(),
                     SoccerAICharacter->GetPlayerProfileCreativityAlpha());
             }
-            // Do not change offside or move targets. The conservative existing
-            // positioning reference just prevents rewarding an unsafe triangle.
+            // Snapshot the existing conservative line once. The preview may
+            // clamp only when the real movement correction would also do so.
             if (bEnableOffsideAwareAttackPositioning || bEnableOffsideRule)
             {
-                float SafeProgress = 0.0f;
-                FVector SafeOrigin, SafeDirection;
-                bLimitOffsideIC3 = TryGetOffsideSafeProgressForTeam(Team, SafeProgress, SafeOrigin, SafeDirection);
+                bLimitOffsideIC3 = TryGetOffsideSafeProgressForTeam(Team, SafeProgressIC32, SafeOriginIC32, SafeDirectionIC32);
                 if (bLimitOffsideIC3)
-                    SafeDepthIC3 = PointIC3(SafeOrigin + SafeDirection * SafeProgress).X;
+                {
+                    SafeDepthIC3 = PointIC3(SafeOriginIC32 + SafeDirectionIC32 * SafeProgressIC32).X;
+                    bProjectOffsideIC32 = bEnableCollectiveOffsideProjectionIC32 &&
+                        ShouldConstrainAttackMoveOffsideIC32(SoccerAICharacter, AttackOrder);
+                }
             }
             const ASoccerAICharacter* PrimaryIC3 = Team == ESoccerTeam::PlayerTeam ? PlayerTeamSupportAI : OpponentTeamSupportAI;
             const ASoccerAICharacter* SecondaryIC3 = Team == ESoccerTeam::PlayerTeam ? PlayerTeamCoverAI : OpponentTeamCoverAI;
@@ -26699,11 +26713,10 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         else if (TriangleMatesIC3.Num() == 0) ++StatsIC31->NoMates;
         else ++StatsIC31->Evaluated;
     }
-    const auto EvaluateCandidateRawIC31 = [&](const FVector& Location)
+    const auto EvaluateCandidateRawIC31 = [&](const FPointIC3& Point)
     {
         FTriangleChoiceIC3 Choice;
         if (TriangleMatesIC3.Num() == 0) return Choice;
-        const FPointIC3 Point = PointIC3(Location);
         if (!IsSafePointIC3(Point))
         {
             Choice.ResultIC31 = ECandidateResultIC31::Offside;
@@ -26744,15 +26757,72 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         }
         return Choice;
     };
+    // Cache within this search only: same carrier, mates, opponents and line.
+    // The raw IC2 score is still evaluated independently for every candidate.
+    struct FTriangleCacheEntryIC32
+    {
+        FPointIC3 Point;
+        FTriangleChoiceIC3 Choice;
+    };
+    TArray<FTriangleCacheEntryIC32, TInlineAllocator<12>> TriangleCacheIC32;
     const auto EvaluateCandidateIC3 = [&](const FVector& Location)
     {
-        // Count every candidate actually passed to the geometric evaluator, including
-        // the original BaseLocation and the projected zero offset (as in IC3).
-        if (!StatsIC31 || TriangleMatesIC3.Num() == 0) return EvaluateCandidateRawIC31(Location);
-        const double CandidateStart = FPlatformTime::Seconds();
-        const FTriangleChoiceIC3 Choice = EvaluateCandidateRawIC31(Location);
+        FTriangleChoiceIC3 Choice;
+        Choice.EffectiveLocationIC32 = Location;
+        if (TriangleMatesIC3.Num() == 0) return Choice;
+        const double CandidateStart = StatsIC31 ? FPlatformTime::Seconds() : 0.0;
+        const FPointIC3 RawPoint = PointIC3(Location);
+        const bool bRawOffside = !IsSafePointIC3(RawPoint);
+        FVector EffectiveLocation = Location;
+        FPointIC3 Point = RawPoint;
+        const bool bProjected = bProjectOffsideIC32 &&
+            FVector::DotProduct(Location - SafeOriginIC32, SafeDirectionIC32) > SafeProgressIC32;
+        if (bProjected)
+        {
+            EffectiveLocation = ClampAttackMoveOffsideIC32(Location, SafeProgressIC32, SafeOriginIC32, SafeDirectionIC32);
+            Point = PointIC3(EffectiveLocation);
+            // The clamp is on the exact safe boundary. Canonicalize only tiny
+            // floating-point error in authored coordinates, not a safety margin.
+            if (FMath::Abs(Point.X - SafeDepthIC3) <= 0.01f) Point.X = SafeDepthIC3;
+        }
+        bool bCacheHit = false;
+        if (bProjectOffsideIC32)
+        {
+            for (const FTriangleCacheEntryIC32& Entry : TriangleCacheIC32)
+            {
+                if (Point.X == Entry.Point.X && Point.Y == Entry.Point.Y)
+                {
+                    Choice = Entry.Choice;
+                    bCacheHit = true;
+                    break;
+                }
+            }
+        }
+        if (!bCacheHit)
+        {
+            Choice = EvaluateCandidateRawIC31(Point);
+            if (bProjectOffsideIC32)
+            {
+                FTriangleCacheEntryIC32 Entry;
+                Entry.Point = Point;
+                Entry.Choice = Choice;
+                TriangleCacheIC32.Add(Entry);
+            }
+        }
+        Choice.EffectiveLocationIC32 = EffectiveLocation;
+        Choice.bProjectedIC32 = bProjected;
+        Choice.bRescuedIC32 = bRawOffside && bProjected && Choice.ResultIC31 == ECandidateResultIC31::Valid;
+        if (!StatsIC31) return Choice;
         GeometryMsIC31 += (FPlatformTime::Seconds() - CandidateStart) * 1000.0;
         ++StatsIC31->Candidates;
+        if (bRawOffside) ++StatsIC31->RawCandidateOffsideIC32;
+        if (bProjected) ++StatsIC31->ProjectedCandidatesIC32;
+        if (bCacheHit) ++StatsIC31->GeometryCacheHitsIC32;
+        if (Choice.bRescuedIC32)
+        {
+            ++StatsIC31->RescuedCandidatesIC32;
+            if (Choice.Geometry.Quality > 0.0f) ++StatsIC31->RescuedPositiveIC32;
+        }
         switch (Choice.ResultIC31)
         {
         case ECandidateResultIC31::Offside: ++StatsIC31->CandidateOffside; break;
@@ -26895,7 +26965,12 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
     // a meaningful extra gain over that winner, not merely break a near tie.
     if (TriangleMatesIC3.Num() > 0)
     {
-        const float ShiftIC3 = FVector::Dist2D(BestLocation, BestTriangleLocationIC3);
+        // Compare the destinations that can actually survive the offside clamp.
+        // Return the original raw winner: the normal movement path still owns
+        // the real clamp, goalkeeper corridor and individual recovery.
+        const float ShiftIC3 = bProjectOffsideIC32
+            ? FVector::Dist2D(BaseTriangleIC3.EffectiveLocationIC32, BestTriangleIC3.EffectiveLocationIC32)
+            : FVector::Dist2D(BestLocation, BestTriangleLocationIC3);
         const bool bChangedIC3 = ShiftIC3 > 1.0f && PreferTriangleCandidateIC3(BestScore,
             BaseTriangleIC3.Bonus, BestTriangleBaseScoreIC3, BestTriangleIC3.Bonus, CollectiveTriangleMinGainIC3);
         const FTriangleChoiceIC3& SelectedIC3 = bChangedIC3 ? BestTriangleIC3 : BaseTriangleIC3;
@@ -26909,6 +26984,9 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
                 ++StatsIC31->BaseValid;
                 if (BaseTriangleIC3.Geometry.Quality <= 0.0f) ++StatsIC31->BaseZeroQuality;
             }
+            if (BaseTriangleIC3.bRescuedIC32) ++StatsIC31->RescuedBaseIC32;
+            if (SelectedIC3.bProjectedIC32) ++StatsIC31->SelectedProjectedIC32;
+            if (bChangedIC3 && SelectedIC3.bProjectedIC32) ++StatsIC31->ChangedProjectedIC32;
             if (SelectedIC3.Geometry.Quality > 0.0f) ++StatsIC31->SelectedPositive;
             StatsIC31->SumBaseQuality += BaseTriangleIC3.Geometry.Quality;
             StatsIC31->SumSelectedQuality += SelectedIC3.Geometry.Quality;
@@ -26926,7 +27004,7 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
                 (NowIC2 < StatsIC31->LastSampleTime || NowIC2 - StatsIC31->LastSampleTime >= 5.0f)))
             {
                 StatsIC31->LastSampleTime = NowIC2;
-                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.1] TRIANGLE time=%.2f team=%d player=%s carrier=%s order=%d mates=%d reading=%.2f changed=%d oldMate=%s mate=%s oldQuality=%.3f quality=%.3f oldAngle=%.1f angle=%.1f lanes=%.3f shared=%.3f continuity=%.3f oldBonus=%.1f bonus=%.1f gain=%.1f shift=%.1f bestGain=%.1f proposedShift=%.1f"),
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.2] TRIANGLE time=%.2f team=%d player=%s carrier=%s order=%d mates=%d reading=%.2f changed=%d oldMate=%s mate=%s oldQuality=%.3f quality=%.3f oldAngle=%.1f angle=%.1f lanes=%.3f shared=%.3f continuity=%.3f oldBonus=%.1f bonus=%.1f gain=%.1f shift=%.1f bestGain=%.1f proposedShift=%.1f baseProjected=%d selectedProjected=%d rawShift=%.1f"),
                     NowIC2, static_cast<int32>(Team), *SoccerAICharacter->GetName(), *GetNameSafe(CarrierIC3),
                     static_cast<int32>(AttackOrder), TriangleMatesIC3.Num(), ReadingIC3, bChangedIC3 ? 1 : 0,
                     *GetNameSafe(BaseTriangleIC3.Mate), *GetNameSafe(SelectedIC3.Mate),
@@ -26936,7 +27014,9 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
                     SelectedIC3.Geometry.BothLanes, SelectedIC3.Geometry.SharedBlocker, SelectedIC3.Geometry.Continuity,
                     BaseTriangleIC3.Bonus, SelectedIC3.Bonus,
                     bChangedIC3 ? BestTriangleBaseScoreIC3 + BestTriangleIC3.Bonus - BestScore - BaseTriangleIC3.Bonus : 0.0f,
-                    bChangedIC3 ? ShiftIC3 : 0.0f, GainIC31, ShiftIC3);
+                    bChangedIC3 ? ShiftIC3 : 0.0f, GainIC31, ShiftIC3,
+                    BaseTriangleIC3.bProjectedIC32 ? 1 : 0, SelectedIC3.bProjectedIC32 ? 1 : 0,
+                    FVector::Dist2D(BestLocation, bChangedIC3 ? BestTriangleLocationIC3 : BestLocation));
             }
         }
         if (bChangedIC3) return BestTriangleLocationIC3;
@@ -30254,25 +30334,24 @@ bool ASoccerMatchManager::TryGetOffsideSafeProgressForTeam(
 	return true;
 }
 
-FVector ASoccerMatchManager::ApplyOffsideSafetyToAttackMoveLocation(
+bool ASoccerMatchManager::ShouldConstrainAttackMoveOffsideIC32(
 	const ASoccerAICharacter* SoccerAICharacter,
-	const FVector& DesiredLocation,
 	ESoccerAIOrder CurrentOrder
 ) const
 {
 	if (!bEnableOffsideAwareAttackPositioning)
 	{
-		return DesiredLocation;
+		return false;
 	}
 
 	if (!IsValid(SoccerAICharacter))
 	{
-		return DesiredLocation;
+		return false;
 	}
 
 	if (!ShouldApplyOffsideSafetyToAttackOrder(CurrentOrder))
 	{
-		return DesiredLocation;
+		return false;
 	}
 
 	const ESoccerTeam AttackingTeam =
@@ -30292,7 +30371,7 @@ FVector ASoccerMatchManager::ApplyOffsideSafetyToAttackMoveLocation(
         if (!bRestrictAttackRunReleaseToPassReceiver || !bEnableOffsideRule ||
             MatchPlayState != ESoccerMatchPlayState::Playing || IsRestartContextActive())
         {
-            return DesiredLocation;
+            return false;
         }
         // No team-wide permission survives a new possession. When a known
         // pass is in flight, only its intended and originally eligible receiver
@@ -30305,27 +30384,18 @@ FVector ASoccerMatchManager::ApplyOffsideSafetyToAttackMoveLocation(
                  !bOpenPlayPassAwaitingOffsideContact &&
                  !PendingOffsideRestrictedPlayers.Contains(OpenPlayIntendedReceiver)))
             {
-                return DesiredLocation;
+                return false;
             }
         }
 	}
 
-	float SafeProgress = 0.0f;
-	FVector OwnGoalLocation = FVector::ZeroVector;
-	FVector AttackDirection = FVector::ZeroVector;
+    return true;
+}
 
-	if (
-		!TryGetOffsideSafeProgressForTeam(
-			AttackingTeam,
-			SafeProgress,
-			OwnGoalLocation,
-			AttackDirection
-		)
-		)
-	{
-		return DesiredLocation;
-	}
-
+FVector ASoccerMatchManager::ClampAttackMoveOffsideIC32(
+    const FVector& DesiredLocation, float SafeProgress,
+    const FVector& OwnGoalLocation, const FVector& AttackDirection)
+{
 	const float DesiredProgress =
 		FVector::DotProduct(
 			DesiredLocation - OwnGoalLocation,
@@ -30345,6 +30415,35 @@ FVector ASoccerMatchManager::ApplyOffsideSafetyToAttackMoveLocation(
 		DesiredLocation.Z;
 
 	return CorrectedLocation;
+}
+
+FVector ASoccerMatchManager::ApplyOffsideSafetyToAttackMoveLocation(
+	const ASoccerAICharacter* SoccerAICharacter,
+	const FVector& DesiredLocation,
+	ESoccerAIOrder CurrentOrder
+) const
+{
+    if (!ShouldConstrainAttackMoveOffsideIC32(SoccerAICharacter, CurrentOrder))
+        return DesiredLocation;
+    const ESoccerTeam AttackingTeam = SoccerAICharacter->GetTeam();
+
+	float SafeProgress = 0.0f;
+	FVector OwnGoalLocation = FVector::ZeroVector;
+	FVector AttackDirection = FVector::ZeroVector;
+
+	if (
+		!TryGetOffsideSafeProgressForTeam(
+			AttackingTeam,
+			SafeProgress,
+			OwnGoalLocation,
+			AttackDirection
+		)
+		)
+	{
+		return DesiredLocation;
+	}
+
+    return ClampAttackMoveOffsideIC32(DesiredLocation, SafeProgress, OwnGoalLocation, AttackDirection);
 }
 
 bool ASoccerMatchManager::ShouldDebugFreezeAICharacter(
