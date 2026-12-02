@@ -922,6 +922,7 @@ void ASoccerMatchManager::EndPlay(
 )
 {
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("END_PLAY"), true);
+    FlushCollectiveDefenseDiagnosticsIC5(TEXT("END_PLAY"), true);
     FinishBotPassTrace5(TEXT("END_PLAY"));
 	FinishHumanRequestedPassTrace(TEXT("END_PLAY"));
 	GetWorldTimerManager().ClearTimer(GoalReplayStartTimerHandle);
@@ -965,6 +966,7 @@ void ASoccerMatchManager::Tick(float DeltaTime)
     }
     if (bSessionPaused5M) return;
     UpdateCollectiveTriangleDiagnosticsIC31();
+    UpdateCollectiveDefenseDiagnosticsIC5();
 
 	// Human pass requests are independent from the tactical match-state cadence.
     UpdateBotPassTrace5();
@@ -1127,6 +1129,36 @@ void ASoccerMatchManager::FlushCollectiveTriangleDiagnosticsIC31(const TCHAR* Re
         }
     }
     bCollectiveTriangleDiagnosticsDirtyIC31 = false;
+}
+
+void ASoccerMatchManager::UpdateCollectiveDefenseDiagnosticsIC5()
+{
+    if (!bLogCollectiveAI5 || bCollectiveDefenseFinalIC5 || !bCollectiveDefenseDirtyIC5) return;
+    const UWorld* World = GetWorld();
+    if (!World || World->GetTimeSeconds() < NextCollectiveDefenseReportIC5) return;
+    FlushCollectiveDefenseDiagnosticsIC5(TEXT("PERIODIC"), false);
+    NextCollectiveDefenseReportIC5 = World->GetTimeSeconds() + 30.0f;
+}
+
+void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reason, bool bFinal)
+{
+    if (bCollectiveDefenseFinalIC5) return;
+    if (bFinal) bCollectiveDefenseFinalIC5 = true;
+    if (!bLogCollectiveAI5 || (!bFinal && !bCollectiveDefenseDirtyIC5)) return;
+    const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+    const auto Report = [&](int32 TeamIndex, const FCollectiveDefenseDiagnosticsIC5& S)
+    {
+        if (S.Searches == 0) return;
+        const double N = static_cast<double>(FMath::Max(1, S.Changed));
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d searches=%d candidates=%d pairs=%d changed=%d swapped=%d belowGain=%d noBetter=%d insufficient=%d avgLaneDelta=%.2f avgCenterDelta=%.2f avgReadingDelta=%.2f avgGain=%.2f totalMs=%.3f maxMs=%.4f"),
+            Reason, Now, TeamIndex, S.Searches, S.Candidates, S.Pairs, S.Changed, S.Swapped, S.BelowGain, S.NoBetter, S.Insufficient,
+            S.LaneDelta/N, S.CenterDelta/N, S.ReadingDelta/N, S.Gain/N, S.TotalMs, S.MaxMs);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] REJECT reason=%s time=%.2f team=%d protected=%d laneLoss=%d wrongSide=%d legacyLoss=%d"),
+            Reason, Now, TeamIndex, S.Protected, S.LaneLoss, S.WrongSide, S.LegacyLoss);
+    };
+    Report(0, PlayerCollectiveDefenseIC5);
+    Report(1, OpponentCollectiveDefenseIC5);
+    bCollectiveDefenseDirtyIC5 = false;
 }
 
 void ASoccerMatchManager::UpdateGroundBodyContests(float DeltaTime)
@@ -1648,6 +1680,11 @@ void ASoccerMatchManager::UpdateGroundBodyContests(float DeltaTime)
 
 void ASoccerMatchManager::InitializeMatchClock()
 {
+    PlayerCollectiveDefenseIC5 = FCollectiveDefenseDiagnosticsIC5();
+    OpponentCollectiveDefenseIC5 = FCollectiveDefenseDiagnosticsIC5();
+    bCollectiveDefenseDirtyIC5 = false;
+    bCollectiveDefenseFinalIC5 = false;
+    NextCollectiveDefenseReportIC5 = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f) + 30.0f;
     CollectiveTriangleDiagnosticsIC31.Empty();
     bCollectiveTriangleDiagnosticsDirtyIC31 = false;
     bCollectiveTriangleDiagnosticsFinalIC31 = false;
@@ -2026,6 +2063,7 @@ void ASoccerMatchManager::AbortMatch5M()
 {
     if (bMatchAborted5M || CurrentMatchPeriod == ESoccerMatchPeriod::FullTime) return;
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("ABORT"), true);
+    FlushCollectiveDefenseDiagnosticsIC5(TEXT("ABORT"), true);
     bMatchAborted5M = true;
     bSessionPaused5M = true;
     bCurrentHalfClockStarted = false;
@@ -2053,6 +2091,7 @@ void ASoccerMatchManager::BeginFullTime()
 	bCurrentHalfClockStarted = false;
     CurrentMatchPeriod = ESoccerMatchPeriod::FullTime;
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("FULL_TIME"), true);
+    FlushCollectiveDefenseDiagnosticsIC5(TEXT("FULL_TIME"), true);
     AppendMatchTimeline5I(TEXT("FINAL DEL PARTIDO"),
         FString::Printf(TEXT("RESULTADO: %d - %d"),
             PlayerTeamScore, OpponentTeamScore));
@@ -10935,6 +10974,100 @@ ASoccerAICharacter* ASoccerMatchManager::FindBestDefensiveGoalLaneAI(
 	return BestCharacter;
 }
 
+bool ASoccerMatchManager::TryAssignCollectiveDefensiveCoverIC5(ESoccerTeam DefendingTeam,
+    ASoccerAICharacter* Pressure, ASoccerAICharacter*& OutLane, ASoccerAICharacter*& OutCenter)
+{
+    // Preserve restarts, loose balls/pass flight, human priority, low pressing,
+    // goalkeeper authority and near-goal emergencies. No new pressure assignment.
+    if (!bEnableCollectiveDefensiveCoverIC5 || !IsMatchPeriodGameplayActive() || IsImmediateDefensiveDangerForTeam(DefendingTeam) ||
+        !ShouldApplyCollectiveTacticsToOpenPlay(DefendingTeam) || !IsTeamCurrentlyDefending(DefendingTeam) ||
+        !IsValid(Pressure) || IsCharacterInVisualSubstitution(Pressure) || !CanCharacterTouchBallNow(Pressure) ||
+        IsBallProtectedFromCharacter(Pressure) || !ShouldCollectivePressureEngageBall(DefendingTeam, Pressure) ||
+        !IsValid(SoccerBall) || !IsValid(PossessingCharacter) || PossessingCharacter->GetTeam() != GetOppositeTeam(DefendingTeam) ||
+        !DoesTeamHavePossession(GetOppositeTeam(DefendingTeam))) return false;
+    const auto* CarrierAI = Cast<ASoccerAICharacter>(PossessingCharacter);
+    const auto* CarrierHuman = Cast<AThirdPersonCppCharacter>(PossessingCharacter);
+    if (IsValid(CarrierAI) ? (!CarrierAI->IsAIPossessingBall() || CarrierAI->GetControlledAIBall() != SoccerBall || IsCharacterInVisualSubstitution(CarrierAI))
+        : (!IsValid(CarrierHuman) || !CarrierHuman->HasHumanLogicalBallControl())) return false;
+    ASoccerAICharacter* Keeper = nullptr;
+    FVector AreaThreat, AreaGoal, AreaAttack, AreaRight;
+    if (TryBuildGoalAreaDefenderCoordinationContext(Pressure, Keeper, AreaThreat, AreaGoal, AreaAttack, AreaRight)) return false;
+    const FVector Threat = GetCurrentDefensiveThreatLocation(DefendingTeam);
+    if (Threat.IsNearlyZero() || GetAttackDepthAlphaForLocation(Threat, DefendingTeam) <= DefensivePressureNearOwnGoalDepthAlpha) return false;
+    UWorld* World = GetWorld();
+    if (!World) return false;
+    const bool bLog = bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5;
+    const double Start = bLog ? FPlatformTime::Seconds() : 0.0;
+    using namespace SoccerCollectiveShared;
+    TArray<ASoccerAICharacter*, TInlineAllocator<8>> Players;
+    TArray<FCoverCandidateIC5, TInlineAllocator<8>> Candidates;
+    const auto& Explicit = GetExplicitIndividualMarkingAssignmentsForTeamInternal(DefendingTeam);
+    const auto& Collective = GetCollectiveManMarkingAssignmentsForTeamInternal(DefendingTeam);
+    const float ThreatDepth = GetAttackDepthAlphaForLocation(Threat, DefendingTeam);
+    // Same enumeration and score functions as the previous sequential search.
+    // Score each candidate only once per duty; no per-pair navigation requests.
+    for (TActorIterator<ASoccerAICharacter> It(World); It; ++It)
+    {
+        ASoccerAICharacter* Candidate = *It;
+        if (!IsValid(Candidate) || Candidate == Pressure || Candidate->GetTeam() != DefendingTeam ||
+            Candidate->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper) continue;
+        FCoverCandidateIC5 S;
+        S.LaneScore = ScoreDefensiveGoalLaneCandidate(DefendingTeam, Candidate, Threat, Pressure);
+        S.CenterScore = ScoreDefensiveCoverCenterCandidate(DefendingTeam, Candidate);
+        S.bUsable = !IsCharacterInVisualSubstitution(Candidate);
+        S.bGoalSide = GetAttackDepthAlphaForLocation(Candidate->GetActorLocation(), DefendingTeam) <= ThreatDepth + 0.03f;
+        S.bProtected = IsValid(Explicit.FindRef(Candidate)) || IsValid(Collective.FindRef(Candidate));
+        FSoccerSlotTacticalInstruction Instruction;
+        if (TryGetOpenPlayIndividualInstructionForCharacter(Candidate, Instruction))
+        {
+            S.bProtected |= Instruction.DefensiveInstruction == ESoccerIndividualDefensiveInstruction::HoldPosition ||
+                Instruction.DefensiveInstruction == ESoccerIndividualDefensiveInstruction::MarkTightly;
+        }
+        if (Candidate->HasPlayerProfile())
+        {
+            const float Positioning = UnitIC3(Candidate->GetPlayerProfileDefensivePositioningAlpha());
+            const float Anticipation = UnitIC3(Candidate->GetPlayerProfileAnticipationAlpha());
+            const float Decision = UnitIC3(Candidate->GetPlayerProfileDecisionMakingAlpha());
+            S.LaneReading = 0.45f*Positioning + 0.35f*Anticipation + 0.20f*Decision;
+            S.CenterReading = 0.55f*Positioning + 0.25f*Anticipation + 0.20f*Decision;
+        }
+        Players.Add(Candidate); Candidates.Add(S);
+    }
+    const FCoverPairIC5 Pair = SelectCoverPairIC5(Candidates.GetData(), Candidates.Num(),
+        CollectiveDefensiveCoverMaxLaneLossIC5, CollectiveDefensiveCoverMinGainIC5, CollectiveDefensiveCoverReadingBonusIC5);
+    const bool bComplete = Pair.Lane >= 0 && Pair.Center >= 0;
+    const bool bChanged = bComplete && (Pair.Lane != Pair.BaseLane || Pair.Center != Pair.BaseCenter);
+    if (bComplete) { OutLane = Players[Pair.Lane]; OutCenter = Players[Pair.Center]; }
+    if (bLog)
+    {
+        auto& S = DefendingTeam == ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
+        bCollectiveDefenseDirtyIC5 = true;
+        ++S.Searches; S.Candidates += Candidates.Num(); S.Pairs += Pair.Pairs;
+        S.Protected += Pair.Protected; S.LaneLoss += Pair.LaneLoss; S.WrongSide += Pair.WrongSide; S.LegacyLoss += Pair.LegacyLoss;
+        if (!bComplete) ++S.Insufficient;
+        else if (bChanged)
+        {
+            ++S.Changed;
+            if (Pair.Lane == Pair.BaseCenter && Pair.Center == Pair.BaseLane) ++S.Swapped;
+            S.LaneDelta += Pair.LaneDelta; S.CenterDelta += Pair.CenterDelta; S.ReadingDelta += Pair.ReadingDelta; S.Gain += Pair.Gain;
+        }
+        else if (Pair.bBelowGain) ++S.BelowGain;
+        else ++S.NoBetter;
+        const double Ms = (FPlatformTime::Seconds() - Start) * 1000.0;
+        S.TotalMs += Ms; S.MaxMs = FMath::Max(S.MaxMs, Ms);
+        const float Now = World->GetTimeSeconds();
+        if (bChanged && Now - S.LastChangeLog >= 0.75f)
+        {
+            S.LastChangeLog = Now;
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] COVER time=%.3f team=%d pressure=%s oldLane=%s lane=%s oldCenter=%s center=%s laneDelta=%.2f centerDelta=%.2f readingDelta=%.2f gain=%.2f"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *Pressure->GetName(),
+                *Players[Pair.BaseLane]->GetName(), *OutLane->GetName(), *Players[Pair.BaseCenter]->GetName(), *OutCenter->GetName(),
+                Pair.LaneDelta, Pair.CenterDelta, Pair.ReadingDelta, Pair.Gain);
+        }
+    }
+    return bComplete;
+}
+
 float ASoccerMatchManager::ScoreDangerousAttackingReceiver(
 	ESoccerTeam DefendingTeam,
 	const ASoccerCharacterBase* CandidateReceiver
@@ -15543,23 +15676,20 @@ void ASoccerMatchManager::AssignAttackDefenseRoles()
 		ExcludedDefenders.Add(DefendingPressure);
 	}
 
-	DefendingGoalLane =
-		FindBestDefensiveGoalLaneAI(
-			DefendingTeam,
-			ExcludedDefenders,
-			DefendingPressure
-		);
-
-	if (DefendingGoalLane != nullptr)
-	{
-		ExcludedDefenders.Add(DefendingGoalLane);
-	}
-
-	DefendingCoverCenter =
-		FindBestDefensiveCoverCenterAI(
-			DefendingTeam,
-			ExcludedDefenders
-		);
+    const bool bJointCoverIC5 = !bDangerousLooseBallEmergency &&
+        TryAssignCollectiveDefensiveCoverIC5(DefendingTeam, DefendingPressure, DefendingGoalLane, DefendingCoverCenter);
+    if (!bJointCoverIC5)
+    {
+        DefendingGoalLane = FindBestDefensiveGoalLaneAI(DefendingTeam, ExcludedDefenders, DefendingPressure);
+    }
+    if (DefendingGoalLane != nullptr)
+    {
+        ExcludedDefenders.Add(DefendingGoalLane);
+    }
+    if (!bJointCoverIC5)
+    {
+        DefendingCoverCenter = FindBestDefensiveCoverCenterAI(DefendingTeam, ExcludedDefenders);
+    }
 
 	if (DefendingCoverCenter != nullptr)
 	{

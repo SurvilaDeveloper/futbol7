@@ -46,6 +46,16 @@ struct FAttackSpaceBreakdownIC44
     bool bBlocked = false;
 };
 
+// IC5 diagnostics are independent of the offensive diagnostic switches.
+struct FCollectiveDefenseDiagnosticsIC5
+{
+    int32 Searches = 0, Candidates = 0, Pairs = 0, Changed = 0, Swapped = 0;
+    int32 BelowGain = 0, NoBetter = 0, Insufficient = 0;
+    int32 Protected = 0, LaneLoss = 0, WrongSide = 0, LegacyLoss = 0;
+    double LaneDelta = 0.0, CenterDelta = 0.0, ReadingDelta = 0.0, Gain = 0.0, TotalMs = 0.0, MaxMs = 0.0;
+    float LastChangeLog = -1000.0f;
+};
+
 struct FCollectiveTriangleDiagnosticsIC31
 {
     FString PlayerName;
@@ -2450,6 +2460,12 @@ bool IsPenaltyMatchStateActive() const;
 		float MinBehindDepthAlphaGap
 	) const;
 
+    // The current pressure reservation is never changed by IC5.
+    bool TryAssignCollectiveDefensiveCoverIC5(ESoccerTeam DefendingTeam,
+        ASoccerAICharacter* Pressure, ASoccerAICharacter*& OutLane, ASoccerAICharacter*& OutCenter);
+    void UpdateCollectiveDefenseDiagnosticsIC5();
+    void FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reason, bool bFinal);
+
 	ASoccerAICharacter* FindBestDefensiveGoalLaneAI(
 		ESoccerTeam DefendingTeam,
 		const TArray<const ASoccerAICharacter*>& ExcludedCharacters,
@@ -4259,6 +4275,28 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4|Diagnostics", meta = (ClampMin = "0", ClampMax = "40"))
     int32 CollectiveCausalMaxSamplesPerPlayerIC44 = 12;
+
+    // IC5: coordinate the two covering duties, without changing the presser.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5")
+    bool bEnableCollectiveDefensiveCoverIC5 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5", meta = (ClampMin = "0.0"))
+    float CollectiveDefensiveCoverMaxLaneLossIC5 = 180.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5", meta = (ClampMin = "0.0"))
+    float CollectiveDefensiveCoverMinGainIC5 = 80.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5", meta = (ClampMin = "0.0"))
+    float CollectiveDefensiveCoverReadingBonusIC5 = 120.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5|Diagnostics")
+    bool bLogCollectiveAI5 = true;
+
+    FCollectiveDefenseDiagnosticsIC5 PlayerCollectiveDefenseIC5;
+    FCollectiveDefenseDiagnosticsIC5 OpponentCollectiveDefenseIC5;
+    bool bCollectiveDefenseDirtyIC5 = false;
+    bool bCollectiveDefenseFinalIC5 = false;
+    float NextCollectiveDefenseReportIC5 = 0.0f;
 
     // IC3.1 only changes diagnostic output; bLogCollectiveAI3 is the master switch.
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3|Diagnostics", meta = (ClampMin = "5.0", ClampMax = "120.0"))

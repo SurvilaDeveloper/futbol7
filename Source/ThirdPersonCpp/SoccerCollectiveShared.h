@@ -391,4 +391,72 @@ namespace SoccerCollectiveShared
         Value.Risk = FMath::Clamp(Value.Risk, 0.0f, FMath::Max(0.0f, Cap));
         return Value;
     }
+    // IC5: jointly reserve goal-lane and central cover while pressure is fixed.
+    // Preserve the legacy sequential baseline, including its tie ordering.
+    struct FCoverCandidateIC5
+    {
+        float LaneScore = 0.0f, CenterScore = 0.0f;
+        float LaneReading = 0.5f, CenterReading = 0.5f;
+        bool bGoalSide = false, bUsable = true, bProtected = false;
+    };
+    struct FCoverPairIC5
+    {
+        int32 BaseLane = -1, BaseCenter = -1, Lane = -1, Center = -1;
+        int32 Pairs = 0, Protected = 0, LaneLoss = 0, WrongSide = 0, LegacyLoss = 0;
+        float LaneDelta = 0.0f, CenterDelta = 0.0f, ReadingDelta = 0.0f, Gain = 0.0f;
+        bool bBelowGain = false;
+    };
+    inline FCoverPairIC5 SelectCoverPairIC5(const FCoverCandidateIC5* Candidates, int32 Count,
+        float MaxLaneLoss, float MinGain, float ReadingBonus)
+    {
+        FCoverPairIC5 R;
+        if (!Candidates || Count < 2) return R;
+        for (int32 I = 0; I < Count; ++I)
+            if (FMath::IsFinite(Candidates[I].LaneScore) && Candidates[I].LaneScore > -TNumericLimits<float>::Max() &&
+                (R.BaseLane < 0 || Candidates[I].LaneScore > Candidates[R.BaseLane].LaneScore)) R.BaseLane = I;
+        if (R.BaseLane < 0) return R;
+        for (int32 I = 0; I < Count; ++I)
+            if (I != R.BaseLane && FMath::IsFinite(Candidates[I].CenterScore) && Candidates[I].CenterScore > -TNumericLimits<float>::Max() &&
+                (R.BaseCenter < 0 || Candidates[I].CenterScore > Candidates[R.BaseCenter].CenterScore)) R.BaseCenter = I;
+        if (R.BaseCenter < 0) return R;
+        R.Lane = R.BaseLane; R.Center = R.BaseCenter;
+        const FCoverCandidateIC5& BL = Candidates[R.BaseLane];
+        const FCoverCandidateIC5& BC = Candidates[R.BaseCenter];
+        if (!BL.bUsable || !BC.bUsable) return R;
+        const float Bonus = FMath::Max(0.0f, ReadingBonus);
+        float BestGain = 0.0f;
+        int32 BestLane = R.BaseLane, BestCenter = R.BaseCenter;
+        for (int32 L = 0; L < Count; ++L)
+        for (int32 C = 0; C < Count; ++C)
+        {
+            if (L == C || (L == R.BaseLane && C == R.BaseCenter)) continue;
+            ++R.Pairs;
+            const auto& A = Candidates[L]; const auto& B = Candidates[C];
+            if (!A.bUsable || !B.bUsable || !FMath::IsFinite(A.LaneScore) || !FMath::IsFinite(B.CenterScore) ||
+                A.LaneScore <= -TNumericLimits<float>::Max() || B.CenterScore <= -TNumericLimits<float>::Max() ||
+                (BL.bProtected && L != R.BaseLane) || (BC.bProtected && C != R.BaseCenter) ||
+                (A.bProtected && L != R.BaseLane) || (B.bProtected && C != R.BaseCenter))
+            { ++R.Protected; continue; }
+            if ((BL.bGoalSide && !A.bGoalSide) || (BC.bGoalSide && !B.bGoalSide))
+            { ++R.WrongSide; continue; }
+            const float LD = A.LaneScore - BL.LaneScore, CD = B.CenterScore - BC.CenterScore;
+            if (LD < -FMath::Max(0.0f, MaxLaneLoss)) { ++R.LaneLoss; continue; }
+            // Individual reading may resolve close choices, never buy a loss in
+            // the original combined tactical score.
+            if (LD + CD < 0.0f) { ++R.LegacyLoss; continue; }
+            const float RD = Bonus * (UnitIC3(A.LaneReading) + UnitIC3(B.CenterReading) -
+                UnitIC3(BL.LaneReading) - UnitIC3(BC.CenterReading));
+            const float Gain = LD + CD + RD;
+            if (Gain > BestGain)
+            { BestGain = Gain; BestLane = L; BestCenter = C; }
+        }
+        if (BestGain <= FMath::Max(0.0f, MinGain))
+        { R.bBelowGain = BestGain > 0.0f; return R; }
+        R.Lane = BestLane; R.Center = BestCenter; R.Gain = BestGain;
+        R.LaneDelta = Candidates[BestLane].LaneScore - BL.LaneScore;
+        R.CenterDelta = Candidates[BestCenter].CenterScore - BC.CenterScore;
+        R.ReadingDelta = Bonus * (UnitIC3(Candidates[BestLane].LaneReading) + UnitIC3(Candidates[BestCenter].CenterReading) -
+            UnitIC3(BL.LaneReading) - UnitIC3(BC.CenterReading));
+        return R;
+    }
 }
