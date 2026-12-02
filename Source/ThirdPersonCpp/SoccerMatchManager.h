@@ -131,6 +131,13 @@ struct FCollectiveTriangleDiagnosticsIC31
     double ReleasePositiveCreditIC42 = 0.0;
     double ReleaseBestGainIC42 = 0.0;
     double ReleaseBestBaseDeltaIC42 = 0.0;
+    int32 ReleaseSeedProposalsIC43 = 0;
+    int32 ReleaseSeedEnvelopeIC43 = 0;
+    int32 ReleaseSeedArrivalIC43 = 0;
+    int32 ReleaseSeedQualityIC43 = 0;
+    int32 ReleaseSeedRankedIC43 = 0;
+    int32 ReleaseCandidateArrivalIC43 = 0;
+    double ReleaseSelectedArrivalIC43 = 0.0;
     float LastSampleTime = -1000.0f;
 };
 
@@ -4192,6 +4199,16 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4")
     bool bEnableCollectiveReleaseExtraCandidatesIC42 = true;
+
+    // IC4.3 is optional; false restores the IC4.2 decision path.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4")
+    bool bEnableCollectiveAdaptiveReleaseIC43 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "0.0", ClampMax = "900.0"))
+    float CollectiveSpaceReleaseExtraReachIC43 = 650.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "1.0", ClampMax = "2.5"))
+    float CollectiveSpaceReleaseArrivalWindowIC43 = 2.0f;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "0.0"))
     float CollectiveSpaceReleaseMaxBonusIC4 = 240.0f;

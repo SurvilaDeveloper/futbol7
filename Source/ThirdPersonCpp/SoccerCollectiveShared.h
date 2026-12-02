@@ -155,7 +155,7 @@ namespace SoccerCollectiveShared
     inline FSpaceReleaseIC4 BuildSpaceReleaseIC4(const FPointIC3& Mate,
         const FPointIC3& MateTarget, const FPointIC3& MateVelocity,
         const FPointIC3& Rival, const FPointIC3& RivalVelocity,
-        float TrackingRadius, float Horizon, float MaxAdvance)
+        float TrackingRadius, float Horizon, float MaxAdvance, bool bAdaptiveIC43 = false)
     {
         FSpaceReleaseIC4 Result;
         const FPointIC3 TargetDelta = MateTarget - Mate;
@@ -183,6 +183,8 @@ namespace SoccerCollectiveShared
             UnitIC3((TargetAlignment - 0.65f) / 0.35f) *
             UnitIC3((FollowAlignment - 0.65f) / 0.35f) *
             UnitIC3(MateAdvance / 250.0f) * UnitIC3(RivalAdvance / 200.0f));
+        // Same evidence gates; avoid compounding five soft uncertainties.
+        if (bAdaptiveIC43) Result.Confidence = FMath::Sqrt(Result.Confidence);
         return Result;
     }
 
@@ -235,4 +237,72 @@ namespace SoccerCollectiveShared
         return Offset.X >= MinDepth - 0.01f && Offset.X <= MaxDepth + 0.01f &&
             Offset.Y >= MinLateral - 0.01f && Offset.Y <= MaxLateral + 0.01f;
     }
+
+    // IC4.3: bounded, directional extension of the original tactical envelope.
+    // Order-specific restrictions are explicit, in authored pitch coordinates.
+    enum class EReleaseOrderIC43 { Short, Forward, Run, Wide };
+    inline bool InsideAdaptiveReleaseIC43(const FPointIC3& Offset, EReleaseOrderIC43 Order,
+        float MinDepth, float MaxDepth, float MinLateral, float MaxLateral,
+        float Extension, float LaneSign, float BaseLateral)
+    {
+        const float Extra = FMath::Clamp(Extension, 0.0f, 900.0f);
+        if (Offset.Size() > 1200.0f || Extra <= 0.0f) return false;
+        float LowX = MinDepth - Extra, HighX = MaxDepth + Extra;
+        float LowY = MinLateral - Extra, HighY = MaxLateral + Extra;
+        if (Order == EReleaseOrderIC43::Short) HighX = FMath::Min(HighX, 180.0f);
+        if (Order == EReleaseOrderIC43::Run) LowX = FMath::Max(LowX, -200.0f);
+        if (Order == EReleaseOrderIC43::Wide)
+        {
+            // Preserve the chosen flank; allow modest inward support, not a switch.
+            if (LaneSign > 0.0f) LowY = FMath::Max(LowY, -180.0f);
+            else HighY = FMath::Min(HighY, 180.0f);
+            if (FMath::Abs(BaseLateral) > 80.0f && (BaseLateral + Offset.Y) * BaseLateral < 0.0f) return false;
+        }
+        return InsideReleaseEnvelopeIC42(Offset, LowX, HighX, LowY, HighY);
+    }
+
+    // Straight-line estimate, not pathfinding or a promise of arrival. Use the
+    // existing movement limits, discounted acceleration/speed, and turning cost.
+    inline float ReleaseArrivalSecondsIC43(float Distance, float AlongSpeed,
+        float MaxSpeed, float Acceleration)
+    {
+        if (Distance <= 1.0f) return 0.0f;
+        const float Speed = MaxSpeed * 0.85f;
+        const float Accel = Acceleration * 0.65f;
+        if (Speed <= 1.0f || Accel <= 1.0f) return 1.e6f;
+        const float Initial = FMath::Clamp(AlongSpeed, 0.0f, Speed);
+        const float Turn = AlongSpeed < -50.0f ? 0.25f : 0.10f;
+        const float RampDistance = (Speed * Speed - Initial * Initial) / (2.0f * Accel);
+        if (Distance <= RampDistance)
+            return Turn + (FMath::Sqrt(Initial * Initial + 2.0f * Accel * Distance) - Initial) / Accel;
+        return Turn + (Speed - Initial) / Accel + (Distance - RampDistance) / Speed;
+    }
+    inline float ReleaseArrivalQualityIC43(float Seconds, float Horizon, float MaxSeconds)
+    {
+        const float Window = FMath::Max(Horizon + 0.1f, MaxSeconds);
+        return UnitIC3((Window - Seconds) / (Window - Horizon));
+    }
+    inline float SpaceReleaseQualityIC43(const FSpaceReleaseIC4& Release,
+        const FPointIC3& Candidate, float Radius, float OtherThreat, float LaneThreat,
+        float PassRange, float ArrivalQuality)
+    {
+        if (Radius <= KINDA_SMALL_NUMBER || Release.Confidence <= 0.0f ||
+            PassRange <= 0.0f || ArrivalQuality <= 0.0f || OtherThreat >= 1.0f) return 0.0f;
+        const float CurrentDistance = (Candidate - Release.Origin).Size();
+        const float FutureDistance = (Candidate - Release.MateFuture).Size();
+        if (CurrentDistance >= Radius || FutureDistance <= CurrentDistance || FutureDistance <= 120.0f) return 0.0f;
+        const float Relief = ReceiverPressureIC3(Candidate, Release.RivalCurrent, Radius) -
+            ReceiverPressureIC3(Candidate, Release.RivalFuture, Radius);
+        if (Relief <= 0.0f) return 0.0f;
+        // Keep all hard gates. Average the three positive local factors instead
+        // of multiplying them; a tiny relief still limits the resulting score.
+        const float Near = UnitIC3(1.0f - CurrentDistance / Radius);
+        const float Clearance = UnitIC3((FutureDistance - 120.0f) / 200.0f);
+        const float ReliefQuality = UnitIC3(Relief / 0.5f);
+        const float Local = (0.35f * Near + 0.30f * Clearance + 0.35f * ReliefQuality) *
+            FMath::Sqrt(FMath::Min(Clearance, ReliefQuality));
+        return UnitIC3(Release.Confidence * Local * (1.0f - UnitIC3(OtherThreat)) *
+            (1.0f - 0.65f * UnitIC3(LaneThreat)) * UnitIC3(PassRange) * UnitIC3(ArrivalQuality));
+    }
+
 }
