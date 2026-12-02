@@ -921,6 +921,7 @@ void ASoccerMatchManager::EndPlay(
 	const EEndPlayReason::Type EndPlayReason
 )
 {
+    FlushCollectiveTriangleDiagnosticsIC31(TEXT("END_PLAY"), true);
     FinishBotPassTrace5(TEXT("END_PLAY"));
 	FinishHumanRequestedPassTrace(TEXT("END_PLAY"));
 	GetWorldTimerManager().ClearTimer(GoalReplayStartTimerHandle);
@@ -963,6 +964,7 @@ void ASoccerMatchManager::Tick(float DeltaTime)
         return;
     }
     if (bSessionPaused5M) return;
+    UpdateCollectiveTriangleDiagnosticsIC31();
 
 	// Human pass requests are independent from the tactical match-state cadence.
     UpdateBotPassTrace5();
@@ -1027,6 +1029,47 @@ void ASoccerMatchManager::Tick(float DeltaTime)
 	// Decide the final whistle only after the state machine has processed this
 	// frame (including an out-of-play detection or a completed restart).
 	TryEndMatchPeriodIfTimeElapsed();
+}
+
+void ASoccerMatchManager::UpdateCollectiveTriangleDiagnosticsIC31()
+{
+    if (!bLogCollectiveAI3 || bCollectiveTriangleDiagnosticsFinalIC31 || !bCollectiveTriangleDiagnosticsDirtyIC31) return;
+    const UWorld* World = GetWorld();
+    if (!World || World->GetTimeSeconds() < NextCollectiveTriangleReportIC31) return;
+    FlushCollectiveTriangleDiagnosticsIC31(TEXT("PERIODIC"), false);
+    NextCollectiveTriangleReportIC31 = World->GetTimeSeconds() +
+        FMath::Clamp(CollectiveTriangleReportIntervalIC31, 5.0f, 120.0f);
+}
+
+void ASoccerMatchManager::FlushCollectiveTriangleDiagnosticsIC31(const TCHAR* Reason, bool bFinal)
+{
+    if (bCollectiveTriangleDiagnosticsFinalIC31) return;
+    if (bFinal) bCollectiveTriangleDiagnosticsFinalIC31 = true;
+    if (!bLogCollectiveAI3 || CollectiveTriangleDiagnosticsIC31.Num() == 0 ||
+        (!bFinal && !bCollectiveTriangleDiagnosticsDirtyIC31)) return;
+    const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+    for (const auto& Entry : CollectiveTriangleDiagnosticsIC31)
+    {
+        const FCollectiveTriangleDiagnosticsIC31& Stats = Entry.Value;
+        const double EvalDenom = static_cast<double>(FMath::Max(1, Stats.Evaluated));
+        const double ChangeDenom = static_cast<double>(FMath::Max(1, Stats.Changed));
+        const double SearchDenom = static_cast<double>(FMath::Max(1, Stats.Searches));
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.1] SUMMARY reason=%s time=%.2f team=%d player=%s searches=%d contextRejected=%d noControl=%d noMates=%d evaluated=%d changed=%d sameTarget=%d belowGain=%d positive=%d avgOldQuality=%.4f avgQuality=%.4f avgGain=%.2f avgShift=%.1f"),
+            Reason, Now, Stats.TeamIndex, *Stats.PlayerName, Stats.Searches, Stats.ContextRejected, Stats.NoControl, Stats.NoMates,
+            Stats.Evaluated, Stats.Changed, Stats.SameTarget, Stats.BelowGain, Stats.SelectedPositive,
+            Stats.SumBaseQuality / EvalDenom, Stats.SumSelectedQuality / EvalDenom,
+            Stats.SumGain / ChangeDenom, Stats.SumShift / ChangeDenom);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.1] REJECT time=%.2f team=%d player=%s noPossession=%d emergency=%d carrier=%d self=%d mateSlots=%d mateIdentity=%d mateIneligible=%d mateOffside=%d mateRange=%d mateAccepted=%d baseOffside=%d baseRange=%d baseValid=%d baseZero=%d"),
+            Now, Stats.TeamIndex, *Stats.PlayerName, Stats.NoPossession, Stats.Emergency, Stats.CarrierRejected, Stats.SelfRejected,
+            Stats.MateSlots, Stats.MateIdentity, Stats.MateIneligible, Stats.MateOffside, Stats.MateRange, Stats.MateAccepted,
+            Stats.BaseOffside, Stats.BaseRange, Stats.BaseValid, Stats.BaseZeroQuality);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.1] PERF time=%.2f team=%d player=%s candidates=%d candOffside=%d candRange=%d candValid=%d candZero=%d candZeroAngle=%d candZeroLanes=%d geometryMs=%.3f geometryAvgMs=%.4f geometryMaxMs=%.4f spaceMs=%.3f spaceAvgMs=%.4f spaceMaxMs=%.4f"),
+            Now, Stats.TeamIndex, *Stats.PlayerName, Stats.Candidates, Stats.CandidateOffside, Stats.CandidateRange,
+            Stats.CandidateValid, Stats.CandidateZeroQuality, Stats.CandidateZeroAngle, Stats.CandidateZeroLanes,
+            Stats.SumGeometryMs, Stats.SumGeometryMs / SearchDenom, Stats.MaxGeometryMs,
+            Stats.SumSpaceMs, Stats.SumSpaceMs / SearchDenom, Stats.MaxSpaceMs);
+    }
+    bCollectiveTriangleDiagnosticsDirtyIC31 = false;
 }
 
 void ASoccerMatchManager::UpdateGroundBodyContests(float DeltaTime)
@@ -1548,6 +1591,11 @@ void ASoccerMatchManager::UpdateGroundBodyContests(float DeltaTime)
 
 void ASoccerMatchManager::InitializeMatchClock()
 {
+    CollectiveTriangleDiagnosticsIC31.Empty();
+    bCollectiveTriangleDiagnosticsDirtyIC31 = false;
+    bCollectiveTriangleDiagnosticsFinalIC31 = false;
+    NextCollectiveTriangleReportIC31 = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f) +
+        FMath::Clamp(CollectiveTriangleReportIntervalIC31, 5.0f, 120.0f);
 	MatchStatistics5D = FSoccerMatchStatistics5D();
     MatchTimeline5I.Empty();
     bFinalMatchArchived5L = false;
@@ -1920,6 +1968,7 @@ void ASoccerMatchManager::CompleteHalfTime()
 void ASoccerMatchManager::AbortMatch5M()
 {
     if (bMatchAborted5M || CurrentMatchPeriod == ESoccerMatchPeriod::FullTime) return;
+    FlushCollectiveTriangleDiagnosticsIC31(TEXT("ABORT"), true);
     bMatchAborted5M = true;
     bSessionPaused5M = true;
     bCurrentHalfClockStarted = false;
@@ -1946,6 +1995,7 @@ void ASoccerMatchManager::BeginFullTime()
 		CurrentHalfElapsedSeconds;
 	bCurrentHalfClockStarted = false;
     CurrentMatchPeriod = ESoccerMatchPeriod::FullTime;
+    FlushCollectiveTriangleDiagnosticsIC31(TEXT("FULL_TIME"), true);
     AppendMatchTimeline5I(TEXT("FINAL DEL PARTIDO"),
         FString::Printf(TEXT("RESULTADO: %d - %d"),
             PlayerTeamScore, OpponentTeamScore));
@@ -26237,6 +26287,9 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
 		return BaseLocation;
 	}
 
+    // Timing starts before candidate construction, only with diagnostics enabled.
+    const double SpaceStartIC31 = bLogCollectiveAI3 && bEnableCollectiveTrianglesIC3 &&
+        bUseFutureDestinationsIC2 ? FPlatformTime::Seconds() : 0.0;
 	const ESoccerTeam Team =
 		SoccerAICharacter->GetTeam();
 
@@ -26483,6 +26536,30 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
     // order, path query or pass trajectory. Only the live support movement
     // search (not role selection/restarts) may use it, with controlled possession.
     using namespace SoccerCollectiveShared;
+    FCollectiveTriangleDiagnosticsIC31* StatsIC31 = nullptr;
+    if (SpaceStartIC31 > 0.0 && bSupportOrderIC2 && WorldIC2 &&
+        !bCollectiveTriangleDiagnosticsFinalIC31 && IsMatchPeriodGameplayActive() &&
+        ShouldApplyCollectiveTacticsToOpenPlay(Team) && IsTeamCurrentlyAttacking(Team))
+    {
+        const TWeakObjectPtr<ASoccerAICharacter> Key(const_cast<ASoccerAICharacter*>(SoccerAICharacter));
+        StatsIC31 = &CollectiveTriangleDiagnosticsIC31.FindOrAdd(Key);
+        if (StatsIC31->PlayerName.IsEmpty())
+        {
+            StatsIC31->PlayerName = SoccerAICharacter->GetName();
+            StatsIC31->TeamIndex = static_cast<int32>(Team);
+        }
+        ++StatsIC31->Searches;
+        bCollectiveTriangleDiagnosticsDirtyIC31 = true;
+    }
+    // Record the first failing original gate without evaluating any condition twice.
+    const auto RequireIC31 = [&](bool Condition, int32 FCollectiveTriangleDiagnosticsIC31::*Counter)
+    {
+        if (StatsIC31 && !Condition) ++(StatsIC31->*Counter);
+        return Condition;
+    };
+    const double GeometryStartIC31 = StatsIC31 ? FPlatformTime::Seconds() : 0.0;
+    double GeometryMsIC31 = 0.0;
+    enum class ECandidateResultIC31 : uint8 { NoMate, Offside, Range, Valid };
     struct FTriangleMateIC3
     {
         const ASoccerAICharacter* Player = nullptr;
@@ -26495,6 +26572,7 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         FTriangleQualityIC3 Geometry;
         const ASoccerAICharacter* Mate = nullptr;
         float Bonus = 0.0f;
+        ECandidateResultIC31 ResultIC31 = ECandidateResultIC31::NoMate;
     };
     TArray<FTriangleMateIC3, TInlineAllocator<2>> TriangleMatesIC3;
     TArray<FPointIC3, TInlineAllocator<8>> TriangleRivalsIC3;
@@ -26518,15 +26596,18 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
     };
     const ASoccerCharacterBase* CarrierIC3 = PossessingCharacter;
     ESoccerTeam EmergencyTeamIC3 = Team;
+    bool bContextPassedIC31 = false;
+    bool bControlPassedIC31 = false;
     if (bUseFutureDestinationsIC2 && bEnableCollectiveTrianglesIC3 && bSupportOrderIC2 &&
         MaxBonusIC3 > 0.0f && LaneRadiusIC3 > KINDA_SMALL_NUMBER && MinPassIC3 > KINDA_SMALL_NUMBER &&
         MaxPassIC3 > MinPassIC3 && WorldIC2 && ShouldApplyCollectiveTacticsToOpenPlay(Team) &&
-        IsMatchPeriodGameplayActive() && DoesTeamHavePossession(Team) && IsTeamCurrentlyAttacking(Team) &&
-        !TryGetDangerousLooseBallEmergencyDefendingTeam(EmergencyTeamIC3) &&
-        IsValid(CarrierIC3) && CarrierIC3 != SoccerAICharacter && CarrierIC3->GetTeam() == Team &&
-        !IsCharacterInVisualSubstitution(SoccerAICharacter) &&
-        CanCharacterBePassReceiverNow(CarrierIC3, SoccerAICharacter))
+        IsMatchPeriodGameplayActive() && RequireIC31(DoesTeamHavePossession(Team), &FCollectiveTriangleDiagnosticsIC31::NoPossession) && IsTeamCurrentlyAttacking(Team) &&
+        RequireIC31(!TryGetDangerousLooseBallEmergencyDefendingTeam(EmergencyTeamIC3), &FCollectiveTriangleDiagnosticsIC31::Emergency) &&
+        RequireIC31(IsValid(CarrierIC3) && CarrierIC3 != SoccerAICharacter && CarrierIC3->GetTeam() == Team, &FCollectiveTriangleDiagnosticsIC31::CarrierRejected) &&
+        RequireIC31(!IsCharacterInVisualSubstitution(SoccerAICharacter) &&
+        CanCharacterBePassReceiverNow(CarrierIC3, SoccerAICharacter), &FCollectiveTriangleDiagnosticsIC31::SelfRejected))
     {
+        bContextPassedIC31 = true;
         const ASoccerAICharacter* CarrierAI = Cast<ASoccerAICharacter>(CarrierIC3);
         const AThirdPersonCppCharacter* CarrierHuman = Cast<AThirdPersonCppCharacter>(CarrierIC3);
         const bool bControlsBall = IsValid(CarrierAI)
@@ -26535,6 +26616,7 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         if (bControlsBall && IsValid(SoccerBall) &&
             (!IsValid(CarrierAI) || !IsCharacterInVisualSubstitution(CarrierAI)))
         {
+            bControlPassedIC31 = true;
             CarrierPointIC3 = PointIC3(CarrierIC3->GetActorLocation());
             if (SoccerAICharacter->HasPlayerProfile())
             {
@@ -26558,12 +26640,15 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
             const ASoccerAICharacter* SupportPlayersIC3[] = {PrimaryIC3, SecondaryIC3};
             for (const ASoccerAICharacter* Mate : SupportPlayersIC3)
             {
-                if (!IsValid(Mate) || Mate == SoccerAICharacter || Mate == CarrierIC3 || Mate->GetTeam() != Team ||
-                    !IsCollectiveSupportCandidateIC2(Mate) || Mate->IsAIPossessingBall() ||
-                    !CanCharacterBePassReceiverNow(CarrierIC3, Mate) ||
-                    (TriangleMatesIC3.Num() > 0 && TriangleMatesIC3[0].Player == Mate)) continue;
+                if (StatsIC31) ++StatsIC31->MateSlots;
+                if (!RequireIC31(IsValid(Mate) && Mate != SoccerAICharacter && Mate != CarrierIC3 && Mate->GetTeam() == Team,
+                        &FCollectiveTriangleDiagnosticsIC31::MateIdentity) ||
+                    !RequireIC31(IsCollectiveSupportCandidateIC2(Mate) && !Mate->IsAIPossessingBall() &&
+                        CanCharacterBePassReceiverNow(CarrierIC3, Mate), &FCollectiveTriangleDiagnosticsIC31::MateIneligible) ||
+                    !RequireIC31(!(TriangleMatesIC3.Num() > 0 && TriangleMatesIC3[0].Player == Mate),
+                        &FCollectiveTriangleDiagnosticsIC31::MateIdentity)) continue;
                 FPointIC3 MatePoint = PointIC3(Mate->GetActorLocation());
-                if (!IsSafePointIC3(MatePoint)) continue;
+                if (!RequireIC31(IsSafePointIC3(MatePoint), &FCollectiveTriangleDiagnosticsIC31::MateOffside)) continue;
                 const ASoccerAIController* MateController = Cast<ASoccerAIController>(Mate->GetController());
                 FVector MateTarget;
                 if (IsValid(MateController) && MateController->TryGetCollectiveAttackDestinationIC2(Mate,
@@ -26573,7 +26658,12 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
                         CollectiveTriangleMaxHintAdvanceIC3);
                     if (IsSafePointIC3(Hint)) MatePoint = Hint;
                 }
-                if (PassRangeQualityIC3((MatePoint - CarrierPointIC3).Size(), MinPassIC3, MaxPassIC3) <= 0.0f) continue;
+                if (PassRangeQualityIC3((MatePoint - CarrierPointIC3).Size(), MinPassIC3, MaxPassIC3) <= 0.0f)
+                {
+                    if (StatsIC31) ++StatsIC31->MateRange;
+                    continue;
+                }
+                if (StatsIC31) ++StatsIC31->MateAccepted;
                 FTriangleMateIC3 Entry;
                 Entry.Player = Mate;
                 Entry.Point = MatePoint;
@@ -26601,13 +26691,30 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
             }
         }
     }
-    const auto EvaluateCandidateIC3 = [&](const FVector& Location)
+    if (StatsIC31)
+    {
+        GeometryMsIC31 = (FPlatformTime::Seconds() - GeometryStartIC31) * 1000.0;
+        if (!bContextPassedIC31) ++StatsIC31->ContextRejected;
+        else if (!bControlPassedIC31) ++StatsIC31->NoControl;
+        else if (TriangleMatesIC3.Num() == 0) ++StatsIC31->NoMates;
+        else ++StatsIC31->Evaluated;
+    }
+    const auto EvaluateCandidateRawIC31 = [&](const FVector& Location)
     {
         FTriangleChoiceIC3 Choice;
         if (TriangleMatesIC3.Num() == 0) return Choice;
         const FPointIC3 Point = PointIC3(Location);
-        if (!IsSafePointIC3(Point) ||
-            PassRangeQualityIC3((Point - CarrierPointIC3).Size(), MinPassIC3, MaxPassIC3) <= 0.0f) return Choice;
+        if (!IsSafePointIC3(Point))
+        {
+            Choice.ResultIC31 = ECandidateResultIC31::Offside;
+            return Choice;
+        }
+        if (PassRangeQualityIC3((Point - CarrierPointIC3).Size(), MinPassIC3, MaxPassIC3) <= 0.0f)
+        {
+            Choice.ResultIC31 = ECandidateResultIC31::Range;
+            return Choice;
+        }
+        Choice.ResultIC31 = ECandidateResultIC31::Valid;
         TArray<float, TInlineAllocator<8>> OwnThreats;
         float OwnMaxThreat = 0.0f;
         for (const FPointIC3& Rival : TriangleRivalsIC3)
@@ -26634,6 +26741,32 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
                 Choice.Mate = Mate.Player;
                 Choice.Bonus = Bonus;
             }
+        }
+        return Choice;
+    };
+    const auto EvaluateCandidateIC3 = [&](const FVector& Location)
+    {
+        // Count every candidate actually passed to the geometric evaluator, including
+        // the original BaseLocation and the projected zero offset (as in IC3).
+        if (!StatsIC31 || TriangleMatesIC3.Num() == 0) return EvaluateCandidateRawIC31(Location);
+        const double CandidateStart = FPlatformTime::Seconds();
+        const FTriangleChoiceIC3 Choice = EvaluateCandidateRawIC31(Location);
+        GeometryMsIC31 += (FPlatformTime::Seconds() - CandidateStart) * 1000.0;
+        ++StatsIC31->Candidates;
+        switch (Choice.ResultIC31)
+        {
+        case ECandidateResultIC31::Offside: ++StatsIC31->CandidateOffside; break;
+        case ECandidateResultIC31::Range: ++StatsIC31->CandidateRange; break;
+        case ECandidateResultIC31::Valid:
+            ++StatsIC31->CandidateValid;
+            if (Choice.Geometry.Quality <= 0.0f)
+            {
+                ++StatsIC31->CandidateZeroQuality;
+                if (Choice.Geometry.Separation <= 0.0f) ++StatsIC31->CandidateZeroAngle;
+                if (Choice.Geometry.BothLanes <= 0.0f) ++StatsIC31->CandidateZeroLanes;
+            }
+            break;
+        default: break;
         }
         return Choice;
     };
@@ -26736,6 +26869,15 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
 		}
 	}
 
+    if (StatsIC31)
+    {
+        const double SpaceMsIC31 = (FPlatformTime::Seconds() - SpaceStartIC31) * 1000.0;
+        StatsIC31->SumSpaceMs += SpaceMsIC31;
+        StatsIC31->MaxSpaceMs = FMath::Max(StatsIC31->MaxSpaceMs, SpaceMsIC31);
+        StatsIC31->SumGeometryMs += GeometryMsIC31;
+        StatsIC31->MaxGeometryMs = FMath::Max(StatsIC31->MaxGeometryMs, GeometryMsIC31);
+    }
+
     if (bLogCollectiveAI2 && DestinationsIC2.Num() > 0 &&
         FVector::Dist2D(BestLocation, LegacyBestLocationIC2) > 1.0f)
     {
@@ -26757,13 +26899,34 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         const bool bChangedIC3 = ShiftIC3 > 1.0f && PreferTriangleCandidateIC3(BestScore,
             BaseTriangleIC3.Bonus, BestTriangleBaseScoreIC3, BestTriangleIC3.Bonus, CollectiveTriangleMinGainIC3);
         const FTriangleChoiceIC3& SelectedIC3 = bChangedIC3 ? BestTriangleIC3 : BaseTriangleIC3;
-        if (bLogCollectiveAI3)
+        if (StatsIC31)
         {
-            float& LastLogIC3 = Team == ESoccerTeam::PlayerTeam ? LastPlayerCollectiveTriangleLogIC3 : LastOpponentCollectiveTriangleLogIC3;
-            if (NowIC2 < LastLogIC3 || NowIC2 - LastLogIC3 >= 0.5f)
+            const float GainIC31 = BestTriangleBaseScoreIC3 + BestTriangleIC3.Bonus - BestScore - BaseTriangleIC3.Bonus;
+            if (BaseTriangleIC3.ResultIC31 == ECandidateResultIC31::Offside) ++StatsIC31->BaseOffside;
+            else if (BaseTriangleIC3.ResultIC31 == ECandidateResultIC31::Range) ++StatsIC31->BaseRange;
+            else if (BaseTriangleIC3.ResultIC31 == ECandidateResultIC31::Valid)
             {
-                LastLogIC3 = NowIC2;
-                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3] TRIANGLE time=%.2f team=%d player=%s carrier=%s order=%d mates=%d reading=%.2f changed=%d oldMate=%s mate=%s oldQuality=%.3f quality=%.3f oldAngle=%.1f angle=%.1f lanes=%.3f shared=%.3f continuity=%.3f oldBonus=%.1f bonus=%.1f gain=%.1f shift=%.1f"),
+                ++StatsIC31->BaseValid;
+                if (BaseTriangleIC3.Geometry.Quality <= 0.0f) ++StatsIC31->BaseZeroQuality;
+            }
+            if (SelectedIC3.Geometry.Quality > 0.0f) ++StatsIC31->SelectedPositive;
+            StatsIC31->SumBaseQuality += BaseTriangleIC3.Geometry.Quality;
+            StatsIC31->SumSelectedQuality += SelectedIC3.Geometry.Quality;
+            if (bChangedIC3)
+            {
+                ++StatsIC31->Changed;
+                StatsIC31->SumGain += GainIC31;
+                StatsIC31->SumShift += ShiftIC3;
+            }
+            else if (ShiftIC3 <= 1.0f) ++StatsIC31->SameTarget;
+            else ++StatsIC31->BelowGain;
+            // No throttle on effective changes. Optional unchanged samples are
+            // independently throttled for each actor, not for the team.
+            if (bChangedIC3 || (bLogCollectiveTriangleUnchangedSamplesIC31 &&
+                (NowIC2 < StatsIC31->LastSampleTime || NowIC2 - StatsIC31->LastSampleTime >= 5.0f)))
+            {
+                StatsIC31->LastSampleTime = NowIC2;
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3.1] TRIANGLE time=%.2f team=%d player=%s carrier=%s order=%d mates=%d reading=%.2f changed=%d oldMate=%s mate=%s oldQuality=%.3f quality=%.3f oldAngle=%.1f angle=%.1f lanes=%.3f shared=%.3f continuity=%.3f oldBonus=%.1f bonus=%.1f gain=%.1f shift=%.1f bestGain=%.1f proposedShift=%.1f"),
                     NowIC2, static_cast<int32>(Team), *SoccerAICharacter->GetName(), *GetNameSafe(CarrierIC3),
                     static_cast<int32>(AttackOrder), TriangleMatesIC3.Num(), ReadingIC3, bChangedIC3 ? 1 : 0,
                     *GetNameSafe(BaseTriangleIC3.Mate), *GetNameSafe(SelectedIC3.Mate),
@@ -26773,7 +26936,7 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
                     SelectedIC3.Geometry.BothLanes, SelectedIC3.Geometry.SharedBlocker, SelectedIC3.Geometry.Continuity,
                     BaseTriangleIC3.Bonus, SelectedIC3.Bonus,
                     bChangedIC3 ? BestTriangleBaseScoreIC3 + BestTriangleIC3.Bonus - BestScore - BaseTriangleIC3.Bonus : 0.0f,
-                    bChangedIC3 ? ShiftIC3 : 0.0f);
+                    bChangedIC3 ? ShiftIC3 : 0.0f, GainIC31, ShiftIC3);
             }
         }
         if (bChangedIC3) return BestTriangleLocationIC3;

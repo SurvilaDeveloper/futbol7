@@ -38,6 +38,53 @@ class USoccerClubProfile;
 class USoccerSquadCatalog;
 class USoccerCoachProfile;
 
+// IC3.1: cumulative observational counters, reset only at match initialization.
+// Weak actor keys keep replacements separate, while names survive actor removal.
+struct FCollectiveTriangleDiagnosticsIC31
+{
+    FString PlayerName;
+    int32 TeamIndex = 0;
+    int32 Searches = 0;
+    int32 ContextRejected = 0;
+    int32 NoPossession = 0;
+    int32 Emergency = 0;
+    int32 CarrierRejected = 0;
+    int32 SelfRejected = 0;
+    int32 NoControl = 0;
+    int32 NoMates = 0;
+    int32 Evaluated = 0;
+    int32 Changed = 0;
+    int32 SameTarget = 0;
+    int32 BelowGain = 0;
+    int32 MateSlots = 0;
+    int32 MateIdentity = 0;
+    int32 MateIneligible = 0;
+    int32 MateOffside = 0;
+    int32 MateRange = 0;
+    int32 MateAccepted = 0;
+    int32 Candidates = 0;
+    int32 CandidateOffside = 0;
+    int32 CandidateRange = 0;
+    int32 CandidateValid = 0;
+    int32 CandidateZeroQuality = 0;
+    int32 CandidateZeroAngle = 0;
+    int32 CandidateZeroLanes = 0;
+    int32 BaseOffside = 0;
+    int32 BaseRange = 0;
+    int32 BaseValid = 0;
+    int32 BaseZeroQuality = 0;
+    int32 SelectedPositive = 0;
+    double SumBaseQuality = 0.0;
+    double SumSelectedQuality = 0.0;
+    double SumGain = 0.0;
+    double SumShift = 0.0;
+    double SumGeometryMs = 0.0;
+    double MaxGeometryMs = 0.0;
+    double SumSpaceMs = 0.0;
+    double MaxSpaceMs = 0.0;
+    float LastSampleTime = -1000.0f;
+};
+
 // Stable off-ball decision retained during a live restart wait. The committed
 // target is intentionally independent from frame-to-frame opponent movement;
 // defenders may react to it, while attackers reconsider it only on their own
@@ -4069,8 +4116,19 @@ bool IsPenaltyMatchStateActive() const;
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3")
     bool bLogCollectiveAI3 = true;
 
-    mutable float LastPlayerCollectiveTriangleLogIC3 = -1000.0f;
-    mutable float LastOpponentCollectiveTriangleLogIC3 = -1000.0f;
+    // IC3.1 only changes diagnostic output; bLogCollectiveAI3 is the master switch.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3|Diagnostics", meta = (ClampMin = "5.0", ClampMax = "120.0"))
+    float CollectiveTriangleReportIntervalIC31 = 30.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3|Diagnostics")
+    bool bLogCollectiveTriangleUnchangedSamplesIC31 = false;
+
+    mutable TMap<TWeakObjectPtr<ASoccerAICharacter>, FCollectiveTriangleDiagnosticsIC31> CollectiveTriangleDiagnosticsIC31;
+    mutable bool bCollectiveTriangleDiagnosticsDirtyIC31 = false;
+    bool bCollectiveTriangleDiagnosticsFinalIC31 = false;
+    float NextCollectiveTriangleReportIC31 = 0.0f;
+    void UpdateCollectiveTriangleDiagnosticsIC31();
+    void FlushCollectiveTriangleDiagnosticsIC31(const TCHAR* Reason, bool bFinal);
 
     uint32 CollectiveDestinationGenerationIC2 = 0;
     mutable float LastPlayerCollectiveSpaceLogIC2 = -1000.0f;
