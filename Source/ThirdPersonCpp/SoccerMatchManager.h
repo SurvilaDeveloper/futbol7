@@ -766,6 +766,8 @@ public:
 	) const;
 
 
+    uint32 GetCollectiveDestinationGenerationIC2() const { return CollectiveDestinationGenerationIC2; }
+
 	FVector GetAttackShapeMoveLocation(
 		const ASoccerAICharacter* SoccerAICharacter
 	) const;
@@ -1987,7 +1989,8 @@ bool IsPenaltyMatchStateActive() const;
 
 	FVector BuildAttackShapeLocation(
 		const ASoccerAICharacter* SoccerAICharacter,
-		ESoccerAIOrder AttackOrder
+		ESoccerAIOrder AttackOrder,
+        bool bUseFutureDestinationsIC2 = false
 	) const;
 
 	float GetAttackDepthAlphaForLocation(
@@ -2036,20 +2039,26 @@ bool IsPenaltyMatchStateActive() const;
 	FVector AdjustAttackMoveLocationUsingSpace(
 		const ASoccerAICharacter* SoccerAICharacter,
 		const FVector& BaseLocation,
-		ESoccerAIOrder AttackOrder
+		ESoccerAIOrder AttackOrder,
+        bool bUseFutureDestinationsIC2 = false
 	) const;
+
+    bool ShouldUseCollectiveSupportRolesIC2(ESoccerTeam Team) const;
+    bool IsCollectiveSupportCandidateIC2(const ASoccerAICharacter* Candidate) const;
 
 	float ScoreAttackSpaceCandidate(
 		const ASoccerAICharacter* SoccerAICharacter,
 		const FVector& CandidateLocation,
 		const FVector& BaseLocation,
-		ESoccerAIOrder AttackOrder
+		ESoccerAIOrder AttackOrder,
+        const TArray<const ASoccerCharacterBase*>& Actors
 	) const;
 
 	bool IsOpponentBlockingLaneToLocation(
 		const ASoccerAICharacter* SoccerAICharacter,
 		const FVector& TargetLocation,
-		float LaneHalfWidth
+		float LaneHalfWidth,
+        const TArray<const ASoccerCharacterBase*>& Actors
 	) const;
 
 	bool BuildAttackPassTargetLocation(
@@ -4024,6 +4033,27 @@ bool IsPenaltyMatchStateActive() const;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Space")
 		float AttackSpaceBlockedLanePenalty = 700.0f;
+
+    // IC2: optional open-play support roles and soft destination spacing.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC2")
+    bool bEnableCollectiveSupportRolesIC2 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC2")
+    bool bEnableCollectiveFutureSpacingIC2 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC2", meta = (ClampMin = "0.0"))
+    float CollectiveFutureSpacingRadiusIC2 = 520.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC2", meta = (ClampMin = "0.0"))
+    float CollectiveFutureSpacingMaxPenaltyIC2 = 420.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC2")
+    bool bLogCollectiveAI2 = true;
+
+    uint32 CollectiveDestinationGenerationIC2 = 0;
+    mutable float LastPlayerCollectiveSpaceLogIC2 = -1000.0f;
+    mutable float LastOpponentCollectiveSpaceLogIC2 = -1000.0f;
+
 
 	/////
 

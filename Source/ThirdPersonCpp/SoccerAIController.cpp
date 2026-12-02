@@ -215,6 +215,9 @@ void ASoccerAIController::SetAerialDebugIsolation(
 
 void ASoccerAIController::Tick(float DeltaTime)
 {
+    // Any higher-priority branch (ball chase, action, restart, substitution,
+    // etc.) must stop advertising a previous off-ball destination.
+    bCollectiveDestinationActiveIC2 = false;
 	Super::Tick(DeltaTime);
 
 	if (bOffsideRecoveryActive || OffsideRecoveryDetectedAt >= 0.0f)
@@ -1525,6 +1528,16 @@ void ASoccerAIController::Tick(float DeltaTime)
 				MoveAcceptanceRadius,
 				CurrentOrder
 			);
+            // The filter may keep its previous request. Advertise the actual
+            // retained target (after profile/offside adjustments), not the
+            // newly proposed location that might not have been submitted.
+            if (bHasLastFilteredMoveTarget && LastFilteredMoveOrder == CurrentOrder && GetWorld())
+            {
+                CollectiveDestinationPlayerIC2 = SoccerCharacter;
+                CollectiveDestinationObservedAtIC2 = GetWorld()->GetTimeSeconds();
+                CollectiveDestinationGenerationIC2 = MatchManager->GetCollectiveDestinationGenerationIC2();
+                bCollectiveDestinationActiveIC2 = true;
+            }
 		}
 
 		ASoccerBall* SoccerBall =
@@ -25877,8 +25890,29 @@ FVector ASoccerAIController::ApplyOffsideReceiverRecovery(ASoccerAICharacter* Re
     return bOffsideRecoveryActive ? OffsideRecoveryTarget : TacticalTarget;
 }
 
+bool ASoccerAIController::TryGetCollectiveAttackDestinationIC2(
+    const ASoccerAICharacter* ExpectedPlayer, float Now, uint32 Generation, FVector& OutLocation) const
+{
+    if (!bCollectiveDestinationActiveIC2 || !IsValid(ExpectedPlayer) ||
+        CollectiveDestinationPlayerIC2.Get() != ExpectedPlayer || GetPawn() != ExpectedPlayer ||
+        !bHasLastFilteredMoveTarget || Generation != CollectiveDestinationGenerationIC2 ||
+        Now < CollectiveDestinationObservedAtIC2 ||
+        Now - CollectiveDestinationObservedAtIC2 > 0.35f ||
+        LastFilteredMoveTarget.IsNearlyZero() || LastFilteredMoveTarget.ContainsNaN())
+    {
+        return false;
+    }
+    // Idle/paused paths do not advertise a future displacement. Current
+    // positions are already considered by the existing space scorer.
+    const EPathFollowingStatus::Type Status = GetMoveStatus();
+    if (Status != EPathFollowingStatus::Moving && Status != EPathFollowingStatus::Waiting) return false;
+    OutLocation = LastFilteredMoveTarget;
+    return true;
+}
+
 void ASoccerAIController::ClearFilteredMoveRequest()
 {
+    bCollectiveDestinationActiveIC2 = false;
 	bHasLastFilteredMoveTarget = false;
 	LastFilteredMoveTarget = FVector::ZeroVector;
 	LastFilteredMoveRequestTime = -1000.0f;

@@ -223,6 +223,10 @@ public:
 
 	virtual void Tick(float DeltaTime) override;
 
+    // IC2: read the last submitted off-ball movement target, not a fresh tactical search.
+    bool TryGetCollectiveAttackDestinationIC2(const ASoccerAICharacter* ExpectedPlayer,
+        float Now, uint32 Generation, FVector& OutLocation) const;
+
 	// 6AM.2: run the *same* local-grid direction picker and physical
 	// auto-pass follow system as match open play, with the training field and
 	// ball supplied explicitly. The normal match tactical Tick stays OFF.
@@ -2144,6 +2148,11 @@ private:
 	float LastFilteredMoveRequestTime = -1000.0f;
 
 	bool bHasLastFilteredMoveTarget = false;
+
+    TWeakObjectPtr<ASoccerAICharacter> CollectiveDestinationPlayerIC2;
+    float CollectiveDestinationObservedAtIC2 = -1000.0f;
+    uint32 CollectiveDestinationGenerationIC2 = 0;
+    bool bCollectiveDestinationActiveIC2 = false;
 
 	ESoccerAIOrder LastFilteredMoveOrder = ESoccerAIOrder::ReturnHome;
 

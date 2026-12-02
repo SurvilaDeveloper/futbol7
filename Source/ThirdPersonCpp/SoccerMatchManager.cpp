@@ -38,6 +38,7 @@
 #include "SoccerFormationLibrary.h"
 #include "SoccerAICharacter.h"
 #include "SoccerAIController.h"
+#include "SoccerCollectiveShared.h"
 #include "SoccerTeamTypes.h"
 #include "SoccerBall.h"
 #include "SoccerCharacterBase.h"
@@ -6046,6 +6047,27 @@ ESoccerTeamPhase ASoccerMatchManager::GetTeamPhase(ESoccerTeam Team) const
 	return ESoccerTeamPhase::Defending;
 }
 
+bool ASoccerMatchManager::ShouldUseCollectiveSupportRolesIC2(ESoccerTeam Team) const
+{
+    ESoccerTeam EmergencyTeam = Team;
+    return bEnableCollectiveSupportRolesIC2 && ShouldApplyCollectiveTacticsToOpenPlay(Team) &&
+        IsMatchPeriodGameplayActive() && !TryGetDangerousLooseBallEmergencyDefendingTeam(EmergencyTeam) &&
+        IsTeamCurrentlyAttacking(Team);
+}
+
+bool ASoccerMatchManager::IsCollectiveSupportCandidateIC2(const ASoccerAICharacter* Candidate) const
+{
+    if (!IsValid(Candidate) || IsCharacterInVisualSubstitution(Candidate) ||
+        Candidate->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper ||
+        Candidate->GetPlayerRole() == ESoccerPlayerRole::Defender)
+    {
+        return false;
+    }
+    FSoccerSlotTacticalInstruction Instruction;
+    return !TryGetOpenPlayIndividualInstructionForCharacter(Candidate, Instruction) ||
+        Instruction.AttackInstruction != ESoccerIndividualAttackInstruction::HoldPosition;
+}
+
 ESoccerAIOrder ASoccerMatchManager::GetAIOrderForCharacter(
 	const ASoccerAICharacter* SoccerAICharacter
 ) const
@@ -6131,6 +6153,26 @@ ESoccerAIOrder ASoccerMatchManager::GetAIOrderForCharacter(
 				? ESoccerAIOrder::AttackWideSupport
 				: ESoccerAIOrder::AttackRunIntoSpace;
 		}
+
+        if (ShouldUseCollectiveSupportRolesIC2(Team) && IsCollectiveSupportCandidateIC2(SoccerAICharacter))
+        {
+            // Secondary is a real forward link, rather than simply the default
+            // order of another forward. Remaining balanced midfielders may
+            // provide width once short and forward support are both assigned.
+            if (SoccerAICharacter == TeamCoverAI && SoccerAICharacter != TeamSupportAI)
+            {
+                BaseAttackOrder = ESoccerAIOrder::AttackSupportForward;
+            }
+            else if (PlayerRole == ESoccerPlayerRole::Midfielder &&
+                SoccerAICharacter != TeamSupportAI && IsValid(TeamSupportAI) &&
+                IsValid(TeamCoverAI) && TeamSupportAI != TeamCoverAI &&
+                TeamSupportAI->GetPlayerRole() == ESoccerPlayerRole::Midfielder &&
+                ApplyIndividualAttackInstructionToOrder(TeamSupportAI, ESoccerAIOrder::AttackSupportShort) == ESoccerAIOrder::AttackSupportShort &&
+                ApplyIndividualAttackInstructionToOrder(TeamCoverAI, ESoccerAIOrder::AttackSupportForward) == ESoccerAIOrder::AttackSupportForward)
+            {
+                BaseAttackOrder = ESoccerAIOrder::AttackWideSupport;
+            }
+        }
 
 		// Recovery and compensation were handled above and remain authoritative.
 		// Only the normal attacking role is specialized by the slot instruction.
@@ -6264,7 +6306,8 @@ FVector ASoccerMatchManager::GetAttackShapeMoveLocation(
 	const FVector DesiredLocation =
 		BuildAttackShapeLocation(
 			SoccerAICharacter,
-			AttackOrder
+			AttackOrder,
+            true
 		);
 
 	const FVector OffsideSafeLocation =
@@ -6332,7 +6375,8 @@ FVector ASoccerMatchManager::GetAttackReferenceLocation(
 
 FVector ASoccerMatchManager::BuildAttackShapeLocation(
 	const ASoccerAICharacter* SoccerAICharacter,
-	ESoccerAIOrder AttackOrder
+	ESoccerAIOrder AttackOrder,
+    bool bUseFutureDestinationsIC2
 ) const
 {
 	if (SoccerAICharacter == nullptr)
@@ -7003,7 +7047,8 @@ FVector ASoccerMatchManager::BuildAttackShapeLocation(
 	return AdjustAttackMoveLocationUsingSpace(
 		SoccerAICharacter,
 		DesiredLocation,
-		AttackOrder
+		AttackOrder,
+        bUseFutureDestinationsIC2
 	);
 }
 
@@ -7061,6 +7106,15 @@ float ASoccerMatchManager::ScoreAttackingSupportCandidate(
 	{
 		DesiredSupportOrder = ESoccerAIOrder::AttackRestDefense;
 	}
+
+    if (ShouldUseCollectiveSupportRolesIC2(AttackingTeam))
+    {
+        if (!IsCollectiveSupportCandidateIC2(Candidate))
+        {
+            return -TNumericLimits<float>::Max();
+        }
+        DesiredSupportOrder = ApplyIndividualAttackInstructionToOrder(Candidate, DesiredSupportOrder);
+    }
 
 	const FVector DesiredLocation =
 		BuildAttackShapeLocation(
@@ -7250,6 +7304,16 @@ float ASoccerMatchManager::ScoreAttackingSecondaryCandidate(
 	{
 		DesiredSecondaryOrder = ESoccerAIOrder::AttackRestDefense;
 	}
+
+    if (ShouldUseCollectiveSupportRolesIC2(AttackingTeam))
+    {
+        if (!IsCollectiveSupportCandidateIC2(Candidate))
+        {
+            return -TNumericLimits<float>::Max();
+        }
+        DesiredSecondaryOrder = ESoccerAIOrder::AttackSupportForward;
+        DesiredSecondaryOrder = ApplyIndividualAttackInstructionToOrder(Candidate, DesiredSecondaryOrder);
+    }
 
 	const FVector DesiredLocation =
 		BuildAttackShapeLocation(
@@ -15275,6 +15339,20 @@ void ASoccerMatchManager::AssignAttackDefenseRoles()
 		ExcludedAttackers.Add(AttackingRecoveryAI);
 	}
 
+    const bool bSupportIC2 = ShouldUseCollectiveSupportRolesIC2(AttackingTeam) && !bDangerousLooseBallEmergency;
+    if (bSupportIC2)
+    {
+        if (ASoccerAICharacter* Compensation = FindBestAttackCompensationAI(AttackingTeam))
+        {
+            ExcludedAttackers.AddUnique(Compensation);
+        }
+    }
+
+    const ASoccerAICharacter* PreviousPrimaryIC2 = AttackingTeam == ESoccerTeam::PlayerTeam
+        ? PlayerTeamSupportAI : OpponentTeamSupportAI;
+    const ASoccerAICharacter* PreviousSecondaryIC2 = AttackingTeam == ESoccerTeam::PlayerTeam
+        ? PlayerTeamCoverAI : OpponentTeamCoverAI;
+
 	ASoccerAICharacter* AttackingSupportAI =
 		FindBestAttackingSupportAI(
 			AttackingTeam,
@@ -15292,6 +15370,14 @@ void ASoccerMatchManager::AssignAttackDefenseRoles()
 			ExcludedAttackers,
 			AttackingSupportAI
 		);
+
+    if (bSupportIC2 && bLogCollectiveAI2 &&
+        (PreviousPrimaryIC2 != AttackingSupportAI || PreviousSecondaryIC2 != AttackingSecondaryAI))
+    {
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI2] ROLES team=%d primary=%s secondary=%s recovery=%s"),
+            static_cast<int32>(AttackingTeam), *GetNameSafe(AttackingSupportAI),
+            *GetNameSafe(AttackingSecondaryAI), *GetNameSafe(AttackingRecoveryAI));
+    }
 
 	if (AttackingTeam == ESoccerTeam::PlayerTeam)
 	{
@@ -22350,6 +22436,8 @@ void ASoccerMatchManager::ReleaseAllAIBallPossessions()
 
 void ASoccerMatchManager::ClearAssignedAI()
 {
+    // Invalidate all previously advertised destinations on possession/phase resets.
+    ++CollectiveDestinationGenerationIC2;
 	PlayerTeamPressureAI = nullptr;
 	OpponentTeamPressureAI = nullptr;
 
@@ -25871,7 +25959,8 @@ FVector ASoccerMatchManager::GetAttackCompensateCoverMoveLocation(
 bool ASoccerMatchManager::IsOpponentBlockingLaneToLocation(
 	const ASoccerAICharacter* SoccerAICharacter,
 	const FVector& TargetLocation,
-	float LaneHalfWidth
+	float LaneHalfWidth,
+    const TArray<const ASoccerCharacterBase*>& Actors
 ) const
 {
 	if (!IsValid(SoccerAICharacter))
@@ -25908,9 +25997,8 @@ bool ASoccerMatchManager::IsOpponentBlockingLaneToLocation(
 	const FVector SegmentDirection =
 		ToTarget / SegmentLength;
 
-	for (TActorIterator<ASoccerCharacterBase> It(World); It; ++It)
+	for (const ASoccerCharacterBase* Opponent : Actors)
 	{
-		const ASoccerCharacterBase* Opponent = *It;
 
 		if (!IsValid(Opponent))
 		{
@@ -25963,7 +26051,8 @@ float ASoccerMatchManager::ScoreAttackSpaceCandidate(
 	const ASoccerAICharacter* SoccerAICharacter,
 	const FVector& CandidateLocation,
 	const FVector& BaseLocation,
-	ESoccerAIOrder AttackOrder
+	ESoccerAIOrder AttackOrder,
+    const TArray<const ASoccerCharacterBase*>& Actors
 ) const
 {
 	if (!IsValid(SoccerAICharacter))
@@ -25991,9 +26080,8 @@ float ASoccerMatchManager::ScoreAttackSpaceCandidate(
 		1000.0f -
 		DistanceFromBase * AttackSpaceBaseLocationPenaltyWeight;
 
-	for (TActorIterator<ASoccerCharacterBase> It(World); It; ++It)
+	for (const ASoccerCharacterBase* OtherCharacter : Actors)
 	{
-		const ASoccerCharacterBase* OtherCharacter = *It;
 
 		if (!IsValid(OtherCharacter))
 		{
@@ -26045,7 +26133,8 @@ float ASoccerMatchManager::ScoreAttackSpaceCandidate(
 		IsOpponentBlockingLaneToLocation(
 			SoccerAICharacter,
 			CandidateLocation,
-			AttackSpaceLaneBlockHalfWidth
+			AttackSpaceLaneBlockHalfWidth,
+            Actors
 		)
 		)
 	{
@@ -26139,7 +26228,8 @@ float ASoccerMatchManager::ScoreAttackSpaceCandidate(
 FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
 	const ASoccerAICharacter* SoccerAICharacter,
 	const FVector& BaseLocation,
-	ESoccerAIOrder AttackOrder
+	ESoccerAIOrder AttackOrder,
+    bool bUseFutureDestinationsIC2
 ) const
 {
 	if (!IsValid(SoccerAICharacter))
@@ -26302,6 +26392,93 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
 		CandidateOffsets.Add(FVector2D(0.0f, -ScaledAttackSpaceLateralSearchStep));
 	}
 
+    // A single actor snapshot for all candidate scores and lane checks. The
+    // previous implementation iterated the world twice per candidate.
+    TArray<const ASoccerCharacterBase*> Actors;
+    UWorld* WorldIC2 = GetWorld();
+    if (WorldIC2)
+    {
+        Actors.Reserve(16);
+        for (TActorIterator<ASoccerCharacterBase> It(WorldIC2); It; ++It)
+        {
+            if (IsValid(*It)) Actors.Add(*It);
+        }
+    }
+
+    // Snapshot only destinations already issued by teammates. Do not invoke
+    // GetAIOrderForCharacter or another position search from this scoring loop.
+    struct FDestinationIC2
+    {
+        FVector Current;
+        FVector Target;
+        float PriorityWeight;
+    };
+    TArray<FDestinationIC2, TInlineAllocator<8>> DestinationsIC2;
+    const bool bSupportOrderIC2 = AttackOrder == ESoccerAIOrder::AttackSupportShort ||
+        AttackOrder == ESoccerAIOrder::AttackSupportForward || AttackOrder == ESoccerAIOrder::AttackWideSupport ||
+        AttackOrder == ESoccerAIOrder::AttackRunIntoSpace;
+    const float RadiusIC2 = FMath::Max(0.0f, CollectiveFutureSpacingRadiusIC2);
+    const float CapIC2 = FMath::Max(0.0f, CollectiveFutureSpacingMaxPenaltyIC2);
+    const float NowIC2 = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+    ESoccerTeam EmergencyTeamIC2 = Team;
+    if (bUseFutureDestinationsIC2 && bEnableCollectiveFutureSpacingIC2 && bSupportOrderIC2 &&
+        RadiusIC2 > KINDA_SMALL_NUMBER && CapIC2 > 0.0f && GetWorld() &&
+        ShouldApplyCollectiveTacticsToOpenPlay(Team) && IsMatchPeriodGameplayActive() &&
+        !TryGetDangerousLooseBallEmergencyDefendingTeam(EmergencyTeamIC2) && IsTeamCurrentlyAttacking(Team))
+    {
+        const ASoccerAICharacter* Primary = Team == ESoccerTeam::PlayerTeam ? PlayerTeamSupportAI : OpponentTeamSupportAI;
+        const ASoccerAICharacter* Secondary = Team == ESoccerTeam::PlayerTeam ? PlayerTeamCoverAI : OpponentTeamCoverAI;
+        const int32 OwnPriority = SoccerAICharacter == Primary ? 2 : (SoccerAICharacter == Secondary ? 1 : 0);
+        for (const ASoccerCharacterBase* Actor : Actors)
+        {
+            const ASoccerAICharacter* Mate = Cast<ASoccerAICharacter>(Actor);
+            if (!IsValid(Mate) || Mate == SoccerAICharacter || Mate == PossessingCharacter ||
+                Mate->GetTeam() != Team || Mate->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper ||
+                IsCharacterInVisualSubstitution(Mate) || Mate->IsAIPossessingBall())
+            {
+                continue;
+            }
+            const ASoccerAIController* MateController = Cast<ASoccerAIController>(Mate->GetController());
+            FVector Target;
+            if (IsValid(MateController) && MateController->TryGetCollectiveAttackDestinationIC2(Mate, NowIC2, CollectiveDestinationGenerationIC2, Target))
+            {
+                const int32 MatePriority = Mate == Primary ? 2 : (Mate == Secondary ? 1 : 0);
+                FDestinationIC2 Destination;
+                Destination.Current = Mate->GetActorLocation();
+                Destination.Target = Target;
+                // Structural defenders retain priority over ordinary supports.
+                Destination.PriorityWeight = Mate->GetPlayerRole() == ESoccerPlayerRole::Defender ||
+                    MatePriority >= OwnPriority ? 1.0f : 0.35f;
+                DestinationsIC2.Add(Destination);
+            }
+        }
+    }
+
+    const float ReadingIC2 = DestinationsIC2.Num() > 0 && SoccerAICharacter->HasPlayerProfile()
+        ? SoccerCollectiveShared::SupportReading(SoccerAICharacter->GetPlayerProfileAnticipationAlpha(),
+            SoccerAICharacter->GetPlayerProfileOffBallPositioningAlpha(), SoccerAICharacter->GetPlayerProfileVisionAlpha())
+        : 0.5f;
+    const float LengthScaleIC2 = FMath::Max(KINDA_SMALL_NUMBER, SoccerFieldDimensions::GetAuthoredLengthScale());
+    const float WidthScaleIC2 = FMath::Max(KINDA_SMALL_NUMBER, SoccerFieldDimensions::GetAuthoredWidthScale());
+    const auto AuthoredDistanceIC2 = [&](const FVector& A, const FVector& B)
+    {
+        const FVector Delta = A - B;
+        return FVector2D(FVector::DotProduct(Delta, AttackDirection) / LengthScaleIC2,
+            FVector::DotProduct(Delta, RightDirection) / WidthScaleIC2).Size();
+    };
+    const auto FuturePenaltyIC2 = [&](const FVector& Location)
+    {
+        if (DestinationsIC2.Num() == 0) return 0.0f;
+        float Overlap = 0.0f;
+        for (const FDestinationIC2& Destination : DestinationsIC2)
+        {
+            Overlap += SoccerCollectiveShared::ExtraFutureOverlap(
+                AuthoredDistanceIC2(Location, Destination.Current), AuthoredDistanceIC2(Location, Destination.Target),
+                RadiusIC2) * Destination.PriorityWeight;
+        }
+        return SoccerCollectiveShared::SpacingPenalty(Overlap, ReadingIC2, CapIC2);
+    };
+
 	FVector BestLocation = BaseLocation;
 
 	float BestScore =
@@ -26309,8 +26486,13 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
 			SoccerAICharacter,
 			BaseLocation,
 			BaseLocation,
-			AttackOrder
+			AttackOrder,
+            Actors
 		);
+
+    float LegacyBestScoreIC2 = BestScore;
+    FVector LegacyBestLocationIC2 = BaseLocation;
+    BestScore -= FuturePenaltyIC2(BaseLocation);
 
 	for (const FVector2D& CandidateOffset : CandidateOffsets)
 	{
@@ -26359,13 +26541,21 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
 				SoccerAICharacter
 			);
 
-		const float CandidateScore =
+		const float LegacyCandidateScoreIC2 =
 			ScoreAttackSpaceCandidate(
 				SoccerAICharacter,
 				CandidateLocation,
 				BaseLocation,
-				AttackOrder
+				AttackOrder,
+                Actors
 			);
+
+        if (LegacyCandidateScoreIC2 > LegacyBestScoreIC2)
+        {
+            LegacyBestScoreIC2 = LegacyCandidateScoreIC2;
+            LegacyBestLocationIC2 = CandidateLocation;
+        }
+        const float CandidateScore = LegacyCandidateScoreIC2 - FuturePenaltyIC2(CandidateLocation);
 
 		if (CandidateScore > BestScore)
 		{
@@ -26373,6 +26563,19 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
 			BestLocation = CandidateLocation;
 		}
 	}
+
+    if (bLogCollectiveAI2 && DestinationsIC2.Num() > 0 &&
+        FVector::Dist2D(BestLocation, LegacyBestLocationIC2) > 1.0f)
+    {
+        float& LastLog = Team == ESoccerTeam::PlayerTeam ? LastPlayerCollectiveSpaceLogIC2 : LastOpponentCollectiveSpaceLogIC2;
+        if (NowIC2 < LastLog || NowIC2 - LastLog >= 0.5f)
+        {
+            LastLog = NowIC2;
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI2] SPACE player=%s order=%d destinations=%d reading=%.2f oldPenalty=%.1f newPenalty=%.1f shift=%.1f"),
+                *SoccerAICharacter->GetName(), static_cast<int32>(AttackOrder), DestinationsIC2.Num(), ReadingIC2,
+                FuturePenaltyIC2(LegacyBestLocationIC2), FuturePenaltyIC2(BestLocation), FVector::Dist2D(BestLocation, LegacyBestLocationIC2));
+        }
+    }
 
 	return BestLocation;
 }
