@@ -105,6 +105,32 @@ struct FCollectiveTriangleDiagnosticsIC31
     double ReleaseSumQualityIC4 = 0.0;
     double ReleaseSumMsIC4 = 0.0;
     double ReleaseMaxMsIC4 = 0.0;
+    // IC4.2: candidate-level and search-level counters (cumulative).
+    int32 ReleaseExtraTriedIC42 = 0;
+    int32 ReleaseExtraEnvelopeIC42 = 0;
+    int32 ReleaseExtraNavIC42 = 0;
+    int32 ReleaseExtraDuplicateIC42 = 0;
+    int32 ReleaseExtraAcceptedIC42 = 0;
+    int32 ReleaseExtraChangedIC42 = 0;
+    int32 ReleaseInvalidIC42 = 0;
+    int32 ReleaseInvalidOffsideIC42 = 0;
+    int32 ReleaseInvalidRangeIC42 = 0;
+    int32 ReleaseSignalNoClearanceIC42 = 0;
+    int32 ReleaseSignalNoReliefIC42 = 0;
+    int32 ReleaseSignalOccupiedIC42 = 0;
+    int32 ReleaseSignalOtherZeroIC42 = 0;
+    int32 ReleaseSignalPositiveIC42 = 0;
+    int32 ReleaseFarIC42 = 0;
+    int32 ReleaseZeroIC42 = 0;
+    int32 ReleaseCreditedIC42 = 0;
+    int32 ReleaseNoBetterIC42 = 0;
+    int32 ReleaseOutscoredIC42 = 0;
+    int32 ReleaseComparedIC42 = 0;
+    double ReleasePositiveQualityIC42 = 0.0;
+    double ReleasePositiveBonusIC42 = 0.0;
+    double ReleasePositiveCreditIC42 = 0.0;
+    double ReleaseBestGainIC42 = 0.0;
+    double ReleaseBestBaseDeltaIC42 = 0.0;
     float LastSampleTime = -1000.0f;
 };
 
@@ -4153,6 +4179,19 @@ bool IsPenaltyMatchStateActive() const;
     // nearby moving rival. No new roles, paths or forced marking.
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4")
     bool bEnableCollectiveSpaceReleaseIC4 = true;
+
+    // Disable to restore IC4.1, without disabling its original release scorer.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4")
+    bool bEnableCollectiveFutureOccupancyIC42 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float CollectiveSpaceReleaseOccupancyFractionIC42 = 0.75f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "0.0"))
+    float CollectiveSpaceReleaseMaxCreditIC42 = 300.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4")
+    bool bEnableCollectiveReleaseExtraCandidatesIC42 = true;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "0.0"))
     float CollectiveSpaceReleaseMaxBonusIC4 = 240.0f;

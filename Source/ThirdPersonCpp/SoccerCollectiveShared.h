@@ -212,4 +212,27 @@ namespace SoccerCollectiveShared
     {
         return FMath::Max(0.0f, MaxBonus) * UnitIC3(Quality) * (0.25f + 0.75f * UnitIC3(Reading));
     }
+    // IC4.2: credit only the existing linear crowding penalty that is
+    // expected to disappear. Both the raw scored location and the effective
+    // location must benefit; a clamp must never manufacture a credit.
+    inline float ReleasedOccupancyCreditIC42(float RawCurrent, float RawFuture,
+        float EffectiveCurrent, float EffectiveFuture, float Radius, float Weight,
+        float Confidence, float Reading, float Fraction)
+    {
+        if (Radius <= 0.0f || Weight <= 0.0f) return 0.0f;
+        const auto Relief = [Radius](float Current, float Future)
+        {
+            return FMath::Max(0.0f, FMath::Clamp(Future, 0.0f, Radius) -
+                FMath::Clamp(Current, 0.0f, Radius));
+        };
+        return FMath::Min(Relief(RawCurrent, RawFuture), Relief(EffectiveCurrent, EffectiveFuture)) *
+            Weight * UnitIC3(Confidence) * (0.25f + 0.75f * UnitIC3(Reading)) * UnitIC3(Fraction);
+    }
+
+    inline bool InsideReleaseEnvelopeIC42(const FPointIC3& Offset, float MinDepth,
+        float MaxDepth, float MinLateral, float MaxLateral)
+    {
+        return Offset.X >= MinDepth - 0.01f && Offset.X <= MaxDepth + 0.01f &&
+            Offset.Y >= MinLateral - 0.01f && Offset.Y <= MaxLateral + 0.01f;
+    }
 }
