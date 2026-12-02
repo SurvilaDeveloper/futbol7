@@ -4050,6 +4050,28 @@ bool IsPenaltyMatchStateActive() const;
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC2")
     bool bLogCollectiveAI2 = true;
 
+    // IC3: complementary passing lanes, only in the movement space search.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3")
+    bool bEnableCollectiveTrianglesIC3 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3", meta = (ClampMin = "0.0"))
+    float CollectiveTriangleMaxBonusIC3 = 160.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3", meta = (ClampMin = "0.0"))
+    float CollectiveTriangleLaneRadiusIC3 = 340.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3", meta = (ClampMin = "0.0"))
+    float CollectiveTriangleMaxHintAdvanceIC3 = 350.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3", meta = (ClampMin = "0.0"))
+    float CollectiveTriangleMinGainIC3 = 12.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3")
+    bool bLogCollectiveAI3 = true;
+
+    mutable float LastPlayerCollectiveTriangleLogIC3 = -1000.0f;
+    mutable float LastOpponentCollectiveTriangleLogIC3 = -1000.0f;
+
     uint32 CollectiveDestinationGenerationIC2 = 0;
     mutable float LastPlayerCollectiveSpaceLogIC2 = -1000.0f;
     mutable float LastOpponentCollectiveSpaceLogIC2 = -1000.0f;

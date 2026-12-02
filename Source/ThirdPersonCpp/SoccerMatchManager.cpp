@@ -26479,6 +26479,165 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         return SoccerCollectiveShared::SpacingPenalty(Overlap, ReadingIC2, CapIC2);
     };
 
+    // IC3 is a small extra value on existing candidates, never another move
+    // order, path query or pass trajectory. Only the live support movement
+    // search (not role selection/restarts) may use it, with controlled possession.
+    using namespace SoccerCollectiveShared;
+    struct FTriangleMateIC3
+    {
+        const ASoccerAICharacter* Player = nullptr;
+        FPointIC3 Point;
+        TArray<float, TInlineAllocator<8>> LaneThreats;
+        float MaxThreat = 0.0f;
+    };
+    struct FTriangleChoiceIC3
+    {
+        FTriangleQualityIC3 Geometry;
+        const ASoccerAICharacter* Mate = nullptr;
+        float Bonus = 0.0f;
+    };
+    TArray<FTriangleMateIC3, TInlineAllocator<2>> TriangleMatesIC3;
+    TArray<FPointIC3, TInlineAllocator<8>> TriangleRivalsIC3;
+    FPointIC3 CarrierPointIC3;
+    const float LaneRadiusIC3 = FMath::Max(0.0f, CollectiveTriangleLaneRadiusIC3);
+    const float MaxBonusIC3 = FMath::Max(0.0f, CollectiveTriangleMaxBonusIC3);
+    const float MinPassIC3 = FMath::Max(0.0f, AttackDecisionMinPassDistance);
+    const float MaxPassIC3 = FMath::Max(MinPassIC3, AttackDecisionMaxPassDistance);
+    const auto PointIC3 = [&](const FVector& Location)
+    {
+        const FVector Delta = Location - OwnGoalLocation;
+        return FPointIC3(FVector::DotProduct(Delta, AttackDirection) / LengthScaleIC2,
+            FVector::DotProduct(Delta, RightDirection) / WidthScaleIC2);
+    };
+    float ReadingIC3 = 0.5f;
+    bool bLimitOffsideIC3 = false;
+    float SafeDepthIC3 = 0.0f;
+    const auto IsSafePointIC3 = [&](const FPointIC3& Point)
+    {
+        return !bLimitOffsideIC3 || Point.X <= SafeDepthIC3;
+    };
+    const ASoccerCharacterBase* CarrierIC3 = PossessingCharacter;
+    ESoccerTeam EmergencyTeamIC3 = Team;
+    if (bUseFutureDestinationsIC2 && bEnableCollectiveTrianglesIC3 && bSupportOrderIC2 &&
+        MaxBonusIC3 > 0.0f && LaneRadiusIC3 > KINDA_SMALL_NUMBER && MinPassIC3 > KINDA_SMALL_NUMBER &&
+        MaxPassIC3 > MinPassIC3 && WorldIC2 && ShouldApplyCollectiveTacticsToOpenPlay(Team) &&
+        IsMatchPeriodGameplayActive() && DoesTeamHavePossession(Team) && IsTeamCurrentlyAttacking(Team) &&
+        !TryGetDangerousLooseBallEmergencyDefendingTeam(EmergencyTeamIC3) &&
+        IsValid(CarrierIC3) && CarrierIC3 != SoccerAICharacter && CarrierIC3->GetTeam() == Team &&
+        !IsCharacterInVisualSubstitution(SoccerAICharacter) &&
+        CanCharacterBePassReceiverNow(CarrierIC3, SoccerAICharacter))
+    {
+        const ASoccerAICharacter* CarrierAI = Cast<ASoccerAICharacter>(CarrierIC3);
+        const AThirdPersonCppCharacter* CarrierHuman = Cast<AThirdPersonCppCharacter>(CarrierIC3);
+        const bool bControlsBall = IsValid(CarrierAI)
+            ? CarrierAI->IsAIPossessingBall() && CarrierAI->GetControlledAIBall() == SoccerBall
+            : IsValid(CarrierHuman) && CarrierHuman->HasHumanLogicalBallControl();
+        if (bControlsBall && IsValid(SoccerBall) &&
+            (!IsValid(CarrierAI) || !IsCharacterInVisualSubstitution(CarrierAI)))
+        {
+            CarrierPointIC3 = PointIC3(CarrierIC3->GetActorLocation());
+            if (SoccerAICharacter->HasPlayerProfile())
+            {
+                ReadingIC3 = TriangleReadingIC3(SoccerAICharacter->GetPlayerProfileVisionAlpha(),
+                    SoccerAICharacter->GetPlayerProfileAnticipationAlpha(),
+                    SoccerAICharacter->GetPlayerProfileDecisionMakingAlpha(),
+                    SoccerAICharacter->GetPlayerProfileCreativityAlpha());
+            }
+            // Do not change offside or move targets. The conservative existing
+            // positioning reference just prevents rewarding an unsafe triangle.
+            if (bEnableOffsideAwareAttackPositioning || bEnableOffsideRule)
+            {
+                float SafeProgress = 0.0f;
+                FVector SafeOrigin, SafeDirection;
+                bLimitOffsideIC3 = TryGetOffsideSafeProgressForTeam(Team, SafeProgress, SafeOrigin, SafeDirection);
+                if (bLimitOffsideIC3)
+                    SafeDepthIC3 = PointIC3(SafeOrigin + SafeDirection * SafeProgress).X;
+            }
+            const ASoccerAICharacter* PrimaryIC3 = Team == ESoccerTeam::PlayerTeam ? PlayerTeamSupportAI : OpponentTeamSupportAI;
+            const ASoccerAICharacter* SecondaryIC3 = Team == ESoccerTeam::PlayerTeam ? PlayerTeamCoverAI : OpponentTeamCoverAI;
+            const ASoccerAICharacter* SupportPlayersIC3[] = {PrimaryIC3, SecondaryIC3};
+            for (const ASoccerAICharacter* Mate : SupportPlayersIC3)
+            {
+                if (!IsValid(Mate) || Mate == SoccerAICharacter || Mate == CarrierIC3 || Mate->GetTeam() != Team ||
+                    !IsCollectiveSupportCandidateIC2(Mate) || Mate->IsAIPossessingBall() ||
+                    !CanCharacterBePassReceiverNow(CarrierIC3, Mate) ||
+                    (TriangleMatesIC3.Num() > 0 && TriangleMatesIC3[0].Player == Mate)) continue;
+                FPointIC3 MatePoint = PointIC3(Mate->GetActorLocation());
+                if (!IsSafePointIC3(MatePoint)) continue;
+                const ASoccerAIController* MateController = Cast<ASoccerAIController>(Mate->GetController());
+                FVector MateTarget;
+                if (IsValid(MateController) && MateController->TryGetCollectiveAttackDestinationIC2(Mate,
+                    NowIC2, CollectiveDestinationGenerationIC2, MateTarget))
+                {
+                    const FPointIC3 Hint = BoundedSupportHintIC3(MatePoint, PointIC3(MateTarget), ReadingIC3,
+                        CollectiveTriangleMaxHintAdvanceIC3);
+                    if (IsSafePointIC3(Hint)) MatePoint = Hint;
+                }
+                if (PassRangeQualityIC3((MatePoint - CarrierPointIC3).Size(), MinPassIC3, MaxPassIC3) <= 0.0f) continue;
+                FTriangleMateIC3 Entry;
+                Entry.Player = Mate;
+                Entry.Point = MatePoint;
+                TriangleMatesIC3.Add(MoveTemp(Entry));
+            }
+            if (TriangleMatesIC3.Num() > 0)
+            {
+                for (const ASoccerCharacterBase* Actor : Actors)
+                {
+                    if (!IsValid(Actor) || Actor->GetTeam() == Team) continue;
+                    const ASoccerAICharacter* RivalAI = Cast<ASoccerAICharacter>(Actor);
+                    if (IsValid(RivalAI) && IsCharacterInVisualSubstitution(RivalAI)) continue;
+                    TriangleRivalsIC3.Add(PointIC3(Actor->GetActorLocation()));
+                }
+                for (FTriangleMateIC3& Mate : TriangleMatesIC3)
+                {
+                    for (const FPointIC3& Rival : TriangleRivalsIC3)
+                    {
+                        const float Threat = LaneThreatIC3(CarrierPointIC3, Mate.Point, Rival, LaneRadiusIC3);
+                        Mate.LaneThreats.Add(Threat);
+                        Mate.MaxThreat = FMath::Max(Mate.MaxThreat, FMath::Max(Threat,
+                            ReceiverPressureIC3(Mate.Point, Rival, LaneRadiusIC3)));
+                    }
+                }
+            }
+        }
+    }
+    const auto EvaluateCandidateIC3 = [&](const FVector& Location)
+    {
+        FTriangleChoiceIC3 Choice;
+        if (TriangleMatesIC3.Num() == 0) return Choice;
+        const FPointIC3 Point = PointIC3(Location);
+        if (!IsSafePointIC3(Point) ||
+            PassRangeQualityIC3((Point - CarrierPointIC3).Size(), MinPassIC3, MaxPassIC3) <= 0.0f) return Choice;
+        TArray<float, TInlineAllocator<8>> OwnThreats;
+        float OwnMaxThreat = 0.0f;
+        for (const FPointIC3& Rival : TriangleRivalsIC3)
+        {
+            const float Threat = LaneThreatIC3(CarrierPointIC3, Point, Rival, LaneRadiusIC3);
+            OwnThreats.Add(Threat);
+            OwnMaxThreat = FMath::Max(OwnMaxThreat, FMath::Max(Threat,
+                ReceiverPressureIC3(Point, Rival, LaneRadiusIC3)));
+        }
+        for (const FTriangleMateIC3& Mate : TriangleMatesIC3)
+        {
+            float LinkThreat = 0.0f, SharedThreat = 0.0f;
+            for (int32 Index = 0; Index < TriangleRivalsIC3.Num(); ++Index)
+            {
+                LinkThreat = FMath::Max(LinkThreat, LaneThreatIC3(Point, Mate.Point, TriangleRivalsIC3[Index], LaneRadiusIC3));
+                SharedThreat = FMath::Max(SharedThreat, FMath::Min(OwnThreats[Index], Mate.LaneThreats[Index]));
+            }
+            const FTriangleQualityIC3 Geometry = EvaluateTriangleIC3(CarrierPointIC3, Point, Mate.Point,
+                MinPassIC3, MaxPassIC3, OwnMaxThreat, Mate.MaxThreat, LinkThreat, SharedThreat);
+            const float Bonus = TriangleBonusIC3(Geometry.Quality, ReadingIC3, MaxBonusIC3);
+            if (Choice.Mate == nullptr || Bonus > Choice.Bonus)
+            {
+                Choice.Geometry = Geometry;
+                Choice.Mate = Mate.Player;
+                Choice.Bonus = Bonus;
+            }
+        }
+        return Choice;
+    };
+
 	FVector BestLocation = BaseLocation;
 
 	float BestScore =
@@ -26493,6 +26652,11 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
     float LegacyBestScoreIC2 = BestScore;
     FVector LegacyBestLocationIC2 = BaseLocation;
     BestScore -= FuturePenaltyIC2(BaseLocation);
+    FTriangleChoiceIC3 BaseTriangleIC3 = EvaluateCandidateIC3(BaseLocation);
+    FTriangleChoiceIC3 BestTriangleIC3 = BaseTriangleIC3;
+    FVector BestTriangleLocationIC3 = BaseLocation;
+    float BestTriangleBaseScoreIC3 = BestScore;
+
 
 	for (const FVector2D& CandidateOffset : CandidateOffsets)
 	{
@@ -26557,10 +26721,18 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         }
         const float CandidateScore = LegacyCandidateScoreIC2 - FuturePenaltyIC2(CandidateLocation);
 
+        const FTriangleChoiceIC3 Triangle = EvaluateCandidateIC3(CandidateLocation);
+        if (CandidateScore + Triangle.Bonus > BestTriangleBaseScoreIC3 + BestTriangleIC3.Bonus)
+        {
+            BestTriangleBaseScoreIC3 = CandidateScore;
+            BestTriangleIC3 = Triangle;
+            BestTriangleLocationIC3 = CandidateLocation;
+        }
 		if (CandidateScore > BestScore)
 		{
 			BestScore = CandidateScore;
 			BestLocation = CandidateLocation;
+            BaseTriangleIC3 = Triangle;
 		}
 	}
 
@@ -26575,6 +26747,36 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
                 *SoccerAICharacter->GetName(), static_cast<int32>(AttackOrder), DestinationsIC2.Num(), ReadingIC2,
                 FuturePenaltyIC2(LegacyBestLocationIC2), FuturePenaltyIC2(BestLocation), FVector::Dist2D(BestLocation, LegacyBestLocationIC2));
         }
+    }
+
+    // IC2 logging above remains an IC2-only comparison. IC3 must provide
+    // a meaningful extra gain over that winner, not merely break a near tie.
+    if (TriangleMatesIC3.Num() > 0)
+    {
+        const float ShiftIC3 = FVector::Dist2D(BestLocation, BestTriangleLocationIC3);
+        const bool bChangedIC3 = ShiftIC3 > 1.0f && PreferTriangleCandidateIC3(BestScore,
+            BaseTriangleIC3.Bonus, BestTriangleBaseScoreIC3, BestTriangleIC3.Bonus, CollectiveTriangleMinGainIC3);
+        const FTriangleChoiceIC3& SelectedIC3 = bChangedIC3 ? BestTriangleIC3 : BaseTriangleIC3;
+        if (bLogCollectiveAI3)
+        {
+            float& LastLogIC3 = Team == ESoccerTeam::PlayerTeam ? LastPlayerCollectiveTriangleLogIC3 : LastOpponentCollectiveTriangleLogIC3;
+            if (NowIC2 < LastLogIC3 || NowIC2 - LastLogIC3 >= 0.5f)
+            {
+                LastLogIC3 = NowIC2;
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI3] TRIANGLE time=%.2f team=%d player=%s carrier=%s order=%d mates=%d reading=%.2f changed=%d oldMate=%s mate=%s oldQuality=%.3f quality=%.3f oldAngle=%.1f angle=%.1f lanes=%.3f shared=%.3f continuity=%.3f oldBonus=%.1f bonus=%.1f gain=%.1f shift=%.1f"),
+                    NowIC2, static_cast<int32>(Team), *SoccerAICharacter->GetName(), *GetNameSafe(CarrierIC3),
+                    static_cast<int32>(AttackOrder), TriangleMatesIC3.Num(), ReadingIC3, bChangedIC3 ? 1 : 0,
+                    *GetNameSafe(BaseTriangleIC3.Mate), *GetNameSafe(SelectedIC3.Mate),
+                    BaseTriangleIC3.Geometry.Quality, SelectedIC3.Geometry.Quality,
+                    BaseTriangleIC3.Mate ? FMath::RadiansToDegrees(FMath::Acos(BaseTriangleIC3.Geometry.AngleCos)) : -1.0f,
+                    SelectedIC3.Mate ? FMath::RadiansToDegrees(FMath::Acos(SelectedIC3.Geometry.AngleCos)) : -1.0f,
+                    SelectedIC3.Geometry.BothLanes, SelectedIC3.Geometry.SharedBlocker, SelectedIC3.Geometry.Continuity,
+                    BaseTriangleIC3.Bonus, SelectedIC3.Bonus,
+                    bChangedIC3 ? BestTriangleBaseScoreIC3 + BestTriangleIC3.Bonus - BestScore - BaseTriangleIC3.Bonus : 0.0f,
+                    bChangedIC3 ? ShiftIC3 : 0.0f);
+            }
+        }
+        if (bChangedIC3) return BestTriangleLocationIC3;
     }
 
 	return BestLocation;
