@@ -1076,7 +1076,7 @@ void ASoccerMatchManager::FlushCollectiveTriangleDiagnosticsIC31(const TCHAR* Re
         if (bLogCollectiveAI4 && bEnableCollectiveSpaceReleaseIC4)
         {
             const double ReleaseDenom = static_cast<double>(FMath::Max(1, Stats.ReleaseChangedIC4));
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.3] SUMMARY reason=%s time=%.2f team=%d player=%s searches=%d movingMates=%d signals=%d withSignal=%d candidates=%d positive=%d changed=%d belowGain=%d avgGain=%.2f avgShift=%.1f avgQuality=%.4f totalMs=%.3f maxMs=%.4f"),
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] SUMMARY reason=%s time=%.2f team=%d player=%s searches=%d movingMates=%d signals=%d withSignal=%d candidates=%d positive=%d changed=%d belowGain=%d avgGain=%.2f avgShift=%.1f avgQuality=%.4f totalMs=%.3f maxMs=%.4f"),
                 Reason, Now, Stats.TeamIndex, *Stats.PlayerName, Stats.ReleaseSearchesIC4,
                 Stats.ReleaseMovingMatesIC4, Stats.ReleaseSignalsIC4, Stats.ReleaseSearchesWithSignalIC4,
                 Stats.ReleaseCandidatesIC4, Stats.ReleasePositiveIC4, Stats.ReleaseChangedIC4,
@@ -1085,25 +1085,45 @@ void ASoccerMatchManager::FlushCollectiveTriangleDiagnosticsIC31(const TCHAR* Re
                 Stats.ReleaseSumMsIC4, Stats.ReleaseMaxMsIC4);
             const double PositiveDenom = static_cast<double>(FMath::Max(1, Stats.ReleasePositiveIC4));
             const double ComparedDenom = static_cast<double>(FMath::Max(1, Stats.ReleaseComparedIC42));
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.3] DETAIL time=%.2f team=%d player=%s invalid=%d far=%d zero=%d credited=%d avgPositiveQuality=%.4f avgPositiveBonus=%.2f avgPositiveCredit=%.2f noBetter=%d compared=%d outscored=%d avgBestGain=%.2f avgBestBaseDelta=%.2f"),
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] DETAIL time=%.2f team=%d player=%s invalid=%d far=%d zero=%d credited=%d avgPositiveQuality=%.4f avgPositiveBonus=%.2f avgPositiveCredit=%.2f noBetter=%d compared=%d outscored=%d avgBestGain=%.2f avgBestBaseDelta=%.2f"),
                 Now, Stats.TeamIndex, *Stats.PlayerName, Stats.ReleaseInvalidIC42, Stats.ReleaseFarIC42,
                 Stats.ReleaseZeroIC42, Stats.ReleaseCreditedIC42, Stats.ReleasePositiveQualityIC42 / PositiveDenom,
                 Stats.ReleasePositiveBonusIC42 / PositiveDenom, Stats.ReleasePositiveCreditIC42 / PositiveDenom,
                 Stats.ReleaseNoBetterIC42, Stats.ReleaseComparedIC42, Stats.ReleaseOutscoredIC42,
                 Stats.ReleaseBestGainIC42 / ComparedDenom, Stats.ReleaseBestBaseDeltaIC42 / ComparedDenom);
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.3] GATES time=%.2f team=%d player=%s invalidOffside=%d invalidRange=%d signalNoClearance=%d signalNoRelief=%d signalOccupied=%d signalOtherZero=%d signalPositive=%d"),
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] GATES time=%.2f team=%d player=%s invalidOffside=%d invalidRange=%d signalNoClearance=%d signalNoRelief=%d signalOccupied=%d signalOtherZero=%d signalPositive=%d"),
                 Now, Stats.TeamIndex, *Stats.PlayerName, Stats.ReleaseInvalidOffsideIC42, Stats.ReleaseInvalidRangeIC42,
                 Stats.ReleaseSignalNoClearanceIC42, Stats.ReleaseSignalNoReliefIC42, Stats.ReleaseSignalOccupiedIC42,
                 Stats.ReleaseSignalOtherZeroIC42, Stats.ReleaseSignalPositiveIC42);
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.3] EXTRA time=%.2f team=%d player=%s enabled=%d tried=%d envelope=%d nav=%d duplicate=%d accepted=%d changed=%d"),
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] EXTRA time=%.2f team=%d player=%s enabled=%d tried=%d envelope=%d nav=%d duplicate=%d accepted=%d changed=%d"),
                 Now, Stats.TeamIndex, *Stats.PlayerName, bEnableCollectiveFutureOccupancyIC42 && bEnableCollectiveReleaseExtraCandidatesIC42 ? 1 : 0,
                 Stats.ReleaseExtraTriedIC42, Stats.ReleaseExtraEnvelopeIC42, Stats.ReleaseExtraNavIC42,
                 Stats.ReleaseExtraDuplicateIC42, Stats.ReleaseExtraAcceptedIC42, Stats.ReleaseExtraChangedIC42);
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.3] ADAPT time=%.2f team=%d player=%s enabled=%d seeds=%d seedEnvelope=%d seedArrival=%d seedQuality=%d ranked=%d lateCandidates=%d avgArrival=%.3f"),
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] ADAPT time=%.2f team=%d player=%s enabled=%d seeds=%d seedEnvelope=%d seedArrival=%d seedQuality=%d ranked=%d lateCandidates=%d avgArrival=%.3f"),
                 Now, Stats.TeamIndex, *Stats.PlayerName, bEnableCollectiveFutureOccupancyIC42 && bEnableCollectiveAdaptiveReleaseIC43 ? 1 : 0,
                 Stats.ReleaseSeedProposalsIC43, Stats.ReleaseSeedEnvelopeIC43, Stats.ReleaseSeedArrivalIC43,
                 Stats.ReleaseSeedQualityIC43, Stats.ReleaseSeedRankedIC43, Stats.ReleaseCandidateArrivalIC43,
                 Stats.ReleaseSelectedArrivalIC43 / ReleaseDenom);
+            if (bEnableCollectiveFutureOccupancyIC42 && bEnableCollectiveAdaptiveReleaseIC43 && bEnableCollectiveDynamicOccupancyIC45)
+            {
+                const double DC = static_cast<double>(FMath::Max(1, Stats.DynamicCandidatesIC45));
+                const double DN = static_cast<double>(FMath::Max(1, Stats.DynamicComparedIC45));
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] DYNAMIC reason=%s time=%.2f team=%d player=%s candidates=%d relieved=%d threatened=%d avgRelief=%.3f avgRisk=%.3f avgLegacy=%.3f"),
+                    Reason, Now, Stats.TeamIndex, *Stats.PlayerName, Stats.DynamicCandidatesIC45, Stats.DynamicRelievedIC45, Stats.DynamicThreatenedIC45,
+                    Stats.DynamicReliefIC45/DC, Stats.DynamicRiskIC45/DC, Stats.DynamicLegacyCreditIC45/DC);
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] DYNCOMPARE time=%.2f team=%d player=%s compared=%d new=%d prevented=%d different=%d avgLegacyGain=%.3f avgGain=%.3f"),
+                    Now, Stats.TeamIndex, *Stats.PlayerName, Stats.DynamicComparedIC45, Stats.DynamicNewIC45, Stats.DynamicPreventedIC45, Stats.DynamicDifferentIC45,
+                    Stats.DynamicLegacyGainIC45/DN, Stats.DynamicGainIC45/DN);
+            }
+            if (bLogCollectiveCausalIC44)
+            {
+                const double N = static_cast<double>(FMath::Max(1, Stats.CausalCountIC44));
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] CAUSE reason=%s time=%.2f team=%d player=%s n=%d samples=%d mismatch=%d"), Reason, Now, Stats.TeamIndex, *Stats.PlayerName, Stats.CausalCountIC44, Stats.CausalSamplesIC44, Stats.CausalMismatchIC44);
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] DELTA time=%.2f team=%d player=%s anchor=%.2f mates=%.2f rivals=%.2f lane=%.2f role=%.2f spacing=%.2f tri=%.2f"), Now, Stats.TeamIndex, *Stats.PlayerName, Stats.CausalAnchorIC44/N, Stats.CausalMatesIC44/N, Stats.CausalRivalsIC44/N, Stats.CausalLaneIC44/N, Stats.CausalRoleIC44/N, Stats.CausalSpacingIC44/N, Stats.CausalTriangleIC44/N);
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] SHADOW time=%.2f team=%d player=%s actual=%.2f effective=%.2f rawFuture=%.2f effectiveFuture=%.2f"), Now, Stats.TeamIndex, *Stats.PlayerName, Stats.CausalActualIC44/N, Stats.CausalEffectiveIC44/N, Stats.CausalRawFutureIC44/N, Stats.CausalEffectiveFutureIC44/N);
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] OPEN time=%.2f team=%d player=%s laneLoss=%d rawOpen=%d effOpen=%d rawNew=%d effNew=%d effFutureNew=%d"), Now, Stats.TeamIndex, *Stats.PlayerName, Stats.CausalLaneLossIC44, Stats.CausalRawOpenIC44, Stats.CausalEffectiveOpenIC44, Stats.CausalRawNewIC44, Stats.CausalEffectiveNewIC44, Stats.CausalFutureNewIC44);
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] COST time=%.2f team=%d player=%s diagMs=%.3f diagMaxMs=%.4f"), Now, Stats.TeamIndex, *Stats.PlayerName, Stats.CausalMsIC44, Stats.CausalMaxMsIC44);
+            }
         }
     }
     bCollectiveTriangleDiagnosticsDirtyIC31 = false;
@@ -26047,7 +26067,9 @@ bool ASoccerMatchManager::IsOpponentBlockingLaneToLocation(
 	const ASoccerAICharacter* SoccerAICharacter,
 	const FVector& TargetLocation,
 	float LaneHalfWidth,
-    const TArray<const ASoccerCharacterBase*>& Actors
+    const TArray<const ASoccerCharacterBase*>& Actors,
+    const ASoccerCharacterBase* MovingRivalIC44,
+    const FVector* FutureRivalIC44
 ) const
 {
 	if (!IsValid(SoccerAICharacter))
@@ -26097,8 +26119,10 @@ bool ASoccerMatchManager::IsOpponentBlockingLaneToLocation(
 			continue;
 		}
 
+        const FVector OpponentLocationIC44 = Opponent == MovingRivalIC44 && FutureRivalIC44
+            ? *FutureRivalIC44 : Opponent->GetActorLocation();
 		FVector ToOpponent =
-			Opponent->GetActorLocation() - StartLocation;
+			OpponentLocationIC44 - StartLocation;
 
 		ToOpponent.Z = 0.0f;
 
@@ -26121,7 +26145,7 @@ bool ASoccerMatchManager::IsOpponentBlockingLaneToLocation(
 
 		const float DistanceToLane =
 			FVector::Dist2D(
-				Opponent->GetActorLocation(),
+				OpponentLocationIC44,
 				ClosestPoint
 			);
 
@@ -26139,9 +26163,11 @@ float ASoccerMatchManager::ScoreAttackSpaceCandidate(
 	const FVector& CandidateLocation,
 	const FVector& BaseLocation,
 	ESoccerAIOrder AttackOrder,
-    const TArray<const ASoccerCharacterBase*>& Actors
+    const TArray<const ASoccerCharacterBase*>& Actors,
+    FAttackSpaceBreakdownIC44* BreakdownIC44
 ) const
 {
+    if (BreakdownIC44) *BreakdownIC44 = FAttackSpaceBreakdownIC44();
 	if (!IsValid(SoccerAICharacter))
 	{
 		return -TNumericLimits<float>::Max();
@@ -26166,6 +26192,7 @@ float ASoccerMatchManager::ScoreAttackSpaceCandidate(
 	float Score =
 		1000.0f -
 		DistanceFromBase * AttackSpaceBaseLocationPenaltyWeight;
+    if (BreakdownIC44) BreakdownIC44->Anchor = 1000.0f - Score;
 
 	for (const ASoccerCharacterBase* OtherCharacter : Actors)
 	{
@@ -26194,10 +26221,12 @@ float ASoccerMatchManager::ScoreAttackSpaceCandidate(
 					1.0f -
 					DistanceToCandidate / AttackSpaceTeammateAvoidRadius;
 
+                const float BeforeIC44 = Score;
 				Score -=
 					CrowdingAlpha *
 					AttackSpaceTeammateAvoidRadius *
 					AttackSpaceTeammatePenaltyWeight;
+                if (BreakdownIC44) BreakdownIC44->Mates += BeforeIC44 - Score;
 			}
 		}
 		else
@@ -26208,10 +26237,12 @@ float ASoccerMatchManager::ScoreAttackSpaceCandidate(
 					1.0f -
 					DistanceToCandidate / AttackSpaceOpponentAvoidRadius;
 
+                const float BeforeIC44 = Score;
 				Score -=
 					PressureAlpha *
 					AttackSpaceOpponentAvoidRadius *
 					AttackSpaceOpponentPenaltyWeight;
+                if (BreakdownIC44) BreakdownIC44->Rivals += BeforeIC44 - Score;
 			}
 		}
 	}
@@ -26225,9 +26256,12 @@ float ASoccerMatchManager::ScoreAttackSpaceCandidate(
 		)
 		)
 	{
+        const float BeforeIC44 = Score;
 		Score -= AttackSpaceBlockedLanePenalty;
+        if (BreakdownIC44) { BreakdownIC44->Lane = BeforeIC44 - Score; BreakdownIC44->bBlocked = true; }
 	}
 
+    const float BeforeRoleIC44 = Score;
 	const FVector OwnGoalLocation =
 		GetOwnGoalReferenceLocation(Team);
 
@@ -26309,6 +26343,7 @@ float ASoccerMatchManager::ScoreAttackSpaceCandidate(
 			) * 0.25f;
 	}
 
+    if (BreakdownIC44) BreakdownIC44->Role = Score - BeforeRoleIC44;
 	return Score;
 }
 
@@ -26499,6 +26534,7 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
     // GetAIOrderForCharacter or another position search from this scoring loop.
     struct FDestinationIC2
     {
+        const ASoccerCharacterBase* Player = nullptr;
         FVector Current;
         FVector Target;
         float PriorityWeight;
@@ -26534,6 +26570,7 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
             {
                 const int32 MatePriority = Mate == Primary ? 2 : (Mate == Secondary ? 1 : 0);
                 FDestinationIC2 Destination;
+                Destination.Player = Mate;
                 Destination.Current = Mate->GetActorLocation();
                 Destination.Target = Target;
                 // Structural defenders retain priority over ordinary supports.
@@ -26889,6 +26926,9 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         float Quality = 0.0f;
         float Bonus = 0.0f;
         float CreditIC42 = 0.0f;
+        float LegacyCreditIC45 = 0.0f;
+        FOccupancyDeltaIC45 DynamicIC45;
+        float TriangleBonusIC44 = 0.0f;
         bool bExtraIC42 = false;
         int32 SignalIndex = INDEX_NONE;
     };
@@ -26905,6 +26945,7 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
     TArray<FReleaseChoiceIC4, TInlineAllocator<12>> ReleaseChoicesIC4;
     FCollectiveTriangleDiagnosticsIC31* StatsIC4 = bLogCollectiveAI4 ? StatsIC31 : nullptr;
     const bool bAdaptiveIC43 = bEnableCollectiveFutureOccupancyIC42 && bEnableCollectiveAdaptiveReleaseIC43;
+    const bool bDynamicIC45 = bAdaptiveIC43 && bEnableCollectiveDynamicOccupancyIC45;
     const bool bUseReleaseIC4 = bEnableCollectiveSpaceReleaseIC4 && bControlPassedIC31 &&
         TriangleMatesIC3.Num() > 0 && IsCollectiveSupportCandidateIC2(SoccerAICharacter) &&
         IsSafePointIC3(PointIC3(SoccerAICharacter->GetActorLocation())) &&
@@ -27010,6 +27051,72 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
             FMath::Clamp(CollectiveSpaceReleaseHorizonIC4, 0.1f, 0.8f),
             FMath::Clamp(CollectiveSpaceReleaseArrivalWindowIC43, 1.0f, 2.5f));
     };
+    struct FDynamicActorIC45
+    {
+        FPointIC3 Current;
+        FPointIC3 Travel;
+        float ReliefConfidence = 0.0f, RiskConfidence = 0.0f;
+        float Radius = 0.0f, Weight = 0.0f;
+        int32 SpacingIndex = INDEX_NONE;
+    };
+    TArray<FDynamicActorIC45, TInlineAllocator<16>> DynamicActorsIC45;
+    if (bDynamicIC45 && ReleaseSignalsIC4.Num() > 0)
+    {
+        for (const FReleaseActorIC4& Snapshot : ReleaseActorsIC4)
+        {
+            // Keep the carrier and goalkeepers at their current occupancy.
+            // Visual substitutions and self are already absent in this snapshot.
+            if (Snapshot.Player == CarrierIC3 || Snapshot.Player->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper) continue;
+            const FOccupancyMotionIC45 Motion = OccupancyMotionIC45(Snapshot.Velocity,
+                Snapshot.Target - Snapshot.Point, Snapshot.bHasTarget, CollectiveSpaceReleaseHorizonIC4);
+            if (Motion.Travel.Size() <= KINDA_SMALL_NUMBER) continue;
+            const FVector Current = Snapshot.Player->GetActorLocation();
+            const FVector Travel = WorldDeltaIC42(Motion.Travel);
+            FDynamicActorIC45 Actor;
+            Actor.Current = FPointIC3(Current.X, Current.Y);
+            Actor.Travel = FPointIC3(Travel.X, Travel.Y);
+            Actor.ReliefConfidence = Motion.ReliefConfidence;
+            Actor.RiskConfidence = Motion.RiskConfidence;
+            const bool bMate = Snapshot.Player->GetTeam() == Team;
+            Actor.Radius = bMate ? AttackSpaceTeammateAvoidRadius : AttackSpaceOpponentAvoidRadius;
+            Actor.Weight = bMate ? AttackSpaceTeammatePenaltyWeight : AttackSpaceOpponentPenaltyWeight;
+            if (bMate)
+            {
+                for (int32 Index = 0; Index < DestinationsIC2.Num(); ++Index)
+                    if (DestinationsIC2[Index].Player == Snapshot.Player) { Actor.SpacingIndex = Index; break; }
+            }
+            DynamicActorsIC45.Add(Actor);
+        }
+        if (StatsIC4) ReleaseMsIC4 = (FPlatformTime::Seconds() - ReleaseStartIC4) * 1000.0;
+    }
+    const auto EvaluateOccupancyIC45 = [&](const FVector& Raw, const FVector& Effective, float Arrival)
+    {
+        FOccupancyDeltaIC45 Result;
+        if (DynamicActorsIC45.Num() == 0 || Arrival <= 0.0f) return Result;
+        // The original IC2 penalty is shared among its contributing actors.
+        // Only charge the part of a teammate's predicted approach not already
+        // covered by that penalty. Never refund IC2 as additional relief.
+        const auto OverlapIC45 = [&](const FDestinationIC2& Destination)
+        {
+            return ExtraFutureOverlap(AuthoredDistanceIC2(Raw, Destination.Current),
+                AuthoredDistanceIC2(Raw, Destination.Target), RadiusIC2) * Destination.PriorityWeight;
+        };
+        float TotalOverlap = 0.0f;
+        for (const FDestinationIC2& Destination : DestinationsIC2) TotalOverlap += OverlapIC45(Destination);
+        const float ExistingSpacing = SpacingPenalty(TotalOverlap, ReadingIC2, CapIC2);
+        for (const FDynamicActorIC45& Actor : DynamicActorsIC45)
+        {
+            FOccupancyDeltaIC45 Delta = OccupancyDeltaIC45(FPointIC3(Raw.X, Raw.Y), FPointIC3(Effective.X, Effective.Y),
+                Actor.Current, Actor.Travel, Actor.Radius, Actor.Weight, Actor.ReliefConfidence, Actor.RiskConfidence,
+                ReleaseReadingIC4, Arrival, CollectiveSpaceReleaseOccupancyFractionIC42);
+            if (Delta.Risk > 0.0f && TotalOverlap > KINDA_SMALL_NUMBER && DestinationsIC2.IsValidIndex(Actor.SpacingIndex))
+                Delta.Risk = UncoveredOccupancyRiskIC45(Delta.Risk,
+                    ExistingSpacing * OverlapIC45(DestinationsIC2[Actor.SpacingIndex]) / TotalOverlap);
+            Result.Relief += Delta.Relief;
+            Result.Risk += Delta.Risk;
+        }
+        return BoundOccupancyIC45(Result, CollectiveSpaceReleaseMaxCreditIC42);
+    };
     const auto AddReleaseChoiceIC4 = [&](const FVector& RawLocation, float Score, const FTriangleChoiceIC3& Triangle,
         bool bExtraIC42 = false) -> int32
     {
@@ -27020,6 +27127,7 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         Choice.bExtraIC42 = bExtraIC42;
         Choice.EffectiveLocation = Triangle.EffectiveLocationIC32;
         Choice.BaseScore = Score + Triangle.Bonus;
+        Choice.TriangleBonusIC44 = Triangle.Bonus;
         FPointIC3 Point = PointIC3(Choice.EffectiveLocation);
         if (Triangle.bProjectedIC32 && FMath::Abs(Point.X - SafeDepthIC3) <= 0.01f) Point.X = SafeDepthIC3;
         const float PassRange = PassRangeQualityIC3((Point - CarrierPointIC3).Size(), MinPassIC3, MaxPassIC3);
@@ -27108,6 +27216,24 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
             }
         }
         Choice.Bonus = SpaceReleaseBonusIC4(Choice.Quality, ReleaseReadingIC4, CollectiveSpaceReleaseMaxBonusIC4);
+        Choice.LegacyCreditIC45 = Choice.CreditIC42;
+        if (bDynamicIC45)
+        {
+            // Same correction on ALL choices, including a zero-quality reference.
+            // Retain the IC4.4 signal choice and hard eligibility gates; replace
+            // its pair credit, never add both credits to the same score.
+            Choice.DynamicIC45 = EvaluateOccupancyIC45(RawLocation, Choice.EffectiveLocation, ArrivalIC43);
+            Choice.CreditIC42 = Choice.DynamicIC45.Net();
+            if (StatsIC4)
+            {
+                ++StatsIC4->DynamicCandidatesIC45;
+                if (Choice.DynamicIC45.Relief > 0.0f) ++StatsIC4->DynamicRelievedIC45;
+                if (Choice.DynamicIC45.Risk > 0.0f) ++StatsIC4->DynamicThreatenedIC45;
+                StatsIC4->DynamicReliefIC45 += Choice.DynamicIC45.Relief;
+                StatsIC4->DynamicRiskIC45 += Choice.DynamicIC45.Risk;
+                StatsIC4->DynamicLegacyCreditIC45 += Choice.LegacyCreditIC45;
+            }
+        }
         if (StatsIC4)
         {
             ++StatsIC4->ReleaseCandidatesIC4;
@@ -27521,6 +27647,11 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         const FReleaseChoiceIC4& Reference = ReleaseChoicesIC4[SelectedIndexIC4];
         const FReleaseChoiceIC4* BestRelease = &Reference;
         const FReleaseChoiceIC4* BestAlternativeIC42 = nullptr;
+        const FReleaseChoiceIC4* LegacyBestIC45 = nullptr;
+        const auto LegacyTotalIC45 = [](const FReleaseChoiceIC4& Choice)
+        {
+            return Choice.BaseScore + Choice.Bonus + Choice.LegacyCreditIC45;
+        };
         const auto TotalIC42 = [](const FReleaseChoiceIC4& Choice)
         {
             return Choice.BaseScore + Choice.Bonus + Choice.CreditIC42;
@@ -27531,6 +27662,7 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
                 FVector::Dist2D(Reference.EffectiveLocation, Choice.EffectiveLocation) <= 1.0f) continue;
             if (!BestAlternativeIC42 || TotalIC42(Choice) > TotalIC42(*BestAlternativeIC42)) BestAlternativeIC42 = &Choice;
             if (TotalIC42(Choice) > TotalIC42(*BestRelease)) BestRelease = &Choice;
+            if (bDynamicIC45 && StatsIC4 && (!LegacyBestIC45 || LegacyTotalIC45(Choice) > LegacyTotalIC45(*LegacyBestIC45))) LegacyBestIC45 = &Choice;
         }
         const float Gain = bFutureOccupancyIC42 ? TotalIC42(*BestRelease) - TotalIC42(Reference) :
             BestRelease->BaseScore + BestRelease->Bonus - Reference.BaseScore - Reference.Bonus;
@@ -27538,6 +27670,18 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         const float Shift = FVector::Dist2D(Reference.EffectiveLocation, BestRelease->EffectiveLocation);
         if (StatsIC4)
         {
+            if (bDynamicIC45 && BestAlternativeIC42 && LegacyBestIC45)
+            {
+                const float LegacyGain = LegacyTotalIC45(*LegacyBestIC45) - LegacyTotalIC45(Reference);
+                const bool bLegacyChanged = LegacyGain > FMath::Max(0.0f, CollectiveSpaceReleaseMinGainIC4);
+                ++StatsIC4->DynamicComparedIC45;
+                StatsIC4->DynamicLegacyGainIC45 += LegacyGain;
+                StatsIC4->DynamicGainIC45 += TotalIC42(*BestAlternativeIC42) - TotalIC42(Reference);
+                if (bChanged && !bLegacyChanged) ++StatsIC4->DynamicNewIC45;
+                if (!bChanged && bLegacyChanged) ++StatsIC4->DynamicPreventedIC45;
+                if (bChanged && bLegacyChanged && FVector::Dist2D(BestRelease->EffectiveLocation, LegacyBestIC45->EffectiveLocation) > 1.0f)
+                    ++StatsIC4->DynamicDifferentIC45;
+            }
             ReleaseMsIC4 += (FPlatformTime::Seconds() - SelectStartIC4) * 1000.0;
             if (!BestAlternativeIC42) ++StatsIC4->ReleaseNoBetterIC42;
             else
@@ -27557,7 +27701,13 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
                 StatsIC4->ReleaseSumQualityIC4 += BestRelease->Quality;
                 if (bAdaptiveIC43) StatsIC4->ReleaseSelectedArrivalIC43 += ArrivalSecondsIC43(BestRelease->EffectiveLocation);
                 const FReleaseSignalIC4& Signal = ReleaseSignalsIC4[BestRelease->SignalIndex];
-                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.3] RELEASE time=%.2f team=%d player=%s carrier=%s mate=%s rival=%s order=%d reading=%.2f confidence=%.3f oldQuality=%.3f quality=%.3f oldBonus=%.1f bonus=%.1f gain=%.1f shift=%.1f oldCredit=%.1f credit=%.1f baseDelta=%.1f extra=%d"),
+                if (bDynamicIC45)
+                {
+                    UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] DYNAMIC_RELEASE time=%.2f team=%d player=%s refRelief=%.2f refRisk=%.2f altRelief=%.2f altRisk=%.2f refLegacy=%.2f altLegacy=%.2f"),
+                        NowIC2, static_cast<int32>(Team), *SoccerAICharacter->GetName(), Reference.DynamicIC45.Relief, Reference.DynamicIC45.Risk,
+                        BestRelease->DynamicIC45.Relief, BestRelease->DynamicIC45.Risk, Reference.LegacyCreditIC45, BestRelease->LegacyCreditIC45);
+                }
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] RELEASE time=%.2f team=%d player=%s carrier=%s mate=%s rival=%s order=%d reading=%.2f confidence=%.3f oldQuality=%.3f quality=%.3f oldBonus=%.1f bonus=%.1f gain=%.1f shift=%.1f oldCredit=%.1f credit=%.1f baseDelta=%.1f extra=%d"),
                     NowIC2, static_cast<int32>(Team), *SoccerAICharacter->GetName(), *GetNameSafe(CarrierIC3),
                     *GetNameSafe(Signal.Mate), *GetNameSafe(Signal.Rival), static_cast<int32>(AttackOrder),
                     ReleaseReadingIC4, Signal.Release.Confidence, Reference.Quality, BestRelease->Quality,
@@ -27566,6 +27716,125 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
             }
         }
         if (bChanged) SelectedLocationIC3 = BestRelease->RawLocation;
+        // IC4.4: observational comparison AFTER the actual decision. Neither
+        // score nor location computed here is passed back to the selector.
+        if (StatsIC4 && bLogCollectiveCausalIC44 && BestAlternativeIC42)
+        {
+            const double DiagStartIC44 = FPlatformTime::Seconds();
+            const FReleaseChoiceIC4& AlternativeIC44 = *BestAlternativeIC42;
+            struct FObservedScoreIC44
+            {
+                FAttackSpaceBreakdownIC44 Raw, Effective;
+                float RawSpacing = 0.0f, EffectiveSpacing = 0.0f;
+                float RawBase = 0.0f, EffectiveBase = 0.0f;
+                float RawCredit = 0.0f, EffectiveCredit = 0.0f;
+                bool bRawOpen = false, bEffectiveOpen = false;
+            };
+            const auto ObserveIC44 = [&](const FReleaseChoiceIC4& Choice)
+            {
+                FObservedScoreIC44 Observed;
+                Observed.RawSpacing = FuturePenaltyIC2(Choice.RawLocation);
+                Observed.EffectiveSpacing = FuturePenaltyIC2(Choice.EffectiveLocation);
+                Observed.RawBase = ScoreAttackSpaceCandidate(SoccerAICharacter, Choice.RawLocation, BaseLocation, AttackOrder, Actors, &Observed.Raw)
+                    - Observed.RawSpacing + Choice.TriangleBonusIC44;
+                Observed.EffectiveBase = ScoreAttackSpaceCandidate(SoccerAICharacter, Choice.EffectiveLocation, BaseLocation, AttackOrder, Actors, &Observed.Effective)
+                    - Observed.EffectiveSpacing + Choice.TriangleBonusIC44;
+                if (ReleaseSignalsIC4.IsValidIndex(Choice.SignalIndex))
+                {
+                    const FReleaseSignalIC4& Signal = ReleaseSignalsIC4[Choice.SignalIndex];
+                    const FVector Future = Signal.Rival->GetActorLocation() + WorldDeltaIC42(Signal.Release.RivalFuture - Signal.Release.RivalCurrent);
+                    const float Confidence = UnitIC3(Signal.Release.Confidence) * (0.25f + 0.75f * UnitIC3(ReleaseReadingIC4)) * (bAdaptiveIC43 ? ArrivalQualityIC43(Choice.EffectiveLocation) : 1.0f);
+                    Observed.bRawOpen = Observed.Raw.bBlocked && !IsOpponentBlockingLaneToLocation(SoccerAICharacter, Choice.RawLocation, AttackSpaceLaneBlockHalfWidth, Actors, Signal.Rival, &Future);
+                    Observed.bEffectiveOpen = Observed.Effective.bBlocked && !IsOpponentBlockingLaneToLocation(SoccerAICharacter, Choice.EffectiveLocation, AttackSpaceLaneBlockHalfWidth, Actors, Signal.Rival, &Future);
+                    if (Observed.bRawOpen) Observed.RawCredit = 0.5f * FMath::Max(0.0f, Observed.Raw.Lane) * Confidence;
+                    if (Observed.bEffectiveOpen) Observed.EffectiveCredit = 0.5f * FMath::Max(0.0f, Observed.Effective.Lane) * Confidence;
+                }
+                return Observed;
+            };
+            const FObservedScoreIC44 Ref = ObserveIC44(Reference);
+            const FObservedScoreIC44 Alt = ObserveIC44(AlternativeIC44);
+            const float Actual = TotalIC42(AlternativeIC44) - TotalIC42(Reference);
+            const float Effective = Actual + (Alt.EffectiveBase - Alt.RawBase) - (Ref.EffectiveBase - Ref.RawBase);
+            const float RawFuture = Actual + Alt.RawCredit - Ref.RawCredit;
+            const float EffectiveFuture = Effective + Alt.EffectiveCredit - Ref.EffectiveCredit;
+            const float Threshold = FMath::Max(0.0f, CollectiveSpaceReleaseMinGainIC4);
+            ++StatsIC4->CausalCountIC44;
+            if (FMath::Abs(Alt.RawBase - AlternativeIC44.BaseScore) > 0.05f || FMath::Abs(Ref.RawBase - Reference.BaseScore) > 0.05f) ++StatsIC4->CausalMismatchIC44;
+            StatsIC4->CausalAnchorIC44 += Ref.Raw.Anchor - Alt.Raw.Anchor;
+            StatsIC4->CausalMatesIC44 += Ref.Raw.Mates - Alt.Raw.Mates;
+            StatsIC4->CausalRivalsIC44 += Ref.Raw.Rivals - Alt.Raw.Rivals;
+            StatsIC4->CausalLaneIC44 += Ref.Raw.Lane - Alt.Raw.Lane;
+            StatsIC4->CausalRoleIC44 += Alt.Raw.Role - Ref.Raw.Role;
+            StatsIC4->CausalSpacingIC44 += Ref.RawSpacing - Alt.RawSpacing;
+            StatsIC4->CausalTriangleIC44 += AlternativeIC44.TriangleBonusIC44 - Reference.TriangleBonusIC44;
+            StatsIC4->CausalActualIC44 += Actual;
+            StatsIC4->CausalEffectiveIC44 += Effective;
+            StatsIC4->CausalRawFutureIC44 += RawFuture;
+            StatsIC4->CausalEffectiveFutureIC44 += EffectiveFuture;
+            if (Alt.Raw.Lane > Ref.Raw.Lane) ++StatsIC4->CausalLaneLossIC44;
+            if (Alt.bRawOpen) ++StatsIC4->CausalRawOpenIC44;
+            if (Alt.bEffectiveOpen) ++StatsIC4->CausalEffectiveOpenIC44;
+            if (!bChanged && RawFuture > Threshold) ++StatsIC4->CausalRawNewIC44;
+            if (!bChanged && Effective > Threshold) ++StatsIC4->CausalEffectiveNewIC44;
+            if (!bChanged && EffectiveFuture > Threshold) ++StatsIC4->CausalFutureNewIC44;
+            if (StatsIC4->CausalSamplesIC44 < FMath::Clamp(CollectiveCausalMaxSamplesPerPlayerIC44, 0, 40) &&
+                (NowIC2 < StatsIC4->CausalLastSampleIC44 || NowIC2 - StatsIC4->CausalLastSampleIC44 >= 0.75f))
+            {
+                StatsIC4->CausalLastSampleIC44 = NowIC2;
+                const int32 SampleIC44 = ++StatsIC4->CausalSamplesIC44;
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] CASE player=%s id=%d time=%.3f team=%d order=%d changed=%d carrier=%s"), *SoccerAICharacter->GetName(), SampleIC44, NowIC2, static_cast<int32>(Team), static_cast<int32>(AttackOrder), bChanged ? 1 : 0, *GetNameSafe(CarrierIC3));
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] CONTEXT player=%s id=%d reading=%.4f safe=%d depth=%.2f scaleX=%.4f scaleY=%.4f"), *SoccerAICharacter->GetName(), SampleIC44, ReleaseReadingIC4, bLimitOffsideIC3 ? 1 : 0, SafeDepthIC3, LengthScaleIC2, WidthScaleIC2);
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] PARAM player=%s id=%d mateR=%.2f mateW=%.3f rivalR=%.2f rivalW=%.3f laneW=%.2f laneP=%.2f anchorW=%.3f"), *SoccerAICharacter->GetName(), SampleIC44, AttackSpaceTeammateAvoidRadius, AttackSpaceTeammatePenaltyWeight, AttackSpaceOpponentAvoidRadius, AttackSpaceOpponentPenaltyWeight, AttackSpaceLaneBlockHalfWidth, AttackSpaceBlockedLanePenalty, AttackSpaceBaseLocationPenaltyWeight);
+                const auto LogPointIC44 = [&](const TCHAR* Label, const FVector& P)
+                {
+                    UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] POINT player=%s id=%d type=%s x=%.3f y=%.3f z=%.3f"), *SoccerAICharacter->GetName(), SampleIC44, Label, P.X, P.Y, P.Z);
+                };
+                LogPointIC44(TEXT("anchor"), BaseLocation);
+                LogPointIC44(TEXT("ownGoal"), OwnGoalLocation);
+                LogPointIC44(TEXT("attackDirection"), AttackDirection);
+                LogPointIC44(TEXT("rightDirection"), RightDirection);
+                LogPointIC44(TEXT("laneStart"), GetAttackReferenceLocation(Team));
+                LogPointIC44(TEXT("self"), ReleasePlayerLocationIC43);
+                LogPointIC44(TEXT("selfVelocity"), ReleasePlayerVelocityIC43);
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] MOTION player=%s id=%d speed=%.2f accel=%.2f horizon=%.3f window=%.3f"), *SoccerAICharacter->GetName(), SampleIC44, ReleaseMovementIC43 ? ReleaseMovementIC43->GetMaxSpeed() : 0.0f, ReleaseMovementIC43 ? ReleaseMovementIC43->MaxAcceleration : 0.0f, CollectiveSpaceReleaseHorizonIC4, CollectiveSpaceReleaseArrivalWindowIC43);
+                const auto LogChoiceIC44 = [&](const TCHAR* Label, const FReleaseChoiceIC4& Choice, const FObservedScoreIC44& Obs)
+                {
+                    UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] TARGET player=%s id=%d type=%s raw=(%.2f,%.2f,%.2f) effective=(%.2f,%.2f,%.2f)"), *SoccerAICharacter->GetName(), SampleIC44, Label, Choice.RawLocation.X, Choice.RawLocation.Y, Choice.RawLocation.Z, Choice.EffectiveLocation.X, Choice.EffectiveLocation.Y, Choice.EffectiveLocation.Z);
+                    UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] TERMS player=%s id=%d type=%s anchor=%.3f mates=%.3f rivals=%.3f lane=%.3f role=%.3f spacing=%.3f tri=%.3f"), *SoccerAICharacter->GetName(), SampleIC44, Label, Obs.Raw.Anchor, Obs.Raw.Mates, Obs.Raw.Rivals, Obs.Raw.Lane, Obs.Raw.Role, Obs.RawSpacing, Choice.TriangleBonusIC44);
+                    UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] VALUE player=%s id=%d type=%s base=%.3f effBase=%.3f quality=%.5f bonus=%.3f credit=%.3f rawLaneCredit=%.3f effLaneCredit=%.3f"), *SoccerAICharacter->GetName(), SampleIC44, Label, Choice.BaseScore, Obs.EffectiveBase, Choice.Quality, Choice.Bonus, Choice.CreditIC42, Obs.RawCredit, Obs.EffectiveCredit);
+                    if (bDynamicIC45)
+                    {
+                        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] OCCUPANCY player=%s id=%d type=%s relief=%.3f risk=%.3f net=%.3f legacy=%.3f"),
+                            *SoccerAICharacter->GetName(), SampleIC44, Label, Choice.DynamicIC45.Relief, Choice.DynamicIC45.Risk, Choice.CreditIC42, Choice.LegacyCreditIC45);
+                    }
+                    UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] EFFTERMS player=%s id=%d type=%s anchor=%.3f mates=%.3f rivals=%.3f lane=%.3f role=%.3f spacing=%.3f"), *SoccerAICharacter->GetName(), SampleIC44, Label, Obs.Effective.Anchor, Obs.Effective.Mates, Obs.Effective.Rivals, Obs.Effective.Lane, Obs.Effective.Role, Obs.EffectiveSpacing);
+                    if (ReleaseSignalsIC4.IsValidIndex(Choice.SignalIndex))
+                    {
+                        const FReleaseSignalIC4& S = ReleaseSignalsIC4[Choice.SignalIndex];
+                        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] SIGNAL player=%s id=%d type=%s mate=%s rival=%s confidence=%.5f arrival=%.3f"), *SoccerAICharacter->GetName(), SampleIC44, Label, *GetNameSafe(S.Mate), *GetNameSafe(S.Rival), S.Release.Confidence, ArrivalSecondsIC43(Choice.EffectiveLocation));
+                        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] FUTURE player=%s id=%d type=%s mate=(%.2f,%.2f) rival=(%.2f,%.2f)"), *SoccerAICharacter->GetName(), SampleIC44, Label, S.Release.MateFuture.X, S.Release.MateFuture.Y, S.Release.RivalFuture.X, S.Release.RivalFuture.Y);
+                    }
+                };
+                LogChoiceIC44(TEXT("ref"), Reference, Ref);
+                LogChoiceIC44(TEXT("alt"), AlternativeIC44, Alt);
+                for (const ASoccerCharacterBase* ActorIC44 : Actors)
+                {
+                    if (!IsValid(ActorIC44)) continue;
+                    const FVector P = ActorIC44->GetActorLocation(), V = ActorIC44->GetVelocity();
+                    UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] ACTOR player=%s id=%d name=%s team=%d p=(%.2f,%.2f,%.2f) v=(%.2f,%.2f,%.2f)"), *SoccerAICharacter->GetName(), SampleIC44, *GetNameSafe(ActorIC44), static_cast<int32>(ActorIC44->GetTeam()), P.X, P.Y, P.Z, V.X, V.Y, V.Z);
+                }
+                for (const FReleaseActorIC4& A : ReleaseActorsIC4)
+                {
+                    if (A.bHasTarget)
+                        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] INTENT player=%s id=%d name=%s target=(%.2f,%.2f)"), *SoccerAICharacter->GetName(), SampleIC44, *GetNameSafe(A.Player), A.Target.X, A.Target.Y);
+                }
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4.5] RESULT player=%s id=%d actual=%.3f effective=%.3f rawFuture=%.3f effectiveFuture=%.3f threshold=%.3f"), *SoccerAICharacter->GetName(), SampleIC44, Actual, Effective, RawFuture, EffectiveFuture, Threshold);
+            }
+            const double DiagMsIC44 = (FPlatformTime::Seconds() - DiagStartIC44) * 1000.0;
+            StatsIC4->CausalMsIC44 += DiagMsIC44;
+            StatsIC4->CausalMaxMsIC44 = FMath::Max(StatsIC4->CausalMaxMsIC44, DiagMsIC44);
+        }
+
     }
     if (bUseReleaseIC4 && StatsIC4)
     {

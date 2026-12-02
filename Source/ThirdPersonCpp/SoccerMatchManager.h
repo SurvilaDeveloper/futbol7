@@ -40,6 +40,12 @@ class USoccerCoachProfile;
 
 // IC3.1: cumulative observational counters, reset only at match initialization.
 // Weak actor keys keep replacements separate, while names survive actor removal.
+struct FAttackSpaceBreakdownIC44
+{
+    float Anchor = 0.0f, Mates = 0.0f, Rivals = 0.0f, Lane = 0.0f, Role = 0.0f;
+    bool bBlocked = false;
+};
+
 struct FCollectiveTriangleDiagnosticsIC31
 {
     FString PlayerName;
@@ -138,6 +144,18 @@ struct FCollectiveTriangleDiagnosticsIC31
     int32 ReleaseSeedRankedIC43 = 0;
     int32 ReleaseCandidateArrivalIC43 = 0;
     double ReleaseSelectedArrivalIC43 = 0.0;
+    int32 CausalCountIC44 = 0, CausalSamplesIC44 = 0, CausalMismatchIC44 = 0;
+    int32 CausalLaneLossIC44 = 0, CausalRawOpenIC44 = 0, CausalEffectiveOpenIC44 = 0;
+    int32 CausalRawNewIC44 = 0, CausalEffectiveNewIC44 = 0, CausalFutureNewIC44 = 0;
+    double CausalAnchorIC44 = 0, CausalMatesIC44 = 0, CausalRivalsIC44 = 0, CausalLaneIC44 = 0;
+    double CausalRoleIC44 = 0, CausalSpacingIC44 = 0, CausalTriangleIC44 = 0;
+    double CausalActualIC44 = 0, CausalEffectiveIC44 = 0, CausalRawFutureIC44 = 0, CausalEffectiveFutureIC44 = 0;
+    double CausalMsIC44 = 0, CausalMaxMsIC44 = 0;
+    float CausalLastSampleIC44 = -1000.0f;
+    int32 DynamicCandidatesIC45 = 0, DynamicRelievedIC45 = 0, DynamicThreatenedIC45 = 0;
+    int32 DynamicComparedIC45 = 0, DynamicNewIC45 = 0, DynamicPreventedIC45 = 0, DynamicDifferentIC45 = 0;
+    double DynamicReliefIC45 = 0.0, DynamicRiskIC45 = 0.0, DynamicLegacyCreditIC45 = 0.0;
+    double DynamicLegacyGainIC45 = 0.0, DynamicGainIC45 = 0.0;
     float LastSampleTime = -1000.0f;
 };
 
@@ -2154,14 +2172,17 @@ bool IsPenaltyMatchStateActive() const;
 		const FVector& CandidateLocation,
 		const FVector& BaseLocation,
 		ESoccerAIOrder AttackOrder,
-        const TArray<const ASoccerCharacterBase*>& Actors
+        const TArray<const ASoccerCharacterBase*>& Actors,
+        FAttackSpaceBreakdownIC44* BreakdownIC44 = nullptr
 	) const;
 
 	bool IsOpponentBlockingLaneToLocation(
 		const ASoccerAICharacter* SoccerAICharacter,
 		const FVector& TargetLocation,
 		float LaneHalfWidth,
-        const TArray<const ASoccerCharacterBase*>& Actors
+        const TArray<const ASoccerCharacterBase*>& Actors,
+        const ASoccerCharacterBase* MovingRivalIC44 = nullptr,
+        const FVector* FutureRivalIC44 = nullptr
 	) const;
 
 	bool BuildAttackPassTargetLocation(
@@ -4210,6 +4231,11 @@ bool IsPenaltyMatchStateActive() const;
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "1.0", ClampMax = "2.5"))
     float CollectiveSpaceReleaseArrivalWindowIC43 = 2.0f;
 
+    // IC4.5 replaces (does not stack with) the IC4.2 two-actor credit.
+    // False restores the IC4.4 selector, including original seed ranking.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4")
+    bool bEnableCollectiveDynamicOccupancyIC45 = true;
+
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "0.0"))
     float CollectiveSpaceReleaseMaxBonusIC4 = 240.0f;
 
@@ -4227,6 +4253,12 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4")
     bool bLogCollectiveAI4 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4|Diagnostics")
+    bool bLogCollectiveCausalIC44 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4|Diagnostics", meta = (ClampMin = "0", ClampMax = "40"))
+    int32 CollectiveCausalMaxSamplesPerPlayerIC44 = 12;
 
     // IC3.1 only changes diagnostic output; bLogCollectiveAI3 is the master switch.
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3|Diagnostics", meta = (ClampMin = "5.0", ClampMax = "120.0"))

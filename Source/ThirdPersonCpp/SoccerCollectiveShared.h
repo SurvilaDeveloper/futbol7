@@ -305,4 +305,90 @@ namespace SoccerCollectiveShared
             (1.0f - 0.65f * UnitIC3(LaneThreat)) * UnitIC3(PassRange) * UnitIC3(ArrivalQuality));
     }
 
+    // IC4.5: observed short motion, in authored pitch coordinates. Intent
+    // limits a compatible movement; it cannot manufacture movement at rest.
+    struct FOccupancyMotionIC45
+    {
+        FPointIC3 Travel;
+        float ReliefConfidence = 0.0f;
+        float RiskConfidence = 0.0f;
+    };
+    inline FOccupancyMotionIC45 OccupancyMotionIC45(const FPointIC3& Velocity,
+        const FPointIC3& ToTarget, bool bHasTarget, float Horizon)
+    {
+        FOccupancyMotionIC45 Motion;
+        const float Speed = Velocity.Size();
+        if (Speed <= KINDA_SMALL_NUMBER) return Motion;
+        const FPointIC3 Direction = Velocity * (1.0f / Speed);
+        float Distance = FMath::Min(450.0f, Speed * FMath::Clamp(Horizon, 0.1f, 0.8f));
+        // Unknown intentions (including human and rivals) get less trust.
+        Motion.ReliefConfidence = 0.65f * UnitIC3((Speed - 60.0f) / 120.0f);
+        Motion.RiskConfidence = 0.65f;
+        if (bHasTarget)
+        {
+            const float Remaining = ToTarget.Size();
+            const float Along = ToTarget.Dot(Direction);
+            const float Alignment = Along / FMath::Max(KINDA_SMALL_NUMBER, Remaining);
+            if (Remaining > 1.0f && Alignment >= 0.65f)
+            {
+                Distance = FMath::Min(Distance, Along);
+                Motion.ReliefConfidence = UnitIC3((Speed - 60.0f) / 120.0f) * UnitIC3(Alignment);
+                Motion.RiskConfidence = 1.0f;
+            }
+            else
+            {
+                // Conflicting intent: no promised clearance; still consider
+                // the observed approach as a possible risk.
+                Motion.ReliefConfidence = 0.0f;
+            }
+        }
+        Motion.Travel = Direction * Distance;
+        return Motion;
+    }
+    struct FOccupancyDeltaIC45
+    {
+        float Relief = 0.0f;
+        float Risk = 0.0f;
+        float Net() const { return Relief - Risk; }
+    };
+    // World XY, same distances/radii/weights as ScoreAttackSpaceCandidate.
+    // Relief must be supported at BOTH raw and offside-corrected destinations.
+    // Risk uses closest approach over the short segment, including crossings.
+    inline FOccupancyDeltaIC45 OccupancyDeltaIC45(const FPointIC3& Raw,
+        const FPointIC3& Effective, const FPointIC3& Current, const FPointIC3& Travel,
+        float Radius, float Weight, float ReliefConfidence, float RiskConfidence,
+        float Reading, float Arrival, float Fraction)
+    {
+        FOccupancyDeltaIC45 Result;
+        const float LengthSq = Travel.Dot(Travel);
+        if (Radius <= 0.0f || Weight <= 0.0f || LengthSq <= KINDA_SMALL_NUMBER) return Result;
+        const auto At = [&](const FPointIC3& Candidate)
+        {
+            FOccupancyDeltaIC45 D;
+            const FPointIC3 Offset = Candidate - Current;
+            const float Along = Offset.Dot(Travel);
+            const float CurrentDistance = FMath::Min(Radius, Offset.Size());
+            const float EndDistance = FMath::Min(Radius, (Offset - Travel).Size());
+            const float Closest = FMath::Min(Radius, (Offset - Travel * UnitIC3(Along / LengthSq)).Size());
+            // No clearance credit if the actor initially heads toward the point.
+            if (Along <= 0.0f) D.Relief = FMath::Max(0.0f, EndDistance - CurrentDistance);
+            D.Risk = FMath::Max(0.0f, CurrentDistance - Closest);
+            return D;
+        };
+        const FOccupancyDeltaIC45 A = At(Raw), B = At(Effective);
+        const float Factor = Weight * UnitIC3(Fraction) * (0.25f + 0.75f * UnitIC3(Reading)) * UnitIC3(Arrival);
+        Result.Relief = FMath::Min(A.Relief, B.Relief) * Factor * UnitIC3(ReliefConfidence);
+        Result.Risk = FMath::Max(A.Risk, B.Risk) * Factor * UnitIC3(RiskConfidence);
+        return Result;
+    }
+    inline float UncoveredOccupancyRiskIC45(float Risk, float AlreadyPenalized)
+    {
+        return FMath::Max(0.0f, Risk - FMath::Max(0.0f, AlreadyPenalized));
+    }
+    inline FOccupancyDeltaIC45 BoundOccupancyIC45(FOccupancyDeltaIC45 Value, float Cap)
+    {
+        Value.Relief = FMath::Clamp(Value.Relief, 0.0f, FMath::Max(0.0f, Cap));
+        Value.Risk = FMath::Clamp(Value.Risk, 0.0f, FMath::Max(0.0f, Cap));
+        return Value;
+    }
 }
