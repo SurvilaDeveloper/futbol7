@@ -1073,6 +1073,17 @@ void ASoccerMatchManager::FlushCollectiveTriangleDiagnosticsIC31(const TCHAR* Re
             Stats.RawCandidateOffsideIC32, Stats.ProjectedCandidatesIC32, Stats.RescuedCandidatesIC32,
             Stats.RescuedPositiveIC32, Stats.GeometryCacheHitsIC32, Stats.Candidates - Stats.GeometryCacheHitsIC32,
             Stats.RescuedBaseIC32, Stats.SelectedProjectedIC32, Stats.ChangedProjectedIC32);
+        if (bLogCollectiveAI4 && bEnableCollectiveSpaceReleaseIC4)
+        {
+            const double ReleaseDenom = static_cast<double>(FMath::Max(1, Stats.ReleaseChangedIC4));
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4] SUMMARY reason=%s time=%.2f team=%d player=%s searches=%d movingMates=%d signals=%d withSignal=%d candidates=%d positive=%d changed=%d belowGain=%d avgGain=%.2f avgShift=%.1f avgQuality=%.4f totalMs=%.3f maxMs=%.4f"),
+                Reason, Now, Stats.TeamIndex, *Stats.PlayerName, Stats.ReleaseSearchesIC4,
+                Stats.ReleaseMovingMatesIC4, Stats.ReleaseSignalsIC4, Stats.ReleaseSearchesWithSignalIC4,
+                Stats.ReleaseCandidatesIC4, Stats.ReleasePositiveIC4, Stats.ReleaseChangedIC4,
+                Stats.ReleaseBelowGainIC4, Stats.ReleaseSumGainIC4 / ReleaseDenom,
+                Stats.ReleaseSumShiftIC4 / ReleaseDenom, Stats.ReleaseSumQualityIC4 / ReleaseDenom,
+                Stats.ReleaseSumMsIC4, Stats.ReleaseMaxMsIC4);
+        }
     }
     bCollectiveTriangleDiagnosticsDirtyIC31 = false;
 }
@@ -26841,6 +26852,174 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         return Choice;
     };
 
+    // IC4 extends the IC3.2 winner, not its role assignment. Only currently
+    // controlled open play and normal midfield/forward support orders qualify.
+    struct FReleaseSignalIC4
+    {
+        FSpaceReleaseIC4 Release;
+        const ASoccerAICharacter* Mate = nullptr;
+        const ASoccerCharacterBase* Rival = nullptr;
+    };
+    struct FReleaseChoiceIC4
+    {
+        FVector RawLocation = FVector::ZeroVector;
+        FVector EffectiveLocation = FVector::ZeroVector;
+        float BaseScore = 0.0f;
+        float Quality = 0.0f;
+        float Bonus = 0.0f;
+        int32 SignalIndex = INDEX_NONE;
+    };
+    struct FReleaseActorIC4
+    {
+        const ASoccerCharacterBase* Player = nullptr;
+        FPointIC3 Point;
+        FPointIC3 Velocity;
+        FPointIC3 Target;
+        bool bHasTarget = false;
+    };
+    TArray<FReleaseActorIC4, TInlineAllocator<16>> ReleaseActorsIC4;
+    TArray<FReleaseSignalIC4, TInlineAllocator<6>> ReleaseSignalsIC4;
+    TArray<FReleaseChoiceIC4, TInlineAllocator<12>> ReleaseChoicesIC4;
+    FCollectiveTriangleDiagnosticsIC31* StatsIC4 = bLogCollectiveAI4 ? StatsIC31 : nullptr;
+    const bool bUseReleaseIC4 = bEnableCollectiveSpaceReleaseIC4 && bControlPassedIC31 &&
+        TriangleMatesIC3.Num() > 0 && IsCollectiveSupportCandidateIC2(SoccerAICharacter) &&
+        IsSafePointIC3(PointIC3(SoccerAICharacter->GetActorLocation())) &&
+        CollectiveSpaceReleaseMaxBonusIC4 > 0.0f;
+    const double ReleaseStartIC4 = bUseReleaseIC4 && StatsIC4 ? FPlatformTime::Seconds() : 0.0;
+    double ReleaseMsIC4 = 0.0;
+    float ReleaseReadingIC4 = 0.5f;
+    const float ReleaseRadiusIC4 = FMath::Max(100.0f, CollectiveSpaceReleaseRadiusIC4);
+    const auto VelocityPointIC4 = [&](const FVector& Velocity)
+    {
+        return FPointIC3(FVector::DotProduct(Velocity, AttackDirection) / LengthScaleIC2,
+            FVector::DotProduct(Velocity, RightDirection) / WidthScaleIC2);
+    };
+    if (bUseReleaseIC4)
+    {
+        if (StatsIC4) ++StatsIC4->ReleaseSearchesIC4;
+        if (SoccerAICharacter->HasPlayerProfile())
+            ReleaseReadingIC4 = SpaceReadingIC4(SoccerAICharacter->GetPlayerProfileAnticipationAlpha(),
+                SoccerAICharacter->GetPlayerProfileVisionAlpha(), SoccerAICharacter->GetPlayerProfileOffBallPositioningAlpha(),
+                SoccerAICharacter->GetPlayerProfileDecisionMakingAlpha());
+        for (const ASoccerCharacterBase* Actor : Actors)
+        {
+            if (!IsValid(Actor) || Actor == SoccerAICharacter) continue;
+            const ASoccerAICharacter* ActorAI = Cast<ASoccerAICharacter>(Actor);
+            if (IsValid(ActorAI) && IsCharacterInVisualSubstitution(ActorAI)) continue;
+            FReleaseActorIC4 Snapshot;
+            Snapshot.Player = Actor;
+            Snapshot.Point = PointIC3(Actor->GetActorLocation());
+            Snapshot.Velocity = VelocityPointIC4(Actor->GetVelocity());
+            if (IsValid(ActorAI) && ActorAI->GetTeam() == Team && ActorAI != CarrierIC3)
+            {
+                const ASoccerAIController* ActorController = Cast<ASoccerAIController>(ActorAI->GetController());
+                FVector Target;
+                if (IsValid(ActorController) && ActorController->TryGetCollectiveAttackDestinationIC2(ActorAI,
+                    NowIC2, CollectiveDestinationGenerationIC2, Target))
+                {
+                    Snapshot.Target = PointIC3(Target);
+                    Snapshot.bHasTarget = true;
+                }
+            }
+            ReleaseActorsIC4.Add(Snapshot);
+        }
+        for (const FReleaseActorIC4& MateSnapshot : ReleaseActorsIC4)
+        {
+            const ASoccerAICharacter* Mate = Cast<ASoccerAICharacter>(MateSnapshot.Player);
+            if (!IsValid(Mate) || Mate == CarrierIC3 || Mate->GetTeam() != Team ||
+                !MateSnapshot.bHasTarget || !IsCollectiveSupportCandidateIC2(Mate) || Mate->IsAIPossessingBall() ||
+                !CanCharacterBePassReceiverNow(CarrierIC3, Mate)) continue;
+            const FPointIC3& MatePoint = MateSnapshot.Point;
+            const FPointIC3& TargetPoint = MateSnapshot.Target;
+            const FPointIC3& MateVelocity = MateSnapshot.Velocity;
+            if (!IsSafePointIC3(MatePoint) || !IsSafePointIC3(TargetPoint) ||
+                (TargetPoint - MatePoint).Size() < 250.0f || MateVelocity.Size() < 120.0f) continue;
+            if (StatsIC4) ++StatsIC4->ReleaseMovingMatesIC4;
+            FReleaseSignalIC4 BestSignal;
+            for (const FReleaseActorIC4& RivalSnapshot : ReleaseActorsIC4)
+            {
+                const ASoccerCharacterBase* Rival = RivalSnapshot.Player;
+                if (Rival->GetTeam() == Team || Rival->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper) continue;
+                const FPointIC3& RivalPoint = RivalSnapshot.Point;
+                // Do not confuse a rival pressing the ball with a moving marker.
+                if ((RivalPoint - CarrierPointIC3).Size() <= (RivalPoint - MatePoint).Size()) continue;
+                const FSpaceReleaseIC4 Release = BuildSpaceReleaseIC4(MatePoint, TargetPoint, MateVelocity,
+                    RivalPoint, RivalSnapshot.Velocity, FMath::Max(100.0f, CollectiveSpaceReleaseTrackingRadiusIC4),
+                    FMath::Clamp(CollectiveSpaceReleaseHorizonIC4, 0.1f, 0.8f), 450.0f);
+                if (Release.Confidence > BestSignal.Release.Confidence && IsSafePointIC3(Release.MateFuture))
+                {
+                    BestSignal.Release = Release;
+                    BestSignal.Mate = Mate;
+                    BestSignal.Rival = Rival;
+                }
+            }
+            if (BestSignal.Mate) ReleaseSignalsIC4.Add(BestSignal);
+        }
+        if (StatsIC4)
+        {
+            StatsIC4->ReleaseSignalsIC4 += ReleaseSignalsIC4.Num();
+            if (ReleaseSignalsIC4.Num() > 0) ++StatsIC4->ReleaseSearchesWithSignalIC4;
+            ReleaseMsIC4 = (FPlatformTime::Seconds() - ReleaseStartIC4) * 1000.0;
+        }
+    }
+    const auto AddReleaseChoiceIC4 = [&](const FVector& RawLocation, float Score, const FTriangleChoiceIC3& Triangle) -> int32
+    {
+        if (ReleaseSignalsIC4.Num() == 0) return INDEX_NONE;
+        const double CandidateStartIC4 = StatsIC4 ? FPlatformTime::Seconds() : 0.0;
+        FReleaseChoiceIC4 Choice;
+        Choice.RawLocation = RawLocation;
+        Choice.EffectiveLocation = Triangle.EffectiveLocationIC32;
+        Choice.BaseScore = Score + Triangle.Bonus;
+        FPointIC3 Point = PointIC3(Choice.EffectiveLocation);
+        if (Triangle.bProjectedIC32 && FMath::Abs(Point.X - SafeDepthIC3) <= 0.01f) Point.X = SafeDepthIC3;
+        const float PassRange = PassRangeQualityIC3((Point - CarrierPointIC3).Size(), MinPassIC3, MaxPassIC3);
+        if (Triangle.ResultIC31 == ECandidateResultIC31::Valid && IsSafePointIC3(Point) && PassRange > 0.0f)
+        {
+            for (int32 Index = 0; Index < ReleaseSignalsIC4.Num(); ++Index)
+            {
+                const FReleaseSignalIC4& Signal = ReleaseSignalsIC4[Index];
+                if ((Point - Signal.Release.Origin).Size() >= ReleaseRadiusIC4) continue;
+                float OtherThreat = 0.0f;
+                float LaneThreat = LaneThreatIC3(CarrierPointIC3, Point, Signal.Release.RivalFuture, LaneRadiusIC3);
+                for (const FReleaseActorIC4& OtherSnapshot : ReleaseActorsIC4)
+                {
+                    const ASoccerCharacterBase* Other = OtherSnapshot.Player;
+                    if (Other == Signal.Mate || Other == Signal.Rival) continue;
+                    const FPointIC3& OtherPoint = OtherSnapshot.Point;
+                    if (Other->GetTeam() == Team)
+                    {
+                        OtherThreat = FMath::Max(OtherThreat, ReceiverPressureIC3(Point, OtherPoint, 300.0f));
+                        // Respect another teammate's already accepted destination.
+                        if (OtherSnapshot.bHasTarget)
+                            OtherThreat = FMath::Max(OtherThreat, ReceiverPressureIC3(Point, OtherSnapshot.Target, 300.0f));
+                    }
+                    else
+                    {
+                        OtherThreat = FMath::Max(OtherThreat, ReceiverPressureIC3(Point, OtherPoint, ReleaseRadiusIC4));
+                        LaneThreat = FMath::Max(LaneThreat, LaneThreatIC3(CarrierPointIC3, Point, OtherPoint, LaneRadiusIC3));
+                    }
+                }
+                // The departing teammate must also be heading away from this
+                // candidate, not just crossing it on the way to a new target.
+                const float Quality = SpaceReleaseQualityIC4(Signal.Release, Point, ReleaseRadiusIC4,
+                    OtherThreat, LaneThreat, PassRange);
+                if (Quality > Choice.Quality)
+                {
+                    Choice.Quality = Quality;
+                    Choice.SignalIndex = Index;
+                }
+            }
+        }
+        Choice.Bonus = SpaceReleaseBonusIC4(Choice.Quality, ReleaseReadingIC4, CollectiveSpaceReleaseMaxBonusIC4);
+        if (StatsIC4)
+        {
+            ++StatsIC4->ReleaseCandidatesIC4;
+            if (Choice.Quality > 0.0f) ++StatsIC4->ReleasePositiveIC4;
+            ReleaseMsIC4 += (FPlatformTime::Seconds() - CandidateStartIC4) * 1000.0;
+        }
+        return ReleaseChoicesIC4.Add(Choice);
+    };
+
 	FVector BestLocation = BaseLocation;
 
 	float BestScore =
@@ -26859,6 +27038,8 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
     FTriangleChoiceIC3 BestTriangleIC3 = BaseTriangleIC3;
     FVector BestTriangleLocationIC3 = BaseLocation;
     float BestTriangleBaseScoreIC3 = BestScore;
+    int32 BestIC2IndexIC4 = AddReleaseChoiceIC4(BaseLocation, BestScore, BaseTriangleIC3);
+    int32 BestIC3IndexIC4 = BestIC2IndexIC4;
 
 
 	for (const FVector2D& CandidateOffset : CandidateOffsets)
@@ -26925,17 +27106,20 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         const float CandidateScore = LegacyCandidateScoreIC2 - FuturePenaltyIC2(CandidateLocation);
 
         const FTriangleChoiceIC3 Triangle = EvaluateCandidateIC3(CandidateLocation);
+        const int32 ReleaseIndexIC4 = AddReleaseChoiceIC4(CandidateLocation, CandidateScore, Triangle);
         if (CandidateScore + Triangle.Bonus > BestTriangleBaseScoreIC3 + BestTriangleIC3.Bonus)
         {
             BestTriangleBaseScoreIC3 = CandidateScore;
             BestTriangleIC3 = Triangle;
             BestTriangleLocationIC3 = CandidateLocation;
+            BestIC3IndexIC4 = ReleaseIndexIC4;
         }
 		if (CandidateScore > BestScore)
 		{
 			BestScore = CandidateScore;
 			BestLocation = CandidateLocation;
             BaseTriangleIC3 = Triangle;
+            BestIC2IndexIC4 = ReleaseIndexIC4;
 		}
 	}
 
@@ -26961,6 +27145,8 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         }
     }
 
+    FVector SelectedLocationIC3 = BestLocation;
+    int32 SelectedIndexIC4 = BestIC2IndexIC4;
     // IC2 logging above remains an IC2-only comparison. IC3 must provide
     // a meaningful extra gain over that winner, not merely break a near tie.
     if (TriangleMatesIC3.Num() > 0)
@@ -27019,10 +27205,57 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
                     FVector::Dist2D(BestLocation, bChangedIC3 ? BestTriangleLocationIC3 : BestLocation));
             }
         }
-        if (bChangedIC3) return BestTriangleLocationIC3;
+        if (bChangedIC3)
+        {
+            SelectedLocationIC3 = BestTriangleLocationIC3;
+            SelectedIndexIC4 = BestIC3IndexIC4;
+        }
     }
 
-	return BestLocation;
+    // IC3.2 logs describe the intermediate decision. IC4 logs only the extra
+    // intervention relative to that winner; do not double-count equivalent
+    // destinations that collapse onto the same offside-clamped point.
+    if (ReleaseChoicesIC4.IsValidIndex(SelectedIndexIC4))
+    {
+        const double SelectStartIC4 = StatsIC4 ? FPlatformTime::Seconds() : 0.0;
+        const FReleaseChoiceIC4& Reference = ReleaseChoicesIC4[SelectedIndexIC4];
+        const FReleaseChoiceIC4* BestRelease = &Reference;
+        for (const FReleaseChoiceIC4& Choice : ReleaseChoicesIC4)
+        {
+            if (Choice.Quality <= Reference.Quality || !ReleaseSignalsIC4.IsValidIndex(Choice.SignalIndex) ||
+                FVector::Dist2D(Reference.EffectiveLocation, Choice.EffectiveLocation) <= 1.0f) continue;
+            if (Choice.BaseScore + Choice.Bonus > BestRelease->BaseScore + BestRelease->Bonus)
+                BestRelease = &Choice;
+        }
+        const float Gain = BestRelease->BaseScore + BestRelease->Bonus - Reference.BaseScore - Reference.Bonus;
+        const bool bChanged = BestRelease != &Reference && Gain > FMath::Max(0.0f, CollectiveSpaceReleaseMinGainIC4);
+        const float Shift = FVector::Dist2D(Reference.EffectiveLocation, BestRelease->EffectiveLocation);
+        if (StatsIC4)
+        {
+            ReleaseMsIC4 += (FPlatformTime::Seconds() - SelectStartIC4) * 1000.0;
+            if (BestRelease != &Reference && !bChanged) ++StatsIC4->ReleaseBelowGainIC4;
+            if (bChanged)
+            {
+                ++StatsIC4->ReleaseChangedIC4;
+                StatsIC4->ReleaseSumGainIC4 += Gain;
+                StatsIC4->ReleaseSumShiftIC4 += Shift;
+                StatsIC4->ReleaseSumQualityIC4 += BestRelease->Quality;
+                const FReleaseSignalIC4& Signal = ReleaseSignalsIC4[BestRelease->SignalIndex];
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI4] RELEASE time=%.2f team=%d player=%s carrier=%s mate=%s rival=%s order=%d reading=%.2f confidence=%.3f oldQuality=%.3f quality=%.3f oldBonus=%.1f bonus=%.1f gain=%.1f shift=%.1f"),
+                    NowIC2, static_cast<int32>(Team), *SoccerAICharacter->GetName(), *GetNameSafe(CarrierIC3),
+                    *GetNameSafe(Signal.Mate), *GetNameSafe(Signal.Rival), static_cast<int32>(AttackOrder),
+                    ReleaseReadingIC4, Signal.Release.Confidence, Reference.Quality, BestRelease->Quality,
+                    Reference.Bonus, BestRelease->Bonus, Gain, Shift);
+            }
+        }
+        if (bChanged) SelectedLocationIC3 = BestRelease->RawLocation;
+    }
+    if (bUseReleaseIC4 && StatsIC4)
+    {
+        StatsIC4->ReleaseSumMsIC4 += ReleaseMsIC4;
+        StatsIC4->ReleaseMaxMsIC4 = FMath::Max(StatsIC4->ReleaseMaxMsIC4, ReleaseMsIC4);
+    }
+    return SelectedLocationIC3;
 }
 
 int32 ASoccerMatchManager::CountOpponentsAroundLocation(

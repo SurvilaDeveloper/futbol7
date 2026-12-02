@@ -91,6 +91,20 @@ struct FCollectiveTriangleDiagnosticsIC31
     double MaxGeometryMs = 0.0;
     double SumSpaceMs = 0.0;
     double MaxSpaceMs = 0.0;
+    // IC4: separate observational counters; IC3.2 statistics remain intermediate.
+    int32 ReleaseSearchesIC4 = 0;
+    int32 ReleaseMovingMatesIC4 = 0;
+    int32 ReleaseSignalsIC4 = 0;
+    int32 ReleaseSearchesWithSignalIC4 = 0;
+    int32 ReleaseCandidatesIC4 = 0;
+    int32 ReleasePositiveIC4 = 0;
+    int32 ReleaseChangedIC4 = 0;
+    int32 ReleaseBelowGainIC4 = 0;
+    double ReleaseSumGainIC4 = 0.0;
+    double ReleaseSumShiftIC4 = 0.0;
+    double ReleaseSumQualityIC4 = 0.0;
+    double ReleaseSumMsIC4 = 0.0;
+    double ReleaseMaxMsIC4 = 0.0;
     float LastSampleTime = -1000.0f;
 };
 
@@ -4134,6 +4148,29 @@ bool IsPenaltyMatchStateActive() const;
     // IC3.2: score the actual offside-clamped destination, not the raw target.
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3")
     bool bEnableCollectiveOffsideProjectionIC32 = true;
+
+    // IC4: exploit a developing space vacated by a teammate and an observed
+    // nearby moving rival. No new roles, paths or forced marking.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4")
+    bool bEnableCollectiveSpaceReleaseIC4 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "0.0"))
+    float CollectiveSpaceReleaseMaxBonusIC4 = 240.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "0.0"))
+    float CollectiveSpaceReleaseMinGainIC4 = 12.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "100.0"))
+    float CollectiveSpaceReleaseTrackingRadiusIC4 = 500.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "100.0"))
+    float CollectiveSpaceReleaseRadiusIC4 = 480.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4", meta = (ClampMin = "0.1", ClampMax = "0.8"))
+    float CollectiveSpaceReleaseHorizonIC4 = 0.65f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC4")
+    bool bLogCollectiveAI4 = true;
 
     // IC3.1 only changes diagnostic output; bLogCollectiveAI3 is the master switch.
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC3|Diagnostics", meta = (ClampMin = "5.0", ClampMax = "120.0"))

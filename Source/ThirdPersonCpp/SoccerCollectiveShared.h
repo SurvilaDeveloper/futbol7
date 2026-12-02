@@ -141,4 +141,75 @@ namespace SoccerCollectiveShared
     {
         return NewScore + NewBonus > BaseScore + BaseBonus + FMath::Max(0.0f, MinimumGain);
     }
+    // IC4: short, bounded extrapolation of observed motion. A target alone
+    // is not evidence that a defender is following a teammate.
+    struct FSpaceReleaseIC4
+    {
+        FPointIC3 Origin;
+        FPointIC3 MateFuture;
+        FPointIC3 RivalCurrent;
+        FPointIC3 RivalFuture;
+        float Confidence = 0.0f;
+    };
+
+    inline FSpaceReleaseIC4 BuildSpaceReleaseIC4(const FPointIC3& Mate,
+        const FPointIC3& MateTarget, const FPointIC3& MateVelocity,
+        const FPointIC3& Rival, const FPointIC3& RivalVelocity,
+        float TrackingRadius, float Horizon, float MaxAdvance)
+    {
+        FSpaceReleaseIC4 Result;
+        const FPointIC3 TargetDelta = MateTarget - Mate;
+        const float TargetDistance = TargetDelta.Size();
+        const float MateSpeed = MateVelocity.Size();
+        const float RivalSpeed = RivalVelocity.Size();
+        const float Separation = (Rival - Mate).Size();
+        if (TrackingRadius <= KINDA_SMALL_NUMBER || Horizon <= 0.0f || MaxAdvance <= 0.0f ||
+            TargetDistance < 250.0f || MateSpeed < 120.0f || RivalSpeed < 100.0f ||
+            Separation >= TrackingRadius) return Result;
+        const FPointIC3 MateDirection = MateVelocity * (1.0f / MateSpeed);
+        const FPointIC3 RivalDirection = RivalVelocity * (1.0f / RivalSpeed);
+        const float TargetAlignment = MateDirection.Dot(TargetDelta * (1.0f / TargetDistance));
+        const float FollowAlignment = MateDirection.Dot(RivalDirection);
+        if (TargetAlignment <= 0.65f || FollowAlignment <= 0.65f) return Result;
+        const float MateAdvance = FMath::Min(TargetDistance, FMath::Min(MateSpeed * Horizon, MaxAdvance));
+        const float RivalAdvance = FMath::Min(RivalSpeed * Horizon, MaxAdvance);
+        Result.Origin = Mate;
+        Result.MateFuture = Mate + MateDirection * MateAdvance;
+        Result.RivalCurrent = Rival;
+        Result.RivalFuture = Rival + RivalDirection * RivalAdvance;
+        // Diverging trajectories are not credible evidence of a following marker.
+        if ((Result.RivalFuture - Result.MateFuture).Size() > TrackingRadius * 1.25f) return Result;
+        Result.Confidence = UnitIC3((1.0f - Separation / TrackingRadius) *
+            UnitIC3((TargetAlignment - 0.65f) / 0.35f) *
+            UnitIC3((FollowAlignment - 0.65f) / 0.35f) *
+            UnitIC3(MateAdvance / 250.0f) * UnitIC3(RivalAdvance / 200.0f));
+        return Result;
+    }
+
+    inline float SpaceReleaseQualityIC4(const FSpaceReleaseIC4& Release,
+        const FPointIC3& Candidate, float Radius, float OtherThreat,
+        float LaneThreat, float PassRange)
+    {
+        if (Radius <= KINDA_SMALL_NUMBER || Release.Confidence <= 0.0f) return 0.0f;
+        const float NearOrigin = UnitIC3(1.0f - (Candidate - Release.Origin).Size() / Radius);
+        const float MateFutureDistance = (Candidate - Release.MateFuture).Size();
+        if (MateFutureDistance <= (Candidate - Release.Origin).Size()) return 0.0f;
+        const float MateClearance = UnitIC3((MateFutureDistance - 120.0f) / 200.0f);
+        const float OldPressure = ReceiverPressureIC3(Candidate, Release.RivalCurrent, Radius);
+        const float FuturePressure = ReceiverPressureIC3(Candidate, Release.RivalFuture, Radius);
+        const float Relief = FMath::Max(0.0f, OldPressure - FuturePressure);
+        return UnitIC3(Release.Confidence * NearOrigin * MateClearance * Relief *
+            (1.0f - UnitIC3(OtherThreat)) * (1.0f - 0.65f * UnitIC3(LaneThreat)) * UnitIC3(PassRange));
+    }
+
+    inline float SpaceReadingIC4(float Anticipation, float Vision, float Positioning, float Decision)
+    {
+        return 0.40f * UnitIC3(Anticipation) + 0.25f * UnitIC3(Vision) +
+            0.20f * UnitIC3(Positioning) + 0.15f * UnitIC3(Decision);
+    }
+
+    inline float SpaceReleaseBonusIC4(float Quality, float Reading, float MaxBonus)
+    {
+        return FMath::Max(0.0f, MaxBonus) * UnitIC3(Quality) * (0.25f + 0.75f * UnitIC3(Reading));
+    }
 }
