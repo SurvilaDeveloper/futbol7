@@ -1148,13 +1148,19 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
     const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
     const auto Report = [&](int32 TeamIndex, const FCollectiveDefenseDiagnosticsIC5& S)
     {
-        if (S.Searches == 0) return;
+        if (S.Searches == 0 && S.SpatialSearches == 0) return;
         const double N = static_cast<double>(FMath::Max(1, S.Changed));
         UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d searches=%d candidates=%d pairs=%d changed=%d swapped=%d belowGain=%d noBetter=%d insufficient=%d avgLaneDelta=%.2f avgCenterDelta=%.2f avgReadingDelta=%.2f avgGain=%.2f totalMs=%.3f maxMs=%.4f"),
             Reason, Now, TeamIndex, S.Searches, S.Candidates, S.Pairs, S.Changed, S.Swapped, S.BelowGain, S.NoBetter, S.Insufficient,
             S.LaneDelta/N, S.CenterDelta/N, S.ReadingDelta/N, S.Gain/N, S.TotalMs, S.MaxMs);
         UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] REJECT reason=%s time=%.2f team=%d protected=%d laneLoss=%d wrongSide=%d legacyLoss=%d"),
             Reason, Now, TeamIndex, S.Protected, S.LaneLoss, S.WrongSide, S.LegacyLoss);
+        const double M = static_cast<double>(FMath::Max(1, S.SpatialChanged));
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] SPACING reason=%s time=%.2f team=%d searches=%d candidates=%d changed=%d noNeed=%d noGain=%d navRejected=%d crowded=%d humanClaim=%d unsafe=%d late=%d"),
+            Reason, Now, TeamIndex, S.SpatialSearches, S.SpatialCandidates, S.SpatialChanged, S.SpatialNoNeed, S.SpatialNoGain, S.SpatialNavRejected, S.SpatialCrowded, S.SpatialHumanClaim, S.SpatialUnsafe, S.SpatialLate);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] QUALITY reason=%s time=%.2f team=%d avgLaneGapDelta=%.2f avgPressureGapDelta=%.2f avgVacancyGain=%.4f avgArrivalDelta=%.3f avgShift=%.2f avgGain=%.4f totalMs=%.3f maxMs=%.4f"),
+            Reason, Now, TeamIndex, S.SpatialLaneDelta/M, S.SpatialPressureDelta/M, S.SpatialVacancyGain/M,
+            S.SpatialArrivalDelta/M, S.SpatialShift/M, S.SpatialGain/M, S.SpatialMs, S.SpatialMaxMs);
     };
     Report(0, PlayerCollectiveDefenseIC5);
     Report(1, OpponentCollectiveDefenseIC5);
@@ -8651,6 +8657,7 @@ FVector ASoccerMatchManager::GetDefensiveMoveLocation(
 	{
 		BaseDesiredLocation =
 			BuildDefendCoverCenterLocation(SoccerAICharacter);
+        BaseDesiredLocation = AdjustCollectiveCenterCoverLocationIC51(SoccerAICharacter, BaseDesiredLocation);
 	}
 	else if (Order == ESoccerAIOrder::DefendMarkDangerousReceiver)
 	{
@@ -10158,7 +10165,7 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationForGoalAreaRespect(
 }
 
 FVector ASoccerMatchManager::BuildDefendProtectGoalLaneLocation(
-	const ASoccerAICharacter* SoccerAICharacter
+	const ASoccerAICharacter* SoccerAICharacter, bool bProjectToNav
 ) const
 {
 	if (SoccerAICharacter == nullptr)
@@ -10322,10 +10329,7 @@ FVector ASoccerMatchManager::BuildDefendProtectGoalLaneLocation(
 	DesiredLocation.Z =
 		SoccerAICharacter->GetActorLocation().Z;
 
-	return ProjectLocationToNavigation(
-		DesiredLocation,
-		SoccerAICharacter
-	);
+	return bProjectToNav ? ProjectLocationToNavigation(DesiredLocation, SoccerAICharacter) : DesiredLocation;
 }
 
 FVector ASoccerMatchManager::BuildDefendCoverCenterLocation(
@@ -10431,6 +10435,162 @@ FVector ASoccerMatchManager::BuildDefendCoverCenterLocation(
 		DesiredLocation,
 		SoccerAICharacter
 	);
+}
+
+FVector ASoccerMatchManager::AdjustCollectiveCenterCoverLocationIC51(
+    const ASoccerAICharacter* Cover, const FVector& BaseLocation) const
+{
+    // No change to the role selector, pressure, lane protector, marking or
+    // emergency/goal-area targets. Only refine the reserved central cover.
+    if (!bEnableCollectiveCoverSpacingIC51 || !IsValid(Cover) || BaseLocation.ContainsNaN() ||
+        BaseLocation.IsNearlyZero() || IsCharacterInVisualSubstitution(Cover)) return BaseLocation;
+    const ESoccerTeam Team = Cover->GetTeam();
+    const bool bPlayer = Team == ESoccerTeam::PlayerTeam;
+    const ASoccerAICharacter* Pressure = bPlayer ? PlayerTeamPressureAI : OpponentTeamPressureAI;
+    const ASoccerAICharacter* Lane = bPlayer ? PlayerTeamSupportAI : OpponentTeamSupportAI;
+    if (Cover != (bPlayer ? PlayerTeamCoverAI : OpponentTeamCoverAI) ||
+        !IsValid(Pressure) || !IsValid(Lane) || Cover == Pressure || Cover == Lane || Pressure == Lane ||
+        Lane->GetTeam() != Team || Pressure->GetTeam() != Team ||
+        Lane->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper || Cover->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper ||
+        Pressure->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper ||
+        IsCharacterInVisualSubstitution(Lane)) return BaseLocation;
+    FVector Threat;
+    if (!TryBuildCollectiveDefenseContextIC5(Team, Pressure, Threat)) return BaseLocation;
+    // The shared context already checks goalkeeper authority for this team.
+    // Do not override explicit hold/mark instructions, even if reserved.
+    FSoccerSlotTacticalInstruction Instruction;
+    if (TryGetOpenPlayIndividualInstructionForCharacter(Cover, Instruction) &&
+        (Instruction.DefensiveInstruction == ESoccerIndividualDefensiveInstruction::HoldPosition ||
+         Instruction.DefensiveInstruction == ESoccerIndividualDefensiveInstruction::MarkTightly)) return BaseLocation;
+    if (IsValid(GetExplicitIndividualMarkingTarget(Cover)) || IsValid(GetCollectiveManMarkingTarget(Cover))) return BaseLocation;
+    const UWorld* World = GetWorld();
+    const UCharacterMovementComponent* Movement = Cover->GetCharacterMovement();
+    if (!World || !Movement || Movement->GetMaxSpeed() <= 1.0f || Movement->MaxAcceleration <= 1.0f) return BaseLocation;
+    const FVector Goal = GetOwnGoalReferenceLocation(Team);
+    FVector Attack = GetOpponentGoalReferenceLocation(Team) - Goal;
+    Attack.Z = 0.0f;
+    const float FieldLength = Attack.Size();
+    const FVector Right = GetFieldRightDirectionForTeam(Team);
+    if (FieldLength <= 1.0f || Right.IsNearlyZero()) return BaseLocation;
+    Attack /= FieldLength;
+    const float LS = FMath::Max(KINDA_SMALL_NUMBER, SoccerFieldDimensions::GetAuthoredLengthScale());
+    const float WS = FMath::Max(KINDA_SMALL_NUMBER, SoccerFieldDimensions::GetAuthoredWidthScale());
+    using namespace SoccerCollectiveShared;
+    const auto Point = [&](const FVector& P) { const FVector D = P - Goal; return FPointIC3(FVector::DotProduct(D, Attack)/LS, FVector::DotProduct(D, Right)/WS); };
+    const auto Velocity = [&](const FVector& V) { return FPointIC3(FVector::DotProduct(V, Attack)/LS, FVector::DotProduct(V, Right)/WS); };
+    FCoverSpaceIC51 Space;
+    Space.Base = Point(BaseLocation);
+    Space.Separation = FMath::Clamp(CollectiveCoverSeparationIC51, 300.0f, 1000.0f);
+    Space.Reach = FMath::Clamp(CollectiveCoverMaxLateralShiftIC51, 0.0f, 400.0f);
+    const float MaxLateral = FMath::Min(FMath::Max(0.0f, DefensiveCoverCenterMaxLateralOffset),
+        FMath::Max(0.0f, SoccerFieldDimensions::HalfPitchWidthCm - 120.0f)/WS);
+    const FPointIC3 ThreatPoint = Point(Threat);
+    if (Space.Reach < 60.0f || Space.Base.X < 0.0f || Space.Base.X > ThreatPoint.X ||
+        FMath::Abs(Space.Base.Y) > MaxLateral + 1.0f) return BaseLocation;
+    const bool bLog = bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5;
+    const double Start = bLog ? FPlatformTime::Seconds() : 0.0;
+    auto& Stats = bPlayer ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
+    const auto Finish = [&]()
+    {
+        if (!bLog) return;
+        const double Ms = (FPlatformTime::Seconds() - Start)*1000.0;
+        Stats.SpatialMs += Ms; Stats.SpatialMaxMs = FMath::Max(Stats.SpatialMaxMs, Ms);
+    };
+    if (bLog) { ++Stats.SpatialSearches; bCollectiveDefenseDirtyIC5 = true; }
+    Space.Pressure = Point(Pressure->GetActorLocation());
+    Space.PressureFuture = PredictCoverPressureIC51(Space.Pressure, Velocity(Pressure->GetVelocity()), ThreatPoint, Space.Vacancy);
+    // Only compensate a departure close to the existing central responsibility,
+    // not a presser far upfield or wide on the flank.
+    if (Space.Pressure.X > ThreatPoint.X || (Space.Pressure - Space.Base).Size() > 1000.0f) Space.Vacancy = 0.0f;
+    // Reuse the goal-lane anchor. Avoid extra navigation work if even the
+    // full projection extent cannot bring its target close to central cover.
+    const FVector RawLane = BuildDefendProtectGoalLaneLocation(Lane, false);
+    const float ProjectionMargin = 1.415f*FMath::Max(0.0f, NavigationProjectionExtent)/FMath::Min(LS, WS);
+    if (RawLane.ContainsNaN() || RawLane.IsNearlyZero())
+    { if (bLog) ++Stats.SpatialNoNeed; Finish(); return BaseLocation; }
+    if ((Space.Base - Point(RawLane)).Size() >= Space.Separation + ProjectionMargin &&
+        (Space.Base - Space.PressureFuture).Size() >= Space.Separation && Space.Vacancy <= 0.0f)
+    { if (bLog) ++Stats.SpatialNoNeed; Finish(); return BaseLocation; }
+    const FVector LaneLocation = ProjectLocationToNavigation(RawLane, Lane);
+    if (LaneLocation.ContainsNaN() || LaneLocation.IsNearlyZero())
+    { if (bLog) ++Stats.SpatialNoNeed; Finish(); return BaseLocation; }
+    Space.Lane = Point(LaneLocation);
+    Space.LaneCurrent = Point(Lane->GetActorLocation());
+    const float OldLaneGap = (Space.Base - Space.Lane).Size();
+    const float OldPressureGap = (Space.Base - Space.PressureFuture).Size();
+    if (OldLaneGap >= Space.Separation && OldPressureGap >= Space.Separation && Space.Vacancy <= 0.0f)
+    { if (bLog) ++Stats.SpatialNoNeed; Finish(); return BaseLocation; }
+    if (Cover->HasPlayerProfile()) Space.Reading = 0.55f*UnitIC3(Cover->GetPlayerProfileDefensivePositioningAlpha()) +
+        0.25f*UnitIC3(Cover->GetPlayerProfileAnticipationAlpha()) + 0.20f*UnitIC3(Cover->GetPlayerProfileDecisionMakingAlpha());
+    const FVector Current = Cover->GetActorLocation(), CurrentVelocity = Cover->GetVelocity();
+    const auto Arrival = [&](const FVector& Target)
+    {
+        FVector Delta = Target - Current; Delta.Z = 0.0f;
+        const float Distance = Delta.Size();
+        return ReleaseArrivalSecondsIC43(Distance, FVector::DotProduct(CurrentVelocity, Delta/FMath::Max(1.0f, Distance)),
+            Movement->GetMaxSpeed(), Movement->MaxAcceleration);
+    };
+    Space.BaseArrival = Arrival(BaseLocation);
+    FVector Best = BaseLocation;
+    float BestGain = 0.025f;
+    // Four deterministic probes, at most one candidate navigation projection.
+    // Relative offsets remain bounded by both the central role and field width.
+    const float Fractions[] = {-1.0f, -0.5f, 0.5f, 1.0f};
+    float PreviousY = -TNumericLimits<float>::Max();
+    for (float Fraction : Fractions)
+    {
+        const float Y = FMath::Clamp(Space.Base.Y + Fraction*Space.Reach, -MaxLateral, MaxLateral);
+        if (FMath::Abs(Y - Space.Base.Y) < 60.0f || FMath::Abs(Y - PreviousY) < 1.0f) continue;
+        PreviousY = Y;
+        const FVector Target = BaseLocation + Right*((Y-Space.Base.Y)*WS);
+        const auto Value = EvaluateCoverSpaceIC51(Space, Point(Target), Arrival(Target));
+        if (bLog) { ++Stats.SpatialCandidates; if (!Value.bSafe) ++Stats.SpatialUnsafe; else if (Value.bLate) ++Stats.SpatialLate; }
+        if (Value.bSafe && !Value.bLate && Value.Gain > BestGain) { Best = Target; BestGain = Value.Gain; }
+    }
+    if (Best.Equals(BaseLocation, 1.0f))
+    { if (bLog) ++Stats.SpatialNoGain; Finish(); return BaseLocation; }
+    UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+    FNavLocation Projected;
+    if (!Nav || !Nav->ProjectPointToNavigation(Best, Projected, FVector(NavigationProjectionExtent, NavigationProjectionExtent, NavigationProjectionExtent)))
+    { if (bLog) ++Stats.SpatialNavRejected; Finish(); return BaseLocation; }
+    FVector Result = Projected.Location; Result.Z = Current.Z;
+    if (Result.ContainsNaN())
+    { if (bLog) ++Stats.SpatialNavRejected; Finish(); return BaseLocation; }
+    const FPointIC3 Effective = Point(Result);
+    const float Shift = (Effective - Space.Base).Size(), Seconds = Arrival(Result);
+    const auto Value = EvaluateCoverSpaceIC51(Space, Effective, Seconds);
+    if (Effective.X < 0.0f || Effective.X > ThreatPoint.X || FMath::Abs(Effective.Y) > MaxLateral + 1.0f ||
+        Shift < 60.0f || !Value.bSafe || Value.bLate || Value.Gain <= 0.025f)
+    { if (bLog) ++Stats.SpatialNavRejected; Finish(); return BaseLocation; }
+    // The already-reserved presser preserves normal human priority; recheck
+    // a live claim only for a proposed change, not for every target request.
+    if (ShouldAIYieldBallRecoveryToHuman(Team, Pressure))
+    { if (bLog) ++Stats.SpatialHumanClaim; Finish(); return BaseLocation; }
+    // Avoid creating immediate crowding with another teammate who is not one
+    // of the two coordinated roles. Only check the single projected winner.
+    for (TActorIterator<ASoccerCharacterBase> It(GetWorld()); It; ++It)
+    {
+        const ASoccerCharacterBase* Mate = *It;
+        if (!IsValid(Mate) || Mate == Cover || Mate == Pressure || Mate == Lane || Mate->GetTeam() != Team) continue;
+        const FPointIC3 MatePoint = Point(Mate->GetActorLocation());
+        if ((Effective - MatePoint).Size() + 1.0f < FMath::Min(300.0f, (Space.Base - MatePoint).Size()))
+        { if (bLog) ++Stats.SpatialCrowded; Finish(); return BaseLocation; }
+    }
+    if (bLog)
+    {
+        ++Stats.SpatialChanged; Stats.SpatialLaneDelta += Value.LaneGap - OldLaneGap;
+        Stats.SpatialPressureDelta += Value.PressureGap - OldPressureGap; Stats.SpatialVacancyGain += Value.VacancyGain;
+        Stats.SpatialArrivalDelta += Seconds - Space.BaseArrival; Stats.SpatialShift += Shift; Stats.SpatialGain += Value.Gain;
+    }
+    Finish();
+    if (bLog && World->GetTimeSeconds() - Stats.LastSpatialLog >= 0.75f)
+    {
+        Stats.LastSpatialLog = World->GetTimeSeconds();
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] TARGET time=%.3f team=%d cover=%s lane=%s pressure=%s shift=%.1f laneGap=%.1f->%.1f pressureGap=%.1f->%.1f arrival=%.3f->%.3f vacancy=%.4f gain=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Cover->GetName(), *Lane->GetName(), *Pressure->GetName(), Shift,
+            OldLaneGap, Value.LaneGap, OldPressureGap, Value.PressureGap, Space.BaseArrival, Seconds, Value.VacancyGain, Value.Gain);
+    }
+    return Result;
 }
 
 FVector ASoccerMatchManager::BuildDefendCompactShapeLocation(
@@ -10974,8 +11134,8 @@ ASoccerAICharacter* ASoccerMatchManager::FindBestDefensiveGoalLaneAI(
 	return BestCharacter;
 }
 
-bool ASoccerMatchManager::TryAssignCollectiveDefensiveCoverIC5(ESoccerTeam DefendingTeam,
-    ASoccerAICharacter* Pressure, ASoccerAICharacter*& OutLane, ASoccerAICharacter*& OutCenter)
+bool ASoccerMatchManager::TryBuildCollectiveDefenseContextIC5(ESoccerTeam DefendingTeam,
+    const ASoccerAICharacter* Pressure, FVector& Threat) const
 {
     // Preserve restarts, loose balls/pass flight, human priority, low pressing,
     // goalkeeper authority and near-goal emergencies. No new pressure assignment.
@@ -10992,8 +11152,16 @@ bool ASoccerMatchManager::TryAssignCollectiveDefensiveCoverIC5(ESoccerTeam Defen
     ASoccerAICharacter* Keeper = nullptr;
     FVector AreaThreat, AreaGoal, AreaAttack, AreaRight;
     if (TryBuildGoalAreaDefenderCoordinationContext(Pressure, Keeper, AreaThreat, AreaGoal, AreaAttack, AreaRight)) return false;
-    const FVector Threat = GetCurrentDefensiveThreatLocation(DefendingTeam);
+    Threat = GetCurrentDefensiveThreatLocation(DefendingTeam);
     if (Threat.IsNearlyZero() || GetAttackDepthAlphaForLocation(Threat, DefendingTeam) <= DefensivePressureNearOwnGoalDepthAlpha) return false;
+    return true;
+}
+
+bool ASoccerMatchManager::TryAssignCollectiveDefensiveCoverIC5(ESoccerTeam DefendingTeam,
+    ASoccerAICharacter* Pressure, ASoccerAICharacter*& OutLane, ASoccerAICharacter*& OutCenter)
+{
+    FVector Threat;
+    if (!TryBuildCollectiveDefenseContextIC5(DefendingTeam, Pressure, Threat)) return false;
     UWorld* World = GetWorld();
     if (!World) return false;
     const bool bLog = bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5;

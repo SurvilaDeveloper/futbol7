@@ -54,6 +54,13 @@ struct FCollectiveDefenseDiagnosticsIC5
     int32 Protected = 0, LaneLoss = 0, WrongSide = 0, LegacyLoss = 0;
     double LaneDelta = 0.0, CenterDelta = 0.0, ReadingDelta = 0.0, Gain = 0.0, TotalMs = 0.0, MaxMs = 0.0;
     float LastChangeLog = -1000.0f;
+    int32 SpatialSearches = 0, SpatialCandidates = 0, SpatialChanged = 0, SpatialNoNeed = 0;
+    int32 SpatialUnsafe = 0, SpatialLate = 0, SpatialNavRejected = 0, SpatialNoGain = 0;
+    int32 SpatialCrowded = 0, SpatialHumanClaim = 0;
+    double SpatialLaneDelta = 0.0, SpatialPressureDelta = 0.0, SpatialVacancyGain = 0.0;
+    double SpatialArrivalDelta = 0.0, SpatialShift = 0.0, SpatialGain = 0.0;
+    double SpatialMs = 0.0, SpatialMaxMs = 0.0;
+    float LastSpatialLog = -1000.0f;
 };
 
 struct FCollectiveTriangleDiagnosticsIC31
@@ -2333,7 +2340,7 @@ bool IsPenaltyMatchStateActive() const;
 
 	//defense
 	FVector BuildDefendProtectGoalLaneLocation(
-		const ASoccerAICharacter* SoccerAICharacter
+		const ASoccerAICharacter* SoccerAICharacter, bool bProjectToNav = true
 	) const;
 
 	FVector BuildDefendCoverCenterLocation(
@@ -2460,6 +2467,11 @@ bool IsPenaltyMatchStateActive() const;
 		float MinBehindDepthAlphaGap
 	) const;
 
+    // Shared open-play context for IC5 assignment and IC5.1 execution targets.
+    bool TryBuildCollectiveDefenseContextIC5(ESoccerTeam DefendingTeam,
+        const ASoccerAICharacter* Pressure, FVector& Threat) const;
+    FVector AdjustCollectiveCenterCoverLocationIC51(const ASoccerAICharacter* Cover,
+        const FVector& BaseLocation) const;
     // The current pressure reservation is never changed by IC5.
     bool TryAssignCollectiveDefensiveCoverIC5(ESoccerTeam DefendingTeam,
         ASoccerAICharacter* Pressure, ASoccerAICharacter*& OutLane, ASoccerAICharacter*& OutCenter);
@@ -4292,9 +4304,19 @@ bool IsPenaltyMatchStateActive() const;
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5|Diagnostics")
     bool bLogCollectiveAI5 = true;
 
-    FCollectiveDefenseDiagnosticsIC5 PlayerCollectiveDefenseIC5;
-    FCollectiveDefenseDiagnosticsIC5 OpponentCollectiveDefenseIC5;
-    bool bCollectiveDefenseDirtyIC5 = false;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.1")
+    bool bEnableCollectiveCoverSpacingIC51 = true;
+
+    // Authored reference-pitch centimetres, scaled to the active pitch.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.1", meta = (ClampMin = "300.0", ClampMax = "1000.0"))
+    float CollectiveCoverSeparationIC51 = 700.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.1", meta = (ClampMin = "0.0", ClampMax = "400.0"))
+    float CollectiveCoverMaxLateralShiftIC51 = 280.0f;
+
+    mutable FCollectiveDefenseDiagnosticsIC5 PlayerCollectiveDefenseIC5;
+    mutable FCollectiveDefenseDiagnosticsIC5 OpponentCollectiveDefenseIC5;
+    mutable bool bCollectiveDefenseDirtyIC5 = false;
     bool bCollectiveDefenseFinalIC5 = false;
     float NextCollectiveDefenseReportIC5 = 0.0f;
 

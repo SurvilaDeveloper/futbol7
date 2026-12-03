@@ -459,4 +459,68 @@ namespace SoccerCollectiveShared
             UnitIC3(BL.LaneReading) - UnitIC3(BC.CenterReading));
         return R;
     }
+    // IC5.1: normalized pitch geometry, but arrival estimates use world cm/s.
+    // Only the central cover destination can move; the goal-lane anchor is fixed.
+    struct FCoverSpaceIC51
+    {
+        FPointIC3 Base, Lane, LaneCurrent, Pressure, PressureFuture;
+        float Separation = 700.0f, Reach = 280.0f, Vacancy = 0.0f, Reading = 0.5f;
+        float BaseArrival = 0.0f;
+    };
+    struct FCoverSpaceValueIC51
+    {
+        float Gain = 0.0f, LaneGap = 0.0f, PressureGap = 0.0f, VacancyGain = 0.0f;
+        bool bSafe = false, bLate = false;
+    };
+    inline FPointIC3 PredictCoverPressureIC51(const FPointIC3& Current, const FPointIC3& Velocity,
+        const FPointIC3& Threat, float& OutVacancy)
+    {
+        OutVacancy = 0.0f;
+        const FPointIC3 ToThreat = Threat - Current;
+        const float Distance = ToThreat.Size(), Speed = Velocity.Size();
+        if (Distance <= 1.0f || Speed < 120.0f) return Current;
+        const float Alignment = Velocity.Dot(ToThreat) / (Speed * Distance);
+        if (Alignment < 0.65f) return Current;
+        const float Advance = FMath::Min(350.0f, FMath::Min(Speed * 0.5f, Distance * 0.65f));
+        OutVacancy = UnitIC3((Advance - 100.0f) / 250.0f) * UnitIC3(Alignment);
+        return Current + Velocity * (Advance / Speed);
+    }
+    inline float CoverGapQualityIC51(float Distance, float Separation)
+    {
+        return UnitIC3(Distance / FMath::Max(1.0f, Separation));
+    }
+    inline FCoverSpaceValueIC51 EvaluateCoverSpaceIC51(const FCoverSpaceIC51& S,
+        const FPointIC3& Candidate, float Arrival)
+    {
+        FCoverSpaceValueIC51 R;
+        const float Shift = (Candidate - S.Base).Size();
+        const float BaseLaneGap = (S.Base - S.Lane).Size();
+        const float BasePressureGap = (S.Base - S.PressureFuture).Size();
+        R.LaneGap = (Candidate - S.Lane).Size();
+        R.PressureGap = (Candidate - S.PressureFuture).Size();
+        // Don't sacrifice a covered lane or follow a moving presser into the same zone.
+        // Current positions are additional short-distance collision/crowding guards.
+        if (Shift > S.Reach + 1.0f || FMath::Abs(Candidate.X - S.Base.X) > 25.0f ||
+            R.LaneGap + 1.0f < FMath::Min(BaseLaneGap, S.Separation) ||
+            R.PressureGap + 1.0f < FMath::Min(BasePressureGap, S.Separation) ||
+            (Candidate - S.LaneCurrent).Size() + 1.0f < FMath::Min(300.0f, (S.Base - S.LaneCurrent).Size()) ||
+            (Candidate - S.Pressure).Size() + 1.0f < FMath::Min(300.0f, (S.Base - S.Pressure).Size())) return R;
+        R.bSafe = true;
+        // Arrival includes the observed velocity projected onto the route, so a
+        // reversal must justify its extra travel time; no fixed role cooldown.
+        if (!FMath::IsFinite(Arrival) || !FMath::IsFinite(S.BaseArrival) ||
+            Arrival > 3.0f || Arrival > S.BaseArrival + 0.35f) { R.bLate = true; return R; }
+        const float LaneGain = CoverGapQualityIC51(R.LaneGap, S.Separation) - CoverGapQualityIC51(BaseLaneGap, S.Separation);
+        const float PressureGain = CoverGapQualityIC51(R.PressureGap, S.Separation) - CoverGapQualityIC51(BasePressureGap, S.Separation);
+        R.VacancyGain = UnitIC3(S.Vacancy) *
+            (UnitIC3((S.Base - S.Pressure).Size() / 1000.0f) - UnitIC3((Candidate - S.Pressure).Size() / 1000.0f));
+        const float Benefit = 0.60f * LaneGain + 0.40f * PressureGain + 0.35f * R.VacancyGain;
+        // A shorter trip alone is not a reason to abandon the tactical anchor.
+        if (Benefit <= 0.0f) return R;
+        R.Gain = Benefit * (0.35f + 0.65f * UnitIC3(S.Reading)) -
+            0.035f * Shift / FMath::Max(1.0f, S.Reach) -
+            0.25f * FMath::Max(0.0f, Arrival - S.BaseArrival);
+        return R;
+    }
+
 }
