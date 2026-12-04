@@ -523,4 +523,91 @@ namespace SoccerCollectiveShared
         return R;
     }
 
+    // IC5.2: reassignment of two existing automatic marks, not new marks.
+    // Work in normalized pitch coordinates; legacy distance weights use world cm.
+    inline FPointIC3 PredictMarkPositionIC52(const FPointIC3& Position, const FPointIC3& Velocity)
+    {
+        const float Speed = Velocity.Size();
+        if (!FMath::IsFinite(Speed) || Speed < 120.0f) return Position;
+        return Position + Velocity * (FMath::Min(350.0f, Speed * 0.5f) / Speed);
+    }
+    struct FMarkPairValueIC52
+    {
+        float Legacy = -TNumericLimits<float>::Max(), Forecast = 0.0f;
+        float Distance = 0.0f, FutureDistance = 0.0f;
+        bool bUsable = false, bGoalSide = false, bFutureGoalSide = false;
+    };
+    inline FMarkPairValueIC52 BuildMarkPairValueIC52(float Legacy, bool bUsable,
+        const FPointIC3& Marker, const FPointIC3& Target,
+        const FPointIC3& MarkerFuture, const FPointIC3& TargetFuture,
+        float LengthScale, float WidthScale, float Depth, float DistanceWeight, float Reading)
+    {
+        FMarkPairValueIC52 V;
+        V.Legacy = Legacy;
+        if (!bUsable || !FMath::IsFinite(Legacy) || Legacy <= -TNumericLimits<float>::Max() ||
+            !FMath::IsFinite(Depth) || Depth <= 1.0f || LengthScale <= 0.0f || WidthScale <= 0.0f) return V;
+        const FPointIC3 D = Marker - Target, F = MarkerFuture - TargetFuture;
+        V.Distance = FPointIC3(D.X * LengthScale, D.Y * WidthScale).Size();
+        V.FutureDistance = FPointIC3(F.X * LengthScale, F.Y * WidthScale).Size();
+        if (!FMath::IsFinite(V.Distance) || !FMath::IsFinite(V.FutureDistance)) return V;
+        // Same goal-side tolerance as ScoreDefensiveMarkerCandidate. The
+        // prediction is a limited correction to distance, not a new order.
+        V.bGoalSide = UnitIC3(Marker.X / Depth) <= UnitIC3(Target.X / Depth) + 0.04f;
+        V.bFutureGoalSide = UnitIC3(MarkerFuture.X / Depth) <= UnitIC3(TargetFuture.X / Depth) + 0.04f;
+        V.Forecast = FMath::Clamp((V.Distance - V.FutureDistance) * FMath::Max(0.0f, DistanceWeight), -180.0f, 180.0f) *
+            0.65f * (0.35f + 0.65f * UnitIC3(Reading));
+        V.bUsable = FMath::IsFinite(V.Forecast);
+        return V;
+    }
+    struct FMarkExchangeIC52
+    {
+        int32 A = INDEX_NONE, B = INDEX_NONE;
+        int32 Pairs = 0, Protected = 0, WrongSide = 0, LegacyLoss = 0, IndividualLoss = 0;
+        float LegacyDelta = 0.0f, ForecastDelta = 0.0f, Gain = 0.0f;
+        float DistanceDelta = 0.0f, FutureDistanceDelta = 0.0f;
+        bool bBelowGain = false;
+    };
+    // The diagonal contains the exact previous (greedy) selector result.
+    // Only one best two-way exchange per update: marker/target sets and
+    // all explicit assignments remain unchanged. Stable strict tie-breaking.
+    inline FMarkExchangeIC52 SelectMarkExchangeIC52(const FMarkPairValueIC52* Values, int32 Count,
+        float MinGain, float MaxIndividualLoss)
+    {
+        FMarkExchangeIC52 R;
+        if (!Values || Count < 2) return R;
+        float BestGain = 0.0f;
+        for (int32 I = 0; I < Count; ++I)
+        for (int32 J = I + 1; J < Count; ++J)
+        {
+            ++R.Pairs;
+            const auto& OldA = Values[I*Count+I]; const auto& OldB = Values[J*Count+J];
+            const auto& NewA = Values[I*Count+J]; const auto& NewB = Values[J*Count+I];
+            if (!OldA.bUsable || !OldB.bUsable || !NewA.bUsable || !NewB.bUsable)
+            { ++R.Protected; continue; }
+            // Never exchange a sound goal-side assignment for a worse one,
+            // either now or at the short predicted endpoint.
+            if ((OldA.bGoalSide && !NewA.bGoalSide) || (OldB.bGoalSide && !NewB.bGoalSide) ||
+                (OldA.bFutureGoalSide && !NewA.bFutureGoalSide) || (OldB.bFutureGoalSide && !NewB.bFutureGoalSide))
+            { ++R.WrongSide; continue; }
+            const float DA = NewA.Legacy - OldA.Legacy, DB = NewB.Legacy - OldB.Legacy;
+            if (DA + DB < 0.0f) { ++R.LegacyLoss; continue; }
+            if (DA < -FMath::Max(0.0f, MaxIndividualLoss) || DB < -FMath::Max(0.0f, MaxIndividualLoss))
+            { ++R.IndividualLoss; continue; }
+            const float FD = NewA.Forecast + NewB.Forecast - OldA.Forecast - OldB.Forecast;
+            const float Gain = DA + DB + FD;
+            if (!FMath::IsFinite(Gain) || Gain <= BestGain) continue;
+            BestGain = Gain; R.A = I; R.B = J;
+            R.LegacyDelta = DA + DB; R.ForecastDelta = FD; R.Gain = Gain;
+            R.DistanceDelta = NewA.Distance + NewB.Distance - OldA.Distance - OldB.Distance;
+            R.FutureDistanceDelta = NewA.FutureDistance + NewB.FutureDistance - OldA.FutureDistance - OldB.FutureDistance;
+        }
+        if (BestGain <= FMath::Max(0.0f, MinGain))
+        {
+            R.bBelowGain = BestGain > 0.0f;
+            R.A = R.B = INDEX_NONE;
+            R.LegacyDelta = R.ForecastDelta = R.Gain = R.DistanceDelta = R.FutureDistanceDelta = 0.0f;
+        }
+        return R;
+    }
+
 }

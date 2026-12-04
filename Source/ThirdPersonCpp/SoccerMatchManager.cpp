@@ -1148,7 +1148,8 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
     const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
     const auto Report = [&](int32 TeamIndex, const FCollectiveDefenseDiagnosticsIC5& S)
     {
-        if (S.Searches == 0 && S.SpatialSearches == 0) return;
+        if (S.Searches == 0 && S.SpatialSearches == 0 && S.MarkSearches == 0 &&
+            S.MarkContextRejected == 0 && S.MarkMixed == 0 && S.MarkZonal == 0) return;
         const double N = static_cast<double>(FMath::Max(1, S.Changed));
         UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d searches=%d candidates=%d pairs=%d changed=%d swapped=%d belowGain=%d noBetter=%d insufficient=%d avgLaneDelta=%.2f avgCenterDelta=%.2f avgReadingDelta=%.2f avgGain=%.2f totalMs=%.3f maxMs=%.4f"),
             Reason, Now, TeamIndex, S.Searches, S.Candidates, S.Pairs, S.Changed, S.Swapped, S.BelowGain, S.NoBetter, S.Insufficient,
@@ -1161,6 +1162,19 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
         UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] QUALITY reason=%s time=%.2f team=%d avgLaneGapDelta=%.2f avgPressureGapDelta=%.2f avgVacancyGain=%.4f avgArrivalDelta=%.3f avgShift=%.2f avgGain=%.4f totalMs=%.3f maxMs=%.4f"),
             Reason, Now, TeamIndex, S.SpatialLaneDelta/M, S.SpatialPressureDelta/M, S.SpatialVacancyGain/M,
             S.SpatialArrivalDelta/M, S.SpatialShift/M, S.SpatialGain/M, S.SpatialMs, S.SpatialMaxMs);
+        const double K = static_cast<double>(FMath::Max(1, S.MarkChanged));
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.1] MARKS reason=%s time=%.2f team=%d searches=%d assigned=%d pairs=%d changed=%d actualHandover=%d insufficient=%d noBetter=%d belowGain=%d mixed=%d zonal=%d contextRejected=%d"),
+            Reason, Now, TeamIndex, S.MarkSearches, S.MarkAssigned, S.MarkPairs, S.MarkChanged, S.MarkActualHandover,
+            S.MarkInsufficient, S.MarkNoBetter, S.MarkBelowGain, S.MarkMixed, S.MarkZonal, S.MarkContextRejected);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.1] REJECT reason=%s time=%.2f team=%d protected=%d wrongSide=%d legacyLoss=%d individualLoss=%d"),
+            Reason, Now, TeamIndex, S.MarkProtected, S.MarkWrongSide, S.MarkLegacyLoss, S.MarkIndividualLoss);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.1] PROTECTION reason=%s time=%.2f team=%d explicitTarget=%d hold=%d center=%d press=%d otherInstruction=%d markerSub=%d targetSub=%d invalid=%d coverSafety=%d admitted=%d scored=%d"),
+            Reason, Now, TeamIndex, S.MarkProtectExplicit, S.MarkProtectHold, S.MarkProtectCenter, S.MarkProtectPress,
+            S.MarkProtectOtherInstruction, S.MarkProtectMarkerSub, S.MarkProtectTargetSub, S.MarkProtectInvalid, S.MarkProtectCover,
+            S.MarkPairs-S.MarkProtected, S.MarkPairs-S.MarkProtected-S.MarkWrongSide-S.MarkLegacyLoss-S.MarkIndividualLoss);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.1] QUALITY reason=%s time=%.2f team=%d avgLegacyDelta=%.2f avgForecastDelta=%.2f avgGain=%.2f avgDistanceDelta=%.1f avgFutureDistanceDelta=%.1f totalMs=%.3f maxMs=%.4f"),
+            Reason, Now, TeamIndex, S.MarkLegacyDelta/K, S.MarkForecastDelta/K, S.MarkGain/K,
+            S.MarkDistanceDelta/K, S.MarkFutureDistanceDelta/K, S.MarkMs, S.MarkMaxMs);
     };
     Report(0, PlayerCollectiveDefenseIC5);
     Report(1, OpponentCollectiveDefenseIC5);
@@ -15869,7 +15883,9 @@ void ASoccerMatchManager::AssignAttackDefenseRoles()
 	// coordinated one-to-one so two players do not chase the same receiver.
 	RebuildExplicitIndividualMarkingAssignmentsForTeam(
 		DefendingTeam,
-		ExcludedDefenders
+		ExcludedDefenders,
+        bJointCoverIC5 && IsValid(DefendingGoalLane) && IsValid(DefendingCoverCenter) &&
+        !IsCharacterInVisualSubstitution(DefendingGoalLane) && !IsCharacterInVisualSubstitution(DefendingCoverCenter)
 	);
 
 	TArray<const ASoccerCharacterBase*> ExplicitlyMarkedReceivers;
@@ -21398,7 +21414,8 @@ ASoccerCharacterBase* ASoccerMatchManager::GetDefensiveMarkedReceiverForCharacte
 
 void ASoccerMatchManager::RebuildExplicitIndividualMarkingAssignmentsForTeam(
 	ESoccerTeam DefendingTeam,
-	const TArray<const ASoccerAICharacter*>& ExcludedCharacters
+	const TArray<const ASoccerAICharacter*>& ExcludedCharacters,
+    bool bAllowCollectiveExchangeIC52
 )
 {
 	TMap<ASoccerAICharacter*, ASoccerCharacterBase*>& ExplicitAssignments =
@@ -21432,6 +21449,19 @@ void ASoccerMatchManager::RebuildExplicitIndividualMarkingAssignmentsForTeam(
 		bCollectiveTacticsActive
 		? GetTacticalPlanForTeamInternal(DefendingTeam).MarkingStyle
 		: ESoccerMarkingStyle::Mixed;
+
+    const bool bEnableExchangeIC52 = bEnableCollectiveMarkExchangeIC52 && bCollectiveTacticsActive;
+    const bool bLogExchangeIC52 = bEnableExchangeIC52 && bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5;
+    const bool bTryExchangeIC52 = bEnableExchangeIC52 && bAllowCollectiveExchangeIC52 &&
+        CollectiveMarkingStyle == ESoccerMarkingStyle::ManToMan;
+    auto& MarkStatsIC52 = DefendingTeam == ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
+    if (bLogExchangeIC52)
+    {
+        bCollectiveDefenseDirtyIC5 = true;
+        if (CollectiveMarkingStyle == ESoccerMarkingStyle::Zonal) ++MarkStatsIC52.MarkZonal;
+        else if (CollectiveMarkingStyle == ESoccerMarkingStyle::Mixed) ++MarkStatsIC52.MarkMixed;
+        else if (!bAllowCollectiveExchangeIC52) ++MarkStatsIC52.MarkContextRejected;
+    }
 
 	// Collective marking style is authoritative over individual requests. In a
 	// zonal scheme no defender is pulled into a fixed one-to-one assignment.
@@ -21669,6 +21699,7 @@ void ASoccerMatchManager::RebuildExplicitIndividualMarkingAssignmentsForTeam(
 	);
 
 	TSet<ASoccerAICharacter*> UsedCollectiveMarkers;
+    TArray<FAutomaticManMarkPair, TInlineAllocator<8>> SelectedPairsIC52;
 
 	for (const FAutomaticManMarkPair& Pair : AutomaticPairs)
 	{
@@ -21685,7 +21716,241 @@ void ASoccerMatchManager::RebuildExplicitIndividualMarkingAssignmentsForTeam(
 		CollectiveAssignments.Add(Pair.Marker, Pair.Target);
 		UsedCollectiveMarkers.Add(Pair.Marker);
 		UsedTargets.Add(Pair.Target);
+        if (bTryExchangeIC52) SelectedPairsIC52.Add(Pair);
 	}
+
+    // IC5.2 starts from the original greedy matching. Swapping two of its
+    // existing automatic targets preserves both the set of assigned players
+    // and the set of covered receivers, including the later dangerous-receiver
+    // reservation. No change to explicit marks, pressure or coverage.
+    if (!bTryExchangeIC52) return;
+    const double MarkStartIC52 = bLogExchangeIC52 ? FPlatformTime::Seconds() : 0.0;
+    const int32 CountIC52 = SelectedPairsIC52.Num();
+    const auto FinishIC52 = [&]()
+    {
+        if (!bLogExchangeIC52) return;
+        const double Ms = (FPlatformTime::Seconds() - MarkStartIC52)*1000.0;
+        MarkStatsIC52.MarkMs += Ms; MarkStatsIC52.MarkMaxMs = FMath::Max(MarkStatsIC52.MarkMaxMs, Ms);
+    };
+    if (bLogExchangeIC52) { ++MarkStatsIC52.MarkSearches; MarkStatsIC52.MarkAssigned += CountIC52; }
+    if (CountIC52 < 2)
+    {
+        if (bLogExchangeIC52) ++MarkStatsIC52.MarkInsufficient;
+        FinishIC52(); return;
+    }
+    const FVector GoalIC52 = GetOwnGoalReferenceLocation(DefendingTeam);
+    FVector AttackIC52 = GetOpponentGoalReferenceLocation(DefendingTeam) - GoalIC52;
+    AttackIC52.Z = 0.0f;
+    const float FieldLengthIC52 = AttackIC52.Size();
+    const FVector RightIC52 = GetFieldRightDirectionForTeam(DefendingTeam);
+    if (FieldLengthIC52 <= 1.0f || RightIC52.IsNearlyZero() || AttackIC52.ContainsNaN() || RightIC52.ContainsNaN())
+    {
+        if (bLogExchangeIC52) ++MarkStatsIC52.MarkNoBetter;
+        FinishIC52(); return;
+    }
+    AttackIC52 /= FieldLengthIC52;
+    const float LSIC52 = FMath::Max(KINDA_SMALL_NUMBER, SoccerFieldDimensions::GetAuthoredLengthScale());
+    const float WSIC52 = FMath::Max(KINDA_SMALL_NUMBER, SoccerFieldDimensions::GetAuthoredWidthScale());
+    using namespace SoccerCollectiveShared;
+    const auto PointIC52 = [&](const FVector& P)
+    {
+        const FVector D = P - GoalIC52;
+        return FPointIC3(FVector::DotProduct(D, AttackIC52)/LSIC52, FVector::DotProduct(D, RightIC52)/WSIC52);
+    };
+    const auto FutureIC52 = [&](const FPointIC3& P, const FVector& V)
+    {
+        return PredictMarkPositionIC52(P, FPointIC3(FVector::DotProduct(V, AttackIC52)/LSIC52, FVector::DotProduct(V, RightIC52)/WSIC52));
+    };
+    // Ordered, mutually exclusive reasons for protection. Do not confuse a
+    // tactical preference for automatic marking with a fixed slot commitment.
+    enum class EMarkProtectionIC521
+    {
+        None, ExplicitTarget, Hold, Center, Press, OtherInstruction,
+        MarkerSub, TargetSub, Invalid, CoverSafety
+    };
+    struct FMarkSnapshotIC52
+    {
+        FPointIC3 Marker, Target, MarkerFuture, TargetFuture;
+        float Reading = 0.5f;
+        EMarkProtectionIC521 MarkerProtection = EMarkProtectionIC521::None;
+        EMarkProtectionIC521 TargetProtection = EMarkProtectionIC521::None;
+        bool bCoverInstruction = false;
+    };
+    TArray<FMarkSnapshotIC52, TInlineAllocator<8>> SnapshotsIC52;
+    for (const FAutomaticManMarkPair& Pair : SelectedPairsIC52)
+    {
+        FMarkSnapshotIC52 S;
+        const FVector MarkerLocation = Pair.Marker->GetActorLocation(), TargetLocation = Pair.Target->GetActorLocation();
+        const FVector MarkerVelocity = Pair.Marker->GetVelocity(), TargetVelocity = Pair.Target->GetVelocity();
+        FSoccerSlotTacticalInstruction Instruction;
+        if (TryGetOpenPlayIndividualInstructionForCharacter(Pair.Marker, Instruction))
+        {
+            if (!Instruction.MarkingTargetSlotId.IsNone())
+            {
+                // Protect even an unresolved or temporarily unavailable slot.
+                S.MarkerProtection = EMarkProtectionIC521::ExplicitTarget;
+            }
+            else
+            {
+                switch (Instruction.DefensiveInstruction)
+                {
+                case ESoccerIndividualDefensiveInstruction::Balanced:
+                    break;
+                case ESoccerIndividualDefensiveInstruction::MarkTightly:
+                    if (!bEnableCollectiveMarkInstructionCompatibilityIC521)
+                        S.MarkerProtection = EMarkProtectionIC521::OtherInstruction;
+                    break;
+                case ESoccerIndividualDefensiveInstruction::Cover:
+                    if (bEnableCollectiveMarkInstructionCompatibilityIC521)
+                        S.bCoverInstruction = true;
+                    else
+                        S.MarkerProtection = EMarkProtectionIC521::OtherInstruction;
+                    break;
+                case ESoccerIndividualDefensiveInstruction::HoldPosition:
+                    S.MarkerProtection = EMarkProtectionIC521::Hold; break;
+                case ESoccerIndividualDefensiveInstruction::ProtectCenter:
+                    S.MarkerProtection = EMarkProtectionIC521::Center; break;
+                case ESoccerIndividualDefensiveInstruction::PressBall:
+                    S.MarkerProtection = EMarkProtectionIC521::Press; break;
+                default:
+                    S.MarkerProtection = EMarkProtectionIC521::OtherInstruction; break;
+                }
+            }
+        }
+        if (S.MarkerProtection == EMarkProtectionIC521::None)
+        {
+            if (IsCharacterInVisualSubstitution(Pair.Marker))
+                S.MarkerProtection = EMarkProtectionIC521::MarkerSub;
+            else if (MarkerLocation.ContainsNaN() || MarkerVelocity.ContainsNaN())
+                S.MarkerProtection = EMarkProtectionIC521::Invalid;
+        }
+        const auto* TargetAI = Cast<ASoccerAICharacter>(Pair.Target);
+        if (IsValid(TargetAI) && IsCharacterInVisualSubstitution(TargetAI))
+            S.TargetProtection = EMarkProtectionIC521::TargetSub;
+        else if (TargetLocation.ContainsNaN() || TargetVelocity.ContainsNaN())
+            S.TargetProtection = EMarkProtectionIC521::Invalid;
+        S.Marker = PointIC52(MarkerLocation); S.Target = PointIC52(TargetLocation);
+        S.MarkerFuture = FutureIC52(S.Marker, MarkerVelocity); S.TargetFuture = FutureIC52(S.Target, TargetVelocity);
+        if (Pair.Marker->HasPlayerProfile()) S.Reading = 0.45f*UnitIC3(Pair.Marker->GetPlayerProfileDefensivePositioningAlpha()) +
+            0.35f*UnitIC3(Pair.Marker->GetPlayerProfileAnticipationAlpha()) + 0.20f*UnitIC3(Pair.Marker->GetPlayerProfileDecisionMakingAlpha());
+        SnapshotsIC52.Add(S);
+    }
+    TArray<FMarkPairValueIC52, TInlineAllocator<64>> ValuesIC52;
+    ValuesIC52.SetNum(CountIC52*CountIC52);
+    TArray<EMarkProtectionIC521, TInlineAllocator<64>> ProtectionIC521;
+    // An absent matrix entry is invalid, never a usable exchange.
+    for (int32 K = 0; K < CountIC52*CountIC52; ++K)
+        ProtectionIC521.Add(EMarkProtectionIC521::Invalid);
+    const auto FirstProtectionIC521 = [](EMarkProtectionIC521 A, EMarkProtectionIC521 B)
+    {
+        if (A == EMarkProtectionIC521::None) return B;
+        if (B == EMarkProtectionIC521::None) return A;
+        return static_cast<int32>(A) < static_cast<int32>(B) ? A : B;
+    };
+    // Use the already-computed legacy scores, INCLUDING the previous marking
+    // continuity bonus. No second score pass or pathfinding requests.
+    for (const FAutomaticManMarkPair& Pair : AutomaticPairs)
+    {
+        int32 I = INDEX_NONE, J = INDEX_NONE;
+        for (int32 K = 0; K < CountIC52; ++K)
+        {
+            if (SelectedPairsIC52[K].Marker == Pair.Marker) I = K;
+            if (SelectedPairsIC52[K].Target == Pair.Target) J = K;
+        }
+        if (I < 0 || J < 0) continue;
+        const auto& A = SnapshotsIC52[I]; const auto& B = SnapshotsIC52[J];
+        const int32 K = I*CountIC52+J;
+        auto& Protection = ProtectionIC521[K];
+        Protection = FirstProtectionIC521(A.MarkerProtection, B.TargetProtection);
+        ValuesIC52[K] = BuildMarkPairValueIC52(Pair.Score, Protection == EMarkProtectionIC521::None,
+            A.Marker, B.Target, A.MarkerFuture, B.TargetFuture, LSIC52, WSIC52, FieldLengthIC52/LSIC52,
+            DefensiveMarkerDistanceWeight, A.Reading);
+        if (!ValuesIC52[K].bUsable && Protection == EMarkProtectionIC521::None)
+            Protection = EMarkProtectionIC521::Invalid;
+    }
+    // Cover is already an automatic marker here, not the reserved center
+    // cover. Only allow a new target on the goal side now AND in the forecast,
+    // without increasing the predicted marking distance. Diagonal untouched.
+    for (int32 I = 0; I < CountIC52; ++I)
+    {
+        if (!SnapshotsIC52[I].bCoverInstruction || !ValuesIC52[I*CountIC52+I].bUsable) continue;
+        const auto& Old = ValuesIC52[I*CountIC52+I];
+        for (int32 J = 0; J < CountIC52; ++J)
+        {
+            if (I == J) continue;
+            const int32 K = I*CountIC52+J;
+            auto& New = ValuesIC52[K];
+            if (New.bUsable && (!New.bGoalSide || !New.bFutureGoalSide || New.FutureDistance > Old.FutureDistance))
+            {
+                New.bUsable = false;
+                ProtectionIC521[K] = EMarkProtectionIC521::CoverSafety;
+            }
+        }
+    }
+    const FMarkExchangeIC52 Exchange = SelectMarkExchangeIC52(ValuesIC52.GetData(), CountIC52,
+        CollectiveMarkExchangeMinGainIC52, CollectiveMarkExchangeMaxIndividualLossIC52);
+    if (bLogExchangeIC52)
+    {
+        MarkStatsIC52.MarkPairs += Exchange.Pairs; MarkStatsIC52.MarkProtected += Exchange.Protected;
+        MarkStatsIC52.MarkWrongSide += Exchange.WrongSide; MarkStatsIC52.MarkLegacyLoss += Exchange.LegacyLoss;
+        MarkStatsIC52.MarkIndividualLoss += Exchange.IndividualLoss;
+        // Classify the exact same four cells that the shared selector checks.
+        // A pair may have several reasons; count only the first by priority.
+        for (int32 I = 0; I < CountIC52; ++I)
+        for (int32 J = I+1; J < CountIC52; ++J)
+        {
+            const auto Reason = FirstProtectionIC521(
+                FirstProtectionIC521(ProtectionIC521[I*CountIC52+I], ProtectionIC521[J*CountIC52+J]),
+                FirstProtectionIC521(ProtectionIC521[I*CountIC52+J], ProtectionIC521[J*CountIC52+I]));
+            switch (Reason)
+            {
+            case EMarkProtectionIC521::ExplicitTarget: ++MarkStatsIC52.MarkProtectExplicit; break;
+            case EMarkProtectionIC521::Hold: ++MarkStatsIC52.MarkProtectHold; break;
+            case EMarkProtectionIC521::Center: ++MarkStatsIC52.MarkProtectCenter; break;
+            case EMarkProtectionIC521::Press: ++MarkStatsIC52.MarkProtectPress; break;
+            case EMarkProtectionIC521::OtherInstruction: ++MarkStatsIC52.MarkProtectOtherInstruction; break;
+            case EMarkProtectionIC521::MarkerSub: ++MarkStatsIC52.MarkProtectMarkerSub; break;
+            case EMarkProtectionIC521::TargetSub: ++MarkStatsIC52.MarkProtectTargetSub; break;
+            case EMarkProtectionIC521::Invalid: ++MarkStatsIC52.MarkProtectInvalid; break;
+            case EMarkProtectionIC521::CoverSafety: ++MarkStatsIC52.MarkProtectCover; break;
+            default: break;
+            }
+        }
+    }
+    if (Exchange.A < 0 || Exchange.B < 0)
+    {
+        if (bLogExchangeIC52)
+        {
+            if (Exchange.bBelowGain) ++MarkStatsIC52.MarkBelowGain;
+            else ++MarkStatsIC52.MarkNoBetter;
+        }
+        FinishIC52(); return;
+    }
+    const auto& A = SelectedPairsIC52[Exchange.A]; const auto& B = SelectedPairsIC52[Exchange.B];
+    // Replace existing map entries. UsedTargets and UsedCollectiveMarkers are
+    // unchanged, and the caller sees exactly the same exclusions as before.
+    CollectiveAssignments.Add(A.Marker, B.Target);
+    CollectiveAssignments.Add(B.Marker, A.Target);
+    if (bLogExchangeIC52)
+    {
+        const bool bHandover = PreviousCollectiveAssignments.FindRef(A.Marker) == A.Target &&
+            PreviousCollectiveAssignments.FindRef(B.Marker) == B.Target;
+        ++MarkStatsIC52.MarkChanged;
+        if (bHandover) ++MarkStatsIC52.MarkActualHandover;
+        MarkStatsIC52.MarkLegacyDelta += Exchange.LegacyDelta; MarkStatsIC52.MarkForecastDelta += Exchange.ForecastDelta;
+        MarkStatsIC52.MarkGain += Exchange.Gain; MarkStatsIC52.MarkDistanceDelta += Exchange.DistanceDelta;
+        MarkStatsIC52.MarkFutureDistanceDelta += Exchange.FutureDistanceDelta;
+        FinishIC52();
+        const float Now = World->GetTimeSeconds();
+        if (Now - MarkStatsIC52.LastMarkLog >= 0.75f)
+        {
+            MarkStatsIC52.LastMarkLog = Now;
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.1] EXCHANGE time=%.3f team=%d markerA=%s oldA=%s newA=%s markerB=%s oldB=%s newB=%s legacyDelta=%.2f forecastDelta=%.2f gain=%.2f distanceDelta=%.1f futureDistanceDelta=%.1f handover=%d"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *A.Marker->GetName(), *A.Target->GetName(), *B.Target->GetName(),
+                *B.Marker->GetName(), *B.Target->GetName(), *A.Target->GetName(), Exchange.LegacyDelta, Exchange.ForecastDelta,
+                Exchange.Gain, Exchange.DistanceDelta, Exchange.FutureDistanceDelta, bHandover ? 1 : 0);
+        }
+    }
 }
 
 void ASoccerMatchManager::SetSlotTacticalInstructionForTeam(

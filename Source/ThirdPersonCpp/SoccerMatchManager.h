@@ -61,6 +61,18 @@ struct FCollectiveDefenseDiagnosticsIC5
     double SpatialArrivalDelta = 0.0, SpatialShift = 0.0, SpatialGain = 0.0;
     double SpatialMs = 0.0, SpatialMaxMs = 0.0;
     float LastSpatialLog = -1000.0f;
+    // IC5.2 counts rebuild requests, not individual match plays.
+    int32 MarkSearches = 0, MarkContextRejected = 0, MarkMixed = 0, MarkZonal = 0;
+    int32 MarkAssigned = 0, MarkPairs = 0, MarkChanged = 0, MarkInsufficient = 0, MarkNoBetter = 0, MarkBelowGain = 0;
+    int32 MarkProtected = 0, MarkWrongSide = 0, MarkLegacyLoss = 0, MarkIndividualLoss = 0;
+    // IC5.2.1: mutually exclusive first protection reasons per exchange.
+    int32 MarkProtectExplicit = 0, MarkProtectHold = 0, MarkProtectCenter = 0, MarkProtectPress = 0;
+    int32 MarkProtectOtherInstruction = 0, MarkProtectMarkerSub = 0, MarkProtectTargetSub = 0;
+    int32 MarkProtectInvalid = 0, MarkProtectCover = 0;
+    int32 MarkActualHandover = 0;
+    double MarkLegacyDelta = 0.0, MarkForecastDelta = 0.0, MarkGain = 0.0;
+    double MarkDistanceDelta = 0.0, MarkFutureDistanceDelta = 0.0, MarkMs = 0.0, MarkMaxMs = 0.0;
+    float LastMarkLog = -1000.0f;
 };
 
 struct FCollectiveTriangleDiagnosticsIC31
@@ -1790,7 +1802,8 @@ bool IsPenaltyMatchStateActive() const;
 
 	void RebuildExplicitIndividualMarkingAssignmentsForTeam(
 		ESoccerTeam DefendingTeam,
-		const TArray<const ASoccerAICharacter*>& ExcludedCharacters
+		const TArray<const ASoccerAICharacter*>& ExcludedCharacters,
+        bool bAllowCollectiveExchangeIC52
 	);
 
 	ASoccerCharacterBase* ResolveRequestedIndividualMarkingTarget(
@@ -4313,6 +4326,19 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.1", meta = (ClampMin = "0.0", ClampMax = "400.0"))
     float CollectiveCoverMaxLateralShiftIC51 = 280.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.2")
+    bool bEnableCollectiveMarkExchangeIC52 = true;
+
+    // False restores the IC5.2 instruction filter; explicit targets stay protected.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.2")
+    bool bEnableCollectiveMarkInstructionCompatibilityIC521 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.2", meta = (ClampMin = "0.0"))
+    float CollectiveMarkExchangeMinGainIC52 = 80.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.2", meta = (ClampMin = "0.0"))
+    float CollectiveMarkExchangeMaxIndividualLossIC52 = 350.0f;
 
     mutable FCollectiveDefenseDiagnosticsIC5 PlayerCollectiveDefenseIC5;
     mutable FCollectiveDefenseDiagnosticsIC5 OpponentCollectiveDefenseIC5;
