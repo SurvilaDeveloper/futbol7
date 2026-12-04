@@ -610,4 +610,72 @@ namespace SoccerCollectiveShared
         return R;
     }
 
+    // IC5.3: tactical lane screening, not a pass/ball interception predictor.
+    // Both snapshots use observed motion only. Other defenders' coverage is
+    // combined by max, so covering an already screened lane adds little.
+    struct FPassLaneIC53
+    {
+        FPointIC3 Start, End, FutureStart, FutureEnd;
+        float Weight = 0.0f, Other = 0.0f, FutureOther = 0.0f;
+    };
+    inline float PassLaneWeightIC53(const FPointIC3& Source, const FPointIC3& Receiver,
+        float Depth, float LengthScale, float WidthScale, float MinPass, float MaxPass)
+    {
+        const FPointIC3 D = Receiver - Source;
+        if (Depth <= 1.0f || D.X >= -150.0f || Receiver.X < 0.0f || Receiver.X > Depth) return 0.0f;
+        const float Range = PassRangeQualityIC3(FPointIC3(D.X*LengthScale, D.Y*WidthScale).Size(), MinPass, MaxPass);
+        return Range * (0.5f + 0.5f*UnitIC3(1.0f - Receiver.X/Depth)) * UnitIC3(-D.X/600.0f);
+    }
+    inline float OtherLaneCoverIC53(const FPointIC3& Start, const FPointIC3& End,
+        const FPointIC3& Defender, float Radius, float ReceiverRadius)
+    {
+        return FMath::Max(LaneThreatIC3(Start, End, Defender, Radius),
+            0.60f * ReceiverPressureIC3(End, Defender, ReceiverRadius));
+    }
+    struct FPassLaneValueIC53
+    {
+        float Delta = 0.0f, CurrentDelta = 0.0f, FutureDelta = 0.0f, MaxLoss = 0.0f;
+        int32 BestLane = INDEX_NONE;
+        bool bSafe = false;
+    };
+    inline FPassLaneValueIC53 EvaluatePassLanesIC53(const FPassLaneIC53* Lanes, int32 Count,
+        const FPointIC3& Base, const FPointIC3& Candidate, float Radius, float Reading)
+    {
+        FPassLaneValueIC53 R;
+        float Weight = 0.0f, Best = 0.0f;
+        const float ForecastWeight = 0.15f + 0.25f*UnitIC3(Reading);
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const auto& L = Lanes[I];
+            if (L.Weight <= 0.0f) continue;
+            const float Current = FMath::Max(L.Other, LaneThreatIC3(L.Start, L.End, Candidate, Radius)) -
+                FMath::Max(L.Other, LaneThreatIC3(L.Start, L.End, Base, Radius));
+            const float Future = FMath::Max(L.FutureOther, LaneThreatIC3(L.FutureStart, L.FutureEnd, Candidate, Radius)) -
+                FMath::Max(L.FutureOther, LaneThreatIC3(L.FutureStart, L.FutureEnd, Base, Radius));
+            R.MaxLoss = FMath::Max(R.MaxLoss, FMath::Max(-Current, -Future));
+            const float Gain = L.Weight*((1.0f-ForecastWeight)*Current + ForecastWeight*Future);
+            if (Gain > Best) { Best = Gain; R.BestLane = I; }
+            R.CurrentDelta += L.Weight*Current; R.FutureDelta += L.Weight*Future;
+            R.Delta += Gain; Weight += L.Weight;
+        }
+        // No appreciable loss of a previously screened line in either snapshot.
+        if (Weight <= KINDA_SMALL_NUMBER) return R;
+        R.Delta /= Weight; R.CurrentDelta /= Weight; R.FutureDelta /= Weight;
+        R.bSafe = R.MaxLoss <= 0.10f && R.CurrentDelta >= -0.001f && R.Delta > 0.0f;
+        return R;
+    }
+    inline bool PreserveCoverGapIC53(const FPointIC3& Base, const FPointIC3& Candidate,
+        const FPointIC3& Mate, float Separation)
+    {
+        return (Candidate-Mate).Size()+1.0f >= FMath::Min(Separation, (Base-Mate).Size());
+    }
+    inline float PassLaneGainIC53(const FPassLaneValueIC53& Value, float Reading,
+        float Shift, float Reach, float Arrival, float BaseArrival)
+    {
+        if (!Value.bSafe || !FMath::IsFinite(Arrival) || !FMath::IsFinite(BaseArrival) ||
+            Arrival > 3.0f || Arrival > BaseArrival+0.35f || Reach <= 0.0f) return 0.0f;
+        return Value.Delta*(0.35f+0.65f*UnitIC3(Reading)) -
+            0.025f*Shift/Reach - 0.20f*FMath::Max(0.0f, Arrival-BaseArrival);
+    }
+
 }

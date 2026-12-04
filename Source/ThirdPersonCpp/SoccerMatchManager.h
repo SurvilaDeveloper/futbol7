@@ -73,6 +73,15 @@ struct FCollectiveDefenseDiagnosticsIC5
     double MarkLegacyDelta = 0.0, MarkForecastDelta = 0.0, MarkGain = 0.0;
     double MarkDistanceDelta = 0.0, MarkFutureDistanceDelta = 0.0, MarkMs = 0.0, MarkMaxMs = 0.0;
     float LastMarkLog = -1000.0f;
+    // IC5.3: cumulative target requests, not unique plays or interceptions.
+    int32 PassLaneSearches = 0, PassLaneNoReceivers = 0, PassLaneReceivers = 0;
+    int32 PassLaneCandidates = 0, PassLaneChanged = 0, PassLaneNoGain = 0;
+    int32 PassLaneUnsafe = 0, PassLaneLate = 0, PassLaneNoBenefit = 0, PassLaneNavRejected = 0;
+    int32 PassLaneHumanClaim = 0;
+    double PassLaneDelta = 0.0, PassLaneCurrentDelta = 0.0, PassLaneFutureDelta = 0.0;
+    double PassLaneShift = 0.0, PassLaneArrivalDelta = 0.0, PassLaneGain = 0.0;
+    double PassLaneMs = 0.0, PassLaneMaxMs = 0.0;
+    float LastPassLaneLog = -1000.0f;
 };
 
 struct FCollectiveTriangleDiagnosticsIC31
@@ -2485,6 +2494,8 @@ bool IsPenaltyMatchStateActive() const;
         const ASoccerAICharacter* Pressure, FVector& Threat) const;
     FVector AdjustCollectiveCenterCoverLocationIC51(const ASoccerAICharacter* Cover,
         const FVector& BaseLocation) const;
+    FVector AdjustCollectivePassLaneLocationIC53(const ASoccerAICharacter* Cover,
+        const FVector& AnchorLocation, const FVector& BaseLocation) const;
     // The current pressure reservation is never changed by IC5.
     bool TryAssignCollectiveDefensiveCoverIC5(ESoccerTeam DefendingTeam,
         ASoccerAICharacter* Pressure, ASoccerAICharacter*& OutLane, ASoccerAICharacter*& OutCenter);
@@ -4344,6 +4355,19 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.2", meta = (ClampMin = "0.0"))
     float CollectiveMarkExchangeMaxIndividualLossIC52 = 350.0f;
+
+    // IC5.3 refines only the central cover target, after IC5.1. False restores IC5.2.2.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.3")
+    bool bEnableCollectivePassLaneScreenIC53 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.3", meta = (ClampMin = "0.0", ClampMax = "400.0"))
+    float CollectivePassLaneMaxShiftIC53 = 280.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.3", meta = (ClampMin = "150.0", ClampMax = "500.0"))
+    float CollectivePassLaneRadiusIC53 = 340.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.3", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float CollectivePassLaneMinGainIC53 = 0.025f;
 
     mutable FCollectiveDefenseDiagnosticsIC5 PlayerCollectiveDefenseIC5;
     mutable FCollectiveDefenseDiagnosticsIC5 OpponentCollectiveDefenseIC5;
