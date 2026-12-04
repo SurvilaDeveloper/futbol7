@@ -46,6 +46,17 @@ struct FAttackSpaceBreakdownIC44
     bool bBlocked = false;
 };
 
+// IC5.4.1: stack-local, observational result of the existing raw selector.
+// A probe must never publish a move, reserve a role or modify live counters.
+struct FVacancyProbeIC541
+{
+    const TCHAR* Stage = TEXT("context");
+    int32 Candidates = 0, Scored = 0;
+    bool bRawAccepted = false, bHasScore = false;
+    float BestScore = 0.0f;
+    float Threat = 0.0f, Other = 0.0f, HomeThreat = 0.0f, OtherHome = 0.0f;
+};
+
 // IC5 diagnostics are independent of the offensive diagnostic switches.
 struct FCollectiveDefenseDiagnosticsIC5
 {
@@ -82,6 +93,27 @@ struct FCollectiveDefenseDiagnosticsIC5
     double PassLaneShift = 0.0, PassLaneArrivalDelta = 0.0, PassLaneGain = 0.0;
     double PassLaneMs = 0.0, PassLaneMaxMs = 0.0;
     float LastPassLaneLog = -1000.0f;
+    // IC5.4 counts target requests, not unique departures or completed movements.
+    int32 VacancySearches = 0, VacancyNoDeparture = 0, VacancyOtherPlayer = 0, VacancyNoNeed = 0;
+    int32 VacancySignals = 0, VacancyCandidates = 0, VacancyChanged = 0, VacancyNoGain = 0;
+    int32 VacancyUnsafe = 0, VacancyLate = 0, VacancyNoBenefit = 0, VacancyNavRejected = 0, VacancyHumanClaim = 0;
+    double VacancyDelta = 0.0, VacancyHomeLoss = 0.0, VacancyGain = 0.0, VacancyShift = 0.0;
+    double VacancyArrivalDelta = 0.0, VacancyDeparture = 0.0, VacancyThreat = 0.0, VacancyMs = 0.0, VacancyMaxMs = 0.0;
+    float LastVacancyLog = -1000.0f;
+    // IC5.4.1: first-failure counters and bounded raw shadow comparisons.
+    int32 VacancyDiagSearches = 0, VacancyDiagValidDeparture = 0, VacancyDiagInvalidAnchor = 0;
+    int32 VacancyDiagRadius = 0, VacancyDiagDepth = 0, VacancyDiagGap = 0, VacancyDiagReturn = 0;
+    int32 VacancyDiagNotCloser = 0, VacancyDiagAway = 0, VacancyDiagWeak = 0;
+    double VacancyDiagGapSum = 0.0, VacancyDiagFutureGapSum = 0.0, VacancyDiagDepthSum = 0.0;
+    int32 VacancyDiagNoCompensator = 0, VacancyDiagOtherChosen = 0, VacancyDiagElections = 0;
+    int32 VacancyDiagEligible = 0, VacancyDiagRanked = 0, VacancyDiagRankNear = 0, VacancyDiagRankFar = 0, VacancyDiagHomeInvalid = 0;
+    int32 VacancyDiagAnchor = 0, VacancyDiagThreat = 0, VacancyDiagCovered = 0, VacancyDiagBaseNear = 0;
+    int32 VacancyDiagValueInvalid = 0, VacancyDiagNoDelta = 0, VacancyDiagHomeLoss = 0, VacancyDiagBelowGain = 0;
+    int32 VacancyDiagScored = 0, VacancyDiagDepartureSamples = 0, VacancyDiagElectionSamples = 0, VacancyDiagActualSamples = 0;
+    int32 VacancyDiagShadowPlayers = 0, VacancyDiagShadowComparable = 0, VacancyDiagShadowNominalAccepted = 0;
+    int32 VacancyDiagShadowAlternativeAccepted = 0, VacancyDiagShadowRescued = 0, VacancyDiagShadowBetter = 0;
+    double VacancyDiagShadowMs = 0.0, VacancyDiagShadowMaxMs = 0.0;
+    float LastVacancyDiagDeparture = -1000.0f, LastVacancyDiagElection = -1000.0f, LastVacancyDiagActual = -1000.0f;
 };
 
 struct FCollectiveTriangleDiagnosticsIC31
@@ -1893,7 +1925,8 @@ bool IsPenaltyMatchStateActive() const;
 
 	FVector BuildDynamicTeamShapeLocationRaw(
 		ESoccerTeam Team,
-		const ASoccerAICharacter* SoccerAICharacter
+		const ASoccerAICharacter* SoccerAICharacter,
+        bool bProjectToNav = true
 	) const;
 
 	void BeginLiveTacticalShapeTransitionForTeam(ESoccerTeam Team);
@@ -2496,6 +2529,8 @@ bool IsPenaltyMatchStateActive() const;
         const FVector& BaseLocation) const;
     FVector AdjustCollectivePassLaneLocationIC53(const ASoccerAICharacter* Cover,
         const FVector& AnchorLocation, const FVector& BaseLocation) const;
+    FVector AdjustCollectiveVacatedSpaceIC54(const ASoccerAICharacter* Player,
+        const FVector& BaseLocation, FVacancyProbeIC541* Probe = nullptr) const;
     // The current pressure reservation is never changed by IC5.
     bool TryAssignCollectiveDefensiveCoverIC5(ESoccerTeam DefendingTeam,
         ASoccerAICharacter* Pressure, ASoccerAICharacter*& OutLane, ASoccerAICharacter*& OutCenter);
@@ -4368,6 +4403,26 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.3", meta = (ClampMin = "0.0", ClampMax = "1.0"))
     float CollectivePassLaneMinGainIC53 = 0.025f;
+
+    // IC5.4: limited compensation by a free compact-shape defender/midfielder.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.4")
+    bool bEnableCollectiveVacatedSpaceIC54 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.4", meta = (ClampMin = "0.0", ClampMax = "600.0"))
+    float CollectiveVacatedSpaceMaxShiftIC54 = 400.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.4", meta = (ClampMin = "350.0", ClampMax = "1000.0"))
+    float CollectiveVacatedSpaceRadiusIC54 = 650.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.4", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float CollectiveVacatedSpaceMinGainIC54 = 0.025f;
+
+    // Pure diagnostics, no change to the IC5.4 target selection.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.4|Diagnostics")
+    bool bLogCollectiveVacancyIC541 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.4|Diagnostics", meta = (ClampMin = "0", ClampMax = "64"))
+    int32 CollectiveVacancyMaxSamplesIC541 = 24;
 
     mutable FCollectiveDefenseDiagnosticsIC5 PlayerCollectiveDefenseIC5;
     mutable FCollectiveDefenseDiagnosticsIC5 OpponentCollectiveDefenseIC5;

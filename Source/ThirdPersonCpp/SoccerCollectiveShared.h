@@ -678,4 +678,42 @@ namespace SoccerCollectiveShared
             0.025f*Shift/Reach - 0.20f*FMath::Max(0.0f, Arrival-BaseArrival);
     }
 
+    // IC5.4: coverage of a nominal defensive slot vacated by the presser.
+    // Coverage is a geometric quality, not a probability of a ball recovery.
+    inline float ZoneCoverIC54(const FPointIC3& Zone, const FPointIC3& P, float Radius)
+    {
+        return Radius > KINDA_SMALL_NUMBER ? UnitIC3(1.0f-(P-Zone).Size()/Radius) : 0.0f;
+    }
+    inline float VacatedDepartureIC54(const FPointIC3& Zone, const FPointIC3& Now,
+        const FPointIC3& Next, const FPointIC3& Threat, float Radius)
+    {
+        const float Gap = (Now-Zone).Size(), FutureGap = (Next-Zone).Size();
+        if (Radius <= 1.0f || Zone.X+250.0f > Threat.X || Gap < 0.65f*Radius ||
+            FutureGap+25.0f < Gap || (Now-Threat).Size() >= (Zone-Threat).Size() ||
+            (Next-Threat).Size() > (Now-Threat).Size()+25.0f) return 0.0f;
+        return UnitIC3((FMath::Min(Gap,FutureGap)-0.65f*Radius)/(0.65f*Radius));
+    }
+    struct FVacatedSpaceValueIC54
+    {
+        float Delta = 0.0f, HomeLoss = 0.0f, Gain = 0.0f;
+        bool bSafe = false;
+    };
+    inline FVacatedSpaceValueIC54 EvaluateVacatedSpaceIC54(const FPointIC3& Base, const FPointIC3& Candidate,
+        const FPointIC3& Zone, float Radius, float Reach, float Departure, float Threat, float HomeThreat,
+        float Other, float OtherHome, float Reading, float Arrival, float BaseArrival)
+    {
+        FVacatedSpaceValueIC54 R;
+        const float Shift = (Candidate-Base).Size();
+        if (Radius <= 1.0f || Reach <= 0.0f || Shift < 60.0f || Shift > Reach+1.0f ||
+            !FMath::IsFinite(Arrival) || !FMath::IsFinite(BaseArrival) || Arrival > 3.0f || Arrival > BaseArrival+0.35f) return R;
+        R.Delta = FMath::Max(UnitIC3(Other), ZoneCoverIC54(Zone,Candidate,Radius)) -
+                  FMath::Max(UnitIC3(Other), ZoneCoverIC54(Zone,Base,Radius));
+        R.HomeLoss = UnitIC3(HomeThreat)*(1.0f-FMath::Max(UnitIC3(OtherHome), ZoneCoverIC54(Base,Candidate,Radius)));
+        if (R.Delta <= 0.0f || R.HomeLoss > 0.15f) return R;
+        R.Gain = R.Delta*UnitIC3(Departure)*UnitIC3(Threat)*(0.35f+0.65f*UnitIC3(Reading)) -
+            R.HomeLoss - 0.035f*Shift/Reach - 0.20f*FMath::Max(0.0f,Arrival-BaseArrival);
+        R.bSafe = true;
+        return R;
+    }
+
 }
