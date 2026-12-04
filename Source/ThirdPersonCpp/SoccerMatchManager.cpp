@@ -1163,16 +1163,16 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
             Reason, Now, TeamIndex, S.SpatialLaneDelta/M, S.SpatialPressureDelta/M, S.SpatialVacancyGain/M,
             S.SpatialArrivalDelta/M, S.SpatialShift/M, S.SpatialGain/M, S.SpatialMs, S.SpatialMaxMs);
         const double K = static_cast<double>(FMath::Max(1, S.MarkChanged));
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.1] MARKS reason=%s time=%.2f team=%d searches=%d assigned=%d pairs=%d changed=%d actualHandover=%d insufficient=%d noBetter=%d belowGain=%d mixed=%d zonal=%d contextRejected=%d"),
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] MARKS reason=%s time=%.2f team=%d searches=%d assigned=%d pairs=%d changed=%d actualHandover=%d insufficient=%d noBetter=%d belowGain=%d mixed=%d zonal=%d contextRejected=%d"),
             Reason, Now, TeamIndex, S.MarkSearches, S.MarkAssigned, S.MarkPairs, S.MarkChanged, S.MarkActualHandover,
             S.MarkInsufficient, S.MarkNoBetter, S.MarkBelowGain, S.MarkMixed, S.MarkZonal, S.MarkContextRejected);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.1] REJECT reason=%s time=%.2f team=%d protected=%d wrongSide=%d legacyLoss=%d individualLoss=%d"),
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] REJECT reason=%s time=%.2f team=%d protected=%d wrongSide=%d legacyLoss=%d individualLoss=%d"),
             Reason, Now, TeamIndex, S.MarkProtected, S.MarkWrongSide, S.MarkLegacyLoss, S.MarkIndividualLoss);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.1] PROTECTION reason=%s time=%.2f team=%d explicitTarget=%d hold=%d center=%d press=%d otherInstruction=%d markerSub=%d targetSub=%d invalid=%d coverSafety=%d admitted=%d scored=%d"),
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] PROTECTION reason=%s time=%.2f team=%d explicitTarget=%d hold=%d center=%d press=%d otherInstruction=%d markerSub=%d targetSub=%d invalid=%d coverSafety=%d admitted=%d scored=%d"),
             Reason, Now, TeamIndex, S.MarkProtectExplicit, S.MarkProtectHold, S.MarkProtectCenter, S.MarkProtectPress,
             S.MarkProtectOtherInstruction, S.MarkProtectMarkerSub, S.MarkProtectTargetSub, S.MarkProtectInvalid, S.MarkProtectCover,
             S.MarkPairs-S.MarkProtected, S.MarkPairs-S.MarkProtected-S.MarkWrongSide-S.MarkLegacyLoss-S.MarkIndividualLoss);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.1] QUALITY reason=%s time=%.2f team=%d avgLegacyDelta=%.2f avgForecastDelta=%.2f avgGain=%.2f avgDistanceDelta=%.1f avgFutureDistanceDelta=%.1f totalMs=%.3f maxMs=%.4f"),
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] QUALITY reason=%s time=%.2f team=%d avgLegacyDelta=%.2f avgForecastDelta=%.2f avgGain=%.2f avgDistanceDelta=%.1f avgFutureDistanceDelta=%.1f totalMs=%.3f maxMs=%.4f"),
             Reason, Now, TeamIndex, S.MarkLegacyDelta/K, S.MarkForecastDelta/K, S.MarkGain/K,
             S.MarkDistanceDelta/K, S.MarkFutureDistanceDelta/K, S.MarkMs, S.MarkMaxMs);
     };
@@ -21811,7 +21811,16 @@ void ASoccerMatchManager::RebuildExplicitIndividualMarkingAssignmentsForTeam(
                 case ESoccerIndividualDefensiveInstruction::ProtectCenter:
                     S.MarkerProtection = EMarkProtectionIC521::Center; break;
                 case ESoccerIndividualDefensiveInstruction::PressBall:
-                    S.MarkerProtection = EMarkProtectionIC521::Press; break;
+                    // IC5.2.2: SelectedPairsIC52 only contains automatic
+                    // markers. The caller already reserved the actual pressure
+                    // player and both covers in ExcludedCharacters. A pressure
+                    // preference alone does not bind this marker to a target.
+                    if (!bEnableCollectiveMarkInstructionCompatibilityIC521 ||
+                        !bEnableCollectiveMarkPressCompatibilityIC522)
+                    {
+                        S.MarkerProtection = EMarkProtectionIC521::Press;
+                    }
+                    break;
                 default:
                     S.MarkerProtection = EMarkProtectionIC521::OtherInstruction; break;
                 }
@@ -21945,7 +21954,7 @@ void ASoccerMatchManager::RebuildExplicitIndividualMarkingAssignmentsForTeam(
         if (Now - MarkStatsIC52.LastMarkLog >= 0.75f)
         {
             MarkStatsIC52.LastMarkLog = Now;
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.1] EXCHANGE time=%.3f team=%d markerA=%s oldA=%s newA=%s markerB=%s oldB=%s newB=%s legacyDelta=%.2f forecastDelta=%.2f gain=%.2f distanceDelta=%.1f futureDistanceDelta=%.1f handover=%d"),
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] EXCHANGE time=%.3f team=%d markerA=%s oldA=%s newA=%s markerB=%s oldB=%s newB=%s legacyDelta=%.2f forecastDelta=%.2f gain=%.2f distanceDelta=%.1f futureDistanceDelta=%.1f handover=%d"),
                 Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *A.Marker->GetName(), *A.Target->GetName(), *B.Target->GetName(),
                 *B.Marker->GetName(), *B.Target->GetName(), *A.Target->GetName(), Exchange.LegacyDelta, Exchange.ForecastDelta,
                 Exchange.Gain, Exchange.DistanceDelta, Exchange.FutureDistanceDelta, bHandover ? 1 : 0);

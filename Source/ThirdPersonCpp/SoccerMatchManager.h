@@ -4334,6 +4334,11 @@ bool IsPenaltyMatchStateActive() const;
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.2")
     bool bEnableCollectiveMarkInstructionCompatibilityIC521 = true;
 
+    // IC5.2.2: only automatic markers, never the reserved actual press player.
+    // Requires IC5.2.1 compatibility; false restores its PressBall protection.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.2")
+    bool bEnableCollectiveMarkPressCompatibilityIC522 = true;
+
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.2", meta = (ClampMin = "0.0"))
     float CollectiveMarkExchangeMinGainIC52 = 80.0f;
 
