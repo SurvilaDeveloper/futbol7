@@ -249,6 +249,11 @@ struct FCollectiveReorganizationStateIC633
     float Epoch=-1000.0f, LastActive=-1000.0f, Window=0.0f, Duration=0.0f;
     float Start=-1000.0f, Modifier=0.0f;
     bool bArmed=false, bAttack=false, bFading=false;
+    // IC6.3.3.2: a registered pass may suspend this positional context only.
+    // Carrier stays the source until actual teammate control is revalidated.
+    bool bPassSuspendedIC6332=false, bResumedPassIC6332=false;
+    TWeakObjectPtr<ASoccerCharacterBase> PassReceiverIC6332, PassContactIC6332;
+    float PassDeadlineIC6332=-1000.0f, PassSuspendTimeIC6332=-1000.0f;
 };
 
 // IC6.3.3.1: diagnostics only. A closure has one primary cause;
@@ -257,7 +262,7 @@ enum class ECollectiveReorganizationCloseIC6331 : uint8
 {
     Other, Control, Carrier, Turnover, PassIntent, Danger, Restart, Phase,
     Substitution, Plan, Keeper, Config, Epoch, ResetAI, ResetAttack,
-    Neutral, Miss, Reactivated, Final, Count
+    Neutral, Miss, Reactivated, Final, PassDeadline, PassBroken, PassOpponentTouch, Count
 };
 
 struct FCollectiveReorganizationDetailIC6331
@@ -331,8 +336,21 @@ struct FCollectiveReorganizationDetailIC6331
     }
 };
 
+struct FCollectiveReorganizationPassDiagnosticsIC6332
+{
+    int32 Attempts=0, BlockSource=0, BlockContext=0, BlockTime=0;
+    int32 Suspended=0, SuspendWait=0, SuspendFade=0;
+    int32 Resumed=0, ResumeWait=0, ResumeFade=0, Intended=0, OtherMate=0;
+    int32 Deadline=0, RivalControl=0, RivalTouch=0, Broken=0, Context=0;
+    int32 AttackUses=0, DefenseUses=0, UsedContexts=0;
+    bool bCurrentUsed=false;
+    double ResumeSeconds=0.0;
+    float MaxResumeSeconds=0.0f;
+};
+
 struct FCollectiveReorganizationDiagnosticsIC633
 {
+    FCollectiveReorganizationPassDiagnosticsIC6332 PassIC6332;
     FCollectiveReorganizationDetailIC6331 Detail;
     int32 Armed=0, BeforeStart=0;
     int32 AttackStarts=0, DefenseStarts=0, Complete=0, Cancel=0, Neutral=0, Miss=0;
@@ -2039,6 +2057,7 @@ bool IsPenaltyMatchStateActive() const;
 	void UpdateOpenPlayPassIntent();
 
 	void ClearOpenPlayPassIntent();
+    void ClearOpenPlayPassIntentInternalIC6332(bool bReorganizationTouchPendingIC6332);
 
 	bool IsOpenPlayPassIntentValid() const;
 
@@ -2330,6 +2349,15 @@ bool IsPenaltyMatchStateActive() const;
     bool MatchesCollectiveReorganizationIC633(ESoccerTeam Team, bool bAttack,
         const FCollectiveReorganizationStateIC633& Sample,float Epoch,float Window,float Duration) const;
     void UpdateCollectiveReorganizationIC633();
+    bool ShouldLogReorganizationPassIC6332() const;
+    ECollectiveReorganizationCloseIC6331 GetReorganizationPassContextBlockIC6332(ESoccerTeam Team,
+        const FCollectiveReorganizationStateIC633& Sample) const;
+    void SuspendCollectiveReorganizationForPassIC6332();
+    bool UpdateReorganizationPassSuspensionIC6332(ESoccerTeam Team,FCollectiveReorganizationStateIC633& Sample,bool bMayResume);
+    void CancelSuspendedReorganizationIC6332(ECollectiveReorganizationCloseIC6331 Why);
+    void ObserveReorganizationPassClearIC6332();
+    void ObserveReorganizationPassTouchIC6332(ASoccerCharacterBase* Toucher,
+        const ASoccerCharacterBase* RegisteredPasser,const ASoccerCharacterBase* RegisteredReceiver);
     void ClearCollectiveReorganizationIC633(ECollectiveReorganizationCloseIC6331 Why=ECollectiveReorganizationCloseIC6331::Other);
     void CloseCollectiveReorganizationIC633(ESoccerTeam Team,bool bComplete=false,
         ECollectiveReorganizationCloseIC6331 Why=ECollectiveReorganizationCloseIC6331::Other);
@@ -3545,6 +3573,13 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.3.1")
     bool bLogCollectiveReorganizationDetailIC6331 = true;
+
+    // A pass suspension never authorizes a new attack/pressure action or resets a clock.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.3.2")
+    bool bEnableCollectiveReorganizationPassContinuityIC6332 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.3.2")
+    bool bLogCollectiveReorganizationPassContinuityIC6332 = true;
 
     FCollectiveReorganizationStateIC633 PlayerReorganizationIC633;
     FCollectiveReorganizationStateIC633 OpponentReorganizationIC633;

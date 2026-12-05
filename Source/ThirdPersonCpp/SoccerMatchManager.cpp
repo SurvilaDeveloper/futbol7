@@ -1508,6 +1508,23 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3] SHIFT %s t=%.2f team=%d atk=%.1f def=%.1f"),Reason,Now,TeamIndex,R.AttackShift/FMath::Max(1,R.AttackSamples),R.DefenseShift/FMath::Max(1,R.DefenseSamples));
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3] MAX %s t=%.2f team=%d atk=%.1f def=%.1f"),Reason,Now,TeamIndex,R.MaxAttackShift,R.MaxDefenseShift);
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3] OPEN %s t=%.2f team=%d wait=%d fade=%d"),Reason,Now,TeamIndex,State.bArmed&&!State.bFading?1:0,State.bFading?1:0);
+            if (bLogCollectiveReorganizationPassContinuityIC6332)
+            {
+                const auto& P=R.PassIC6332;
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] TRY %s t=%.2f team=%d n=%d"),Reason,Now,TeamIndex,P.Attempts);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] BLOCK %s t=%.2f team=%d src=%d ctx=%d"),Reason,Now,TeamIndex,P.BlockSource,P.BlockContext);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] LIMIT %s t=%.2f team=%d n=%d"),Reason,Now,TeamIndex,P.BlockTime);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] SUSP %s t=%.2f team=%d wait=%d fade=%d"),Reason,Now,TeamIndex,P.SuspendWait,P.SuspendFade);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] RESUME %s t=%.2f team=%d wait=%d fade=%d"),Reason,Now,TeamIndex,P.ResumeWait,P.ResumeFade);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] MATE %s t=%.2f team=%d recv=%d other=%d"),Reason,Now,TeamIndex,P.Intended,P.OtherMate);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] END %s t=%.2f team=%d time=%d rival=%d"),Reason,Now,TeamIndex,P.Deadline,P.RivalControl);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] END2 %s t=%.2f team=%d touch=%d broken=%d"),Reason,Now,TeamIndex,P.RivalTouch,P.Broken);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] END3 %s t=%.2f team=%d ctx=%d"),Reason,Now,TeamIndex,P.Context);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] SECS %s t=%.2f team=%d avg=%.3f max=%.3f"),Reason,Now,TeamIndex,P.ResumeSeconds/FMath::Max(1,P.Resumed),P.MaxResumeSeconds);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] USE %s t=%.2f team=%d atk=%d def=%d"),Reason,Now,TeamIndex,P.AttackUses,P.DefenseUses);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] USED %s t=%.2f team=%d n=%d"),Reason,Now,TeamIndex,P.UsedContexts);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.3.2] OPEN %s t=%.2f team=%d n=%d"),Reason,Now,TeamIndex,State.bPassSuspendedIC6332?1:0);
+            }
             if (bLogCollectiveReorganizationDetailIC6331)
             {
                 const auto& Detail=R.Detail;
@@ -6171,6 +6188,7 @@ OpenPlayPassIntentStartTime =
         UE_LOG(LogTemp, Log, TEXT("[BotPass41] ORDER_SNAPSHOT passer=%s receiver=%s restricted=%d"),
             *Passer->GetName(), *IntendedReceiver->GetName(), PendingOffsideRestrictedPlayers.Contains(IntendedReceiver) ? 1 : 0);
     }
+    SuspendCollectiveReorganizationForPassIC6332();
     if (bEnableOpenPlayPassContactPreparation52 && !IsRestartContextActive() && IsMatchPeriodGameplayActive())
     {
         if (ASoccerAICharacter* PasserAI = Cast<ASoccerAICharacter>(Passer))
@@ -6215,6 +6233,14 @@ void ASoccerMatchManager::UpdateOpenPlayPassIntent()
 
 void ASoccerMatchManager::ClearOpenPlayPassIntent()
 {
+    ClearOpenPlayPassIntentInternalIC6332(false);
+}
+
+void ASoccerMatchManager::ClearOpenPlayPassIntentInternalIC6332(bool bReorganizationTouchPendingIC6332)
+{
+    // A deliberate touch is classified only after the referee accepts it.
+    // All other intent clears terminate the suspension unless control is confirmed.
+    if (!bReorganizationTouchPendingIC6332) ObserveReorganizationPassClearIC6332();
     if (bOpenPlayPassAwaitingOffsideContact && bLogAIPassOffside)
     {
         UE_LOG(LogTemp, Log, TEXT("[BotPass41] CONTACT_NOT_OBSERVED passer=%s receiver=%s"),
@@ -23171,12 +23197,238 @@ ECollectiveReorganizationCloseIC6331 ASoccerMatchManager::DiagnoseReorganization
     return Why;
 }
 
+// IC6.3.3.2: preserve only a registered transfer of an armed positional
+// context. No possession, press, pass or attack authorization is stored here.
+bool ASoccerMatchManager::ShouldLogReorganizationPassIC6332() const
+{
+    return ShouldLogCollectiveReorganizationIC633() && bLogCollectiveReorganizationPassContinuityIC6332;
+}
+
+ECollectiveReorganizationCloseIC6331 ASoccerMatchManager::GetReorganizationPassContextBlockIC6332(
+    ESoccerTeam Team,const FCollectiveReorganizationStateIC633& Sample) const
+{
+    using E = ECollectiveReorganizationCloseIC6331;
+    const UWorld* World=GetWorld();
+    if (!bEnableCollectiveReorganizationPassContinuityIC6332 || !bEnableCollectiveReorganizationIC633 ||
+        !World || !FMath::IsFinite(World->GetTimeSeconds()) || !FMath::IsFinite(CollectiveTransitionDuration) ||
+        !FMath::IsFinite(CollectiveReorganizationDurationIC633) || CollectiveReorganizationDurationIC633<=0.0f ||
+        CollectiveTransitionDuration<=0.0f || !Sample.bArmed) return E::Config;
+    if (bSessionPaused5M || bMatchAborted5M || !ActiveMatchState || !IsMatchPeriodGameplayActive()) return E::Phase;
+    if (VisualSubstitutionPhase!=ESoccerVisualSubstitutionPhase::None) return E::Substitution;
+    if (IsRestartContextActive() || MatchPlayState!=ESoccerMatchPlayState::Playing || IsBallOutOfPlayDelayActive()) return E::Restart;
+    if (!ShouldApplyCollectiveTacticsToOpenPlay(Team)) return E::Config;
+    if (!AreTeamTacticalPlansEqual(Sample.Plan,GetTacticalPlanForTeamInternal(Team)) ||
+        GetLiveTacticalShapeTransitionAlpha(Team)<1.0f) return E::Plan;
+    const bool bPlayer=Team==ESoccerTeam::PlayerTeam;
+    const ESoccerTeam Expected=Sample.bAttack?Team:GetOppositeTeam(Team);
+    const float Epoch=Sample.bAttack?(bPlayer?PlayerTeamLastCollectivePossessionGainTime:OpponentTeamLastCollectivePossessionGainTime):
+        (bPlayer?PlayerTeamLastCollectivePossessionLossTime:OpponentTeamLastCollectivePossessionLossTime);
+    if (!bHasCollectiveLastControlledPossessionTeam || CollectiveLastControlledPossessionTeam!=Expected ||
+        !FMath::IsFinite(Epoch) || Epoch<0.0f || World->GetTimeSeconds()<Epoch || Sample.Epoch!=Epoch ||
+        Sample.Window!=FMath::Max(0.0f,CollectiveTransitionDuration) ||
+        Sample.Duration!=FMath::Clamp(CollectiveReorganizationDurationIC633,0.0f,1.5f)) return E::Epoch;
+    if (!IsValid(SoccerBall)) return E::PassBroken;
+    if (IsBallSecuredByGoalkeeperHands()) return E::Keeper;
+    if (HasControlledCounterPressCarrierIC61(Expected)) return E::Turnover;
+    const auto* Source=Sample.Carrier.Get();
+    if (!IsValid(Source) || Source->GetTeam()!=Expected || Source->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper) return E::PassBroken;
+    const ESoccerTeam Defending=GetOppositeTeam(Expected);
+    ESoccerTeam LooseDangerTeam=Defending;
+    if (IsImmediateDefensiveDangerForTeam(Defending) || TryGetDangerousLooseBallEmergencyDefendingTeam(LooseDangerTeam) ||
+        IsLocationInsidePenaltyAreaForTeam(SoccerBall->GetActorLocation(),Defending)) return E::Danger;
+    return E::Other;
+}
+
+void ASoccerMatchManager::SuspendCollectiveReorganizationForPassIC6332()
+{
+    using E = ECollectiveReorganizationCloseIC6331;
+    if (!bEnableCollectiveReorganizationPassContinuityIC6332) return;
+    const UWorld* World=GetWorld();
+    const auto Suspend=[&](ESoccerTeam Team,FCollectiveReorganizationStateIC633& Sample)
+    {
+        if (!Sample.bArmed) return;
+        // Do not chain a second intent onto an unresolved transfer.
+        if (Sample.bPassSuspendedIC6332) { CloseCollectiveReorganizationIC633(Team,false,E::PassBroken); return; }
+        auto& PassStats=(Team==ESoccerTeam::PlayerTeam?PlayerCollectiveDefenseIC5:OpponentCollectiveDefenseIC5).ReorganizationIC633.PassIC6332;
+        const bool bLog=ShouldLogReorganizationPassIC6332();
+        if (bLog) { ++PassStats.Attempts; bCollectiveDefenseDirtyIC5=true; }
+        const ESoccerTeam Expected=Sample.bAttack?Team:GetOppositeTeam(Team);
+        if (!bOpenPlayPassIntentActive || !IsValid(OpenPlayPasser) || !IsValid(OpenPlayIntendedReceiver) ||
+            Sample.Carrier.Get()!=OpenPlayPasser || OpenPlayPasser==OpenPlayIntendedReceiver ||
+            OpenPlayPasser->GetTeam()!=Expected || OpenPlayIntendedReceiver->GetTeam()!=Expected ||
+            OpenPlayIntendedReceiver->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper ||
+            !bHasLastTouchTeam || LastTouchCharacter!=OpenPlayPasser || LastTouchTeam!=Expected ||
+            IsValid(PossessingCharacter))
+        { if (bLog) ++PassStats.BlockSource; return; }
+        if (GetReorganizationPassContextBlockIC6332(Team,Sample)!=E::Other || !World)
+        { if (bLog) ++PassStats.BlockContext; return; }
+        const float Now=World->GetTimeSeconds();
+        // Exactly the pre-existing deadline: before fade the nominal edge;
+        // during fade the original Start + Duration (never a new 0.75 s).
+        const float Deadline=Sample.bFading?Sample.Start+Sample.Duration:Sample.Epoch+Sample.Window;
+        const bool bTiming=FMath::IsFinite(Deadline) && Now<Deadline &&
+            (Sample.bFading?Now>=Sample.Start:SoccerCollectiveShared::IsCounterAttackFreshIC631(Now,Sample.LastActive,
+                FMath::Max(0.30f,2.0f*MatchStateUpdateInterval)));
+        if (!bTiming)
+        { if (bLog) ++PassStats.BlockTime; return; }
+        Sample.bPassSuspendedIC6332=true;
+        Sample.PassReceiverIC6332=OpenPlayIntendedReceiver;
+        Sample.PassContactIC6332.Reset();
+        Sample.PassDeadlineIC6332=Deadline;
+        Sample.PassSuspendTimeIC6332=Now;
+        if (bLog)
+        {
+            ++PassStats.Suspended;
+            if (Sample.bFading) ++PassStats.SuspendFade; else ++PassStats.SuspendWait;
+            bCollectiveDefenseDirtyIC5=true;
+        }
+    };
+    Suspend(ESoccerTeam::PlayerTeam,PlayerReorganizationIC633);
+    Suspend(ESoccerTeam::OpponentTeam,OpponentReorganizationIC633);
+}
+
+bool ASoccerMatchManager::UpdateReorganizationPassSuspensionIC6332(ESoccerTeam Team,
+    FCollectiveReorganizationStateIC633& Sample,bool bMayResume)
+{
+    using E = ECollectiveReorganizationCloseIC6331;
+    if (!Sample.bPassSuspendedIC6332) return false;
+    const auto Stop=[&](E Cause)
+    {
+        CloseCollectiveReorganizationIC633(Team,false,Cause);
+        return true;
+    };
+    const E Block=GetReorganizationPassContextBlockIC6332(Team,Sample);
+    if (Block!=E::Other) return Stop(Block);
+    const UWorld* World=GetWorld(); // checked by the common guard
+    const float Now=World->GetTimeSeconds();
+    if (!FMath::IsFinite(Sample.PassDeadlineIC6332) || !FMath::IsFinite(Sample.PassSuspendTimeIC6332) ||
+        Now<Sample.PassSuspendTimeIC6332 || Now>=Sample.PassDeadlineIC6332) return Stop(E::PassDeadline);
+    const ESoccerTeam Expected=Sample.bAttack?Team:GetOppositeTeam(Team);
+    const bool bMatchingIntent=bOpenPlayPassIntentActive && Sample.Carrier.Get()==OpenPlayPasser &&
+        Sample.PassReceiverIC6332.Get()==OpenPlayIntendedReceiver && IsValid(OpenPlayIntendedReceiver) &&
+        OpenPlayIntendedReceiver->GetTeam()==Expected && OpenPlayIntendedReceiver->GetPlayerRole()!=ESoccerPlayerRole::Goalkeeper;
+    const bool bControlled=HasControlledCounterPressCarrierIC61(GetOppositeTeam(Expected));
+    if (bControlled)
+    {
+        if (PossessingCharacter->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper) return Stop(E::Keeper);
+        if (Sample.Carrier.Get()==PossessingCharacter) return Stop(E::PassBroken);
+        // A matching live intent can end at a direct confirmed control; after
+        // the intent is cleared, require the previously accepted contact.
+        const bool bDirectLegalControl=bMatchingIntent && bHasLastTouchTeam && LastTouchTeam==Expected &&
+            LastTouchCharacter==PossessingCharacter;
+        if (Sample.PassContactIC6332.Get()!=PossessingCharacter && !bDirectLegalControl) return Stop(E::PassBroken);
+        if (!CanObserveCollectiveReorganizationIC633(Team,Sample.bAttack)) return Stop(E::PassBroken);
+        const bool bActive=Sample.bAttack?IsCollectiveAttackingTransitionActiveForTeam(Team):IsCollectiveDefensiveTransitionActiveForTeam(Team);
+        if (bActive==Sample.bFading) return Stop(E::PassBroken);
+        if (!bMayResume)
+        {
+            Sample.PassContactIC6332=PossessingCharacter;
+            return true;
+        }
+        if (ShouldLogReorganizationPassIC6332())
+        {
+            auto& PassStats=(Team==ESoccerTeam::PlayerTeam?PlayerCollectiveDefenseIC5:OpponentCollectiveDefenseIC5).ReorganizationIC633.PassIC6332;
+            ++PassStats.Resumed;
+            if (Sample.bFading) ++PassStats.ResumeFade; else ++PassStats.ResumeWait;
+            if (Sample.PassReceiverIC6332.Get()==PossessingCharacter) ++PassStats.Intended; else ++PassStats.OtherMate;
+            const float Elapsed=Now-Sample.PassSuspendTimeIC6332;
+            PassStats.ResumeSeconds+=Elapsed;
+            PassStats.MaxResumeSeconds=FMath::Max(PassStats.MaxResumeSeconds,Elapsed);
+            bCollectiveDefenseDirtyIC5=true;
+        }
+        // Normal update below will re-evaluate the modifier while the original
+        // transition is still active. During an existing fade, keep Start and
+        // Duration and recompute targets with the new carrier and current field.
+        Sample.Carrier=PossessingCharacter;
+        Sample.bPassSuspendedIC6332=false;
+        Sample.bResumedPassIC6332=true;
+        Sample.PassReceiverIC6332.Reset(); Sample.PassContactIC6332.Reset();
+        Sample.PassDeadlineIC6332=-1000.0f; Sample.PassSuspendTimeIC6332=-1000.0f;
+        return false;
+    }
+    if (Sample.PassContactIC6332.IsValid())
+    {
+        const auto* Contact=Sample.PassContactIC6332.Get();
+        if (Contact->GetTeam()!=Expected || Contact->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper ||
+            !bHasLastTouchTeam || LastTouchCharacter!=Contact || LastTouchTeam!=Expected || bOpenPlayPassIntentActive)
+            return Stop(E::PassBroken);
+        // Legal first contact (possibly chest/head) need not imply control yet.
+        return true;
+    }
+    if (!bMatchingIntent || !IsOpenPlayPassIntentValid() || !bHasLastTouchTeam || LastTouchTeam!=Expected ||
+        LastTouchCharacter!=Sample.Carrier.Get()) return Stop(E::PassBroken);
+    return true;
+}
+
+void ASoccerMatchManager::CancelSuspendedReorganizationIC6332(ECollectiveReorganizationCloseIC6331 Why)
+{
+    if (PlayerReorganizationIC633.bPassSuspendedIC6332) CloseCollectiveReorganizationIC633(ESoccerTeam::PlayerTeam,false,Why);
+    if (OpponentReorganizationIC633.bPassSuspendedIC6332) CloseCollectiveReorganizationIC633(ESoccerTeam::OpponentTeam,false,Why);
+}
+
+void ASoccerMatchManager::ObserveReorganizationPassClearIC6332()
+{
+    using E = ECollectiveReorganizationCloseIC6331;
+    const auto Observe=[&](ESoccerTeam Team,FCollectiveReorganizationStateIC633& Sample)
+    {
+        if (!Sample.bPassSuspendedIC6332) return;
+        const ESoccerTeam Expected=Sample.bAttack?Team:GetOppositeTeam(Team);
+        // Ordinary pass-intent expiry/cancellation is not a legal contact.
+        // Only an actual new field-player controller may bridge this clear.
+        if (HasControlledCounterPressCarrierIC61(Expected)) { CloseCollectiveReorganizationIC633(Team,false,E::Turnover); return; }
+        if (!HasControlledCounterPressCarrierIC61(GetOppositeTeam(Expected))) { CloseCollectiveReorganizationIC633(Team,false,E::PassBroken); return; }
+        UpdateReorganizationPassSuspensionIC6332(Team,Sample,false);
+    };
+    Observe(ESoccerTeam::PlayerTeam,PlayerReorganizationIC633);
+    Observe(ESoccerTeam::OpponentTeam,OpponentReorganizationIC633);
+}
+
+void ASoccerMatchManager::ObserveReorganizationPassTouchIC6332(ASoccerCharacterBase* Toucher,
+    const ASoccerCharacterBase* RegisteredPasser,const ASoccerCharacterBase* RegisteredReceiver)
+{
+    using E = ECollectiveReorganizationCloseIC6331;
+    const auto Observe=[&](ESoccerTeam Team,FCollectiveReorganizationStateIC633& Sample)
+    {
+        if (!Sample.bPassSuspendedIC6332) return;
+        const ESoccerTeam Expected=Sample.bAttack?Team:GetOppositeTeam(Team);
+        if (!IsValid(Toucher)) { CloseCollectiveReorganizationIC633(Team,false,E::PassBroken); return; }
+        if (Toucher->GetTeam()!=Expected) { CloseCollectiveReorganizationIC633(Team,false,E::PassOpponentTouch); return; }
+        if (Toucher->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper) { CloseCollectiveReorganizationIC633(Team,false,E::Keeper); return; }
+        const bool bFirstLegalContact=IsValid(RegisteredPasser) && IsValid(RegisteredReceiver) &&
+            Sample.Carrier.Get()==RegisteredPasser && Sample.PassReceiverIC6332.Get()==RegisteredReceiver && Toucher!=RegisteredPasser;
+        const bool bSameContact=!RegisteredPasser && !RegisteredReceiver && Sample.PassContactIC6332.Get()==Toucher;
+        if (!bFirstLegalContact && !bSameContact)
+        { CloseCollectiveReorganizationIC633(Team,false,E::PassBroken); return; }
+        Sample.PassContactIC6332=Toucher;
+        // Observe only after the rule system accepted and recorded the touch.
+        // A legal touch alone never resumes the sample.
+        UpdateReorganizationPassSuspensionIC6332(Team,Sample,false);
+    };
+    Observe(ESoccerTeam::PlayerTeam,PlayerReorganizationIC633);
+    Observe(ESoccerTeam::OpponentTeam,OpponentReorganizationIC633);
+}
+
 void ASoccerMatchManager::CloseCollectiveReorganizationIC633(ESoccerTeam Team,bool bComplete,ECollectiveReorganizationCloseIC6331 Why)
 {
     auto& Sample=Team==ESoccerTeam::PlayerTeam?PlayerReorganizationIC633:OpponentReorganizationIC633;
     if (Sample.bArmed && ShouldLogCollectiveReorganizationIC633())
     {
         auto& R=(Team==ESoccerTeam::PlayerTeam?PlayerCollectiveDefenseIC5:OpponentCollectiveDefenseIC5).ReorganizationIC633;
+        if (ShouldLogReorganizationPassIC6332())
+        {
+            using E = ECollectiveReorganizationCloseIC6331;
+            auto& PassStats=R.PassIC6332;
+            if (Sample.bPassSuspendedIC6332)
+            {
+                const E Cause=DiagnoseReorganizationCloseIC6331(Team,Sample,Why);
+                if (Cause==E::PassDeadline) ++PassStats.Deadline;
+                else if (Cause==E::Turnover) ++PassStats.RivalControl;
+                else if (Cause==E::PassOpponentTouch) ++PassStats.RivalTouch;
+                else if (Cause==E::PassBroken) ++PassStats.Broken;
+                else ++PassStats.Context;
+            }
+            PassStats.bCurrentUsed=false;
+        }
         if (!Sample.bFading) ++R.BeforeStart;
         else if (bComplete) ++R.Complete; else ++R.Cancel;
         if (ShouldLogCollectiveReorganizationDetailIC6331())
@@ -23219,8 +23471,14 @@ void ASoccerMatchManager::ClearCollectiveReorganizationIC633(ECollectiveReorgani
 {
     using E = ECollectiveReorganizationCloseIC6331;
     ObserveReorganizationFollowIC6331(Why==E::Final || Why==E::Phase || Why==E::Substitution);
-    CloseCollectiveReorganizationIC633(ESoccerTeam::PlayerTeam,false,Why);
-    CloseCollectiveReorganizationIC633(ESoccerTeam::OpponentTeam,false,Why);
+    const bool bSoftClear=Why==E::Control || Why==E::ResetAI || Why==E::PassIntent;
+    const auto Clear=[&](ESoccerTeam Team,FCollectiveReorganizationStateIC633& Sample)
+    {
+        if (bSoftClear && Sample.bPassSuspendedIC6332 && UpdateReorganizationPassSuspensionIC6332(Team,Sample,false)) return;
+        CloseCollectiveReorganizationIC633(Team,false,Why);
+    };
+    Clear(ESoccerTeam::PlayerTeam,PlayerReorganizationIC633);
+    Clear(ESoccerTeam::OpponentTeam,OpponentReorganizationIC633);
 }
 
 void ASoccerMatchManager::UpdateCollectiveReorganizationIC633()
@@ -23236,6 +23494,7 @@ void ASoccerMatchManager::UpdateCollectiveReorganizationIC633()
     const float Duration=FMath::Clamp(CollectiveReorganizationDurationIC633,0.0f,1.5f);
     const auto Observe=[&](ESoccerTeam Team,FCollectiveReorganizationStateIC633& Sample)
     {
+        if (Sample.bPassSuspendedIC6332 && UpdateReorganizationPassSuspensionIC6332(Team,Sample,true)) return;
         const bool bPlayer=Team==ESoccerTeam::PlayerTeam;
         const bool bAttack=CollectiveLastControlledPossessionTeam==Team;
         const float Epoch=bAttack?(bPlayer?PlayerTeamLastCollectivePossessionGainTime:OpponentTeamLastCollectivePossessionGainTime):
@@ -23308,7 +23567,7 @@ float ASoccerMatchManager::GetCollectiveReorganizationWindowResidualIC6331(const
     const ESoccerTeam Team=Character->GetTeam();
     const bool bPlayer=Team==ESoccerTeam::PlayerTeam;
     const auto& Sample=bPlayer?PlayerReorganizationIC633:OpponentReorganizationIC633;
-    if (!Sample.bArmed || Sample.bAttack!=bAttack || !FMath::IsFinite(Sample.Modifier) || Sample.Modifier==0.0f) return 0.0f;
+    if (!Sample.bArmed || Sample.bPassSuspendedIC6332 || Sample.bAttack!=bAttack || !FMath::IsFinite(Sample.Modifier) || Sample.Modifier==0.0f) return 0.0f;
     const UWorld* World=GetWorld();
     if (!World || !FMath::IsFinite(CollectiveReorganizationDurationIC633) || !FMath::IsFinite(CollectiveTransitionDuration)) return 0.0f;
     const float Now=World->GetTimeSeconds();
@@ -23404,10 +23663,13 @@ void ASoccerMatchManager::RecordCollectiveReorganizationShiftIC633(ESoccerTeam T
     auto& R=(Team==ESoccerTeam::PlayerTeam?PlayerCollectiveDefenseIC5:OpponentCollectiveDefenseIC5).ReorganizationIC633;
     if (bAttack) { ++R.AttackSamples; R.AttackShift+=Shift; R.MaxAttackShift=FMath::Max(R.MaxAttackShift,Shift); }
     else { ++R.DefenseSamples; R.DefenseShift+=Shift; R.MaxDefenseShift=FMath::Max(R.MaxDefenseShift,Shift); }
-    if (ShouldLogCollectiveReorganizationDetailIC6331())
+    const auto& Sample=Team==ESoccerTeam::PlayerTeam?PlayerReorganizationIC633:OpponentReorganizationIC633;
+    if (ShouldLogCollectiveReorganizationDetailIC6331()) R.Detail.Use(!Sample.bFading);
+    if (ShouldLogReorganizationPassIC6332() && Sample.bResumedPassIC6332 && !Sample.bPassSuspendedIC6332)
     {
-        const auto& Sample=Team==ESoccerTeam::PlayerTeam?PlayerReorganizationIC633:OpponentReorganizationIC633;
-        R.Detail.Use(!Sample.bFading);
+        auto& PassStats=R.PassIC6332;
+        if (bAttack) ++PassStats.AttackUses; else ++PassStats.DefenseUses;
+        if (!PassStats.bCurrentUsed) { ++PassStats.UsedContexts; PassStats.bCurrentUsed=true; }
     }
     bCollectiveDefenseDirtyIC5=true;
 }
@@ -26098,6 +26360,13 @@ bool ASoccerMatchManager::RegisterPassiveBallDeflection(
 	}
 
     ClearAssistCandidate5G();
+    if (PlayerReorganizationIC633.bPassSuspendedIC6332 || OpponentReorganizationIC633.bPassSuspendedIC6332)
+    {
+        const bool bRivalDeflectionIC6332=bHasCollectiveLastControlledPossessionTeam &&
+            DeflectingCharacter->GetTeam()!=CollectiveLastControlledPossessionTeam;
+        CancelSuspendedReorganizationIC6332(bRivalDeflectionIC6332?
+            ECollectiveReorganizationCloseIC6331::PassOpponentTouch:ECollectiveReorganizationCloseIC6331::PassBroken);
+    }
 	ClearOpenPlayPassIntent();
 
 	/*
@@ -26418,12 +26687,21 @@ bool ASoccerMatchManager::TryRegisterIntentionalBallTouch(
         OpenPlayPasser->GetTeam() == TouchingCharacter->GetTeam()
             ? OpenPlayPasser : nullptr;
 
+    const bool bTrackReorganizationTouchIC6332=PlayerReorganizationIC633.bPassSuspendedIC6332 ||
+        OpponentReorganizationIC633.bPassSuspendedIC6332;
+    // A ball may already have been slowed/attached by the receiving action;
+    // the registered intent and fixed suspension deadline, not its velocity
+    // at this instant, identify the legal first contact.
+    const bool bPassTouchEligibleIC6332=bTrackReorganizationTouchIC6332 && bOpenPlayPassIntentActive;
+    const ASoccerCharacterBase* RegisteredPasserIC6332=bPassTouchEligibleIC6332?OpenPlayPasser:nullptr;
+    const ASoccerCharacterBase* RegisteredReceiverIC6332=bPassTouchEligibleIC6332?OpenPlayIntendedReceiver:nullptr;
 	// El primer toque posterior al golpeo termina la reserva del receptor,
 	// incluso si ese toque luego deriva en una infraccion de offside.
-	ClearOpenPlayPassIntent();
+	ClearOpenPlayPassIntentInternalIC6332(bTrackReorganizationTouchIC6332);
 
 	if (TryHandlePendingOffsideTouch(TouchingCharacter))
 	{
+        if (bTrackReorganizationTouchIC6332) CancelSuspendedReorganizationIC6332(ECollectiveReorganizationCloseIC6331::Restart);
         ObserveBotPassTouch5(TouchingCharacter, true, true);
 		ObserveHumanRequestedPassTouch(TouchingCharacter, true, true);
 		return false;
@@ -26466,6 +26744,8 @@ bool ASoccerMatchManager::TryRegisterIntentionalBallTouch(
 	LastTouchCharacter = TouchingCharacter;
 	LastTouchLocation = TouchingCharacter->GetActorLocation();
 	RefreshPendingOffsideSnapshotForTouch(TouchingCharacter);
+    if (bTrackReorganizationTouchIC6332)
+        ObserveReorganizationPassTouchIC6332(TouchingCharacter,RegisteredPasserIC6332,RegisteredReceiverIC6332);
 
 	if (bCompletingPenaltyKickTouch)
 	{
