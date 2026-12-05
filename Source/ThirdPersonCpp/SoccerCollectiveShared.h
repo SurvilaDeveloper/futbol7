@@ -878,6 +878,26 @@ namespace SoccerCollectiveShared
         return bCover ? ECounterPressDecisionIC61::Keep : ECounterPressDecisionIC61::NoCover;
     }
 
+    // IC6.3.2: exit tolerance only for a covered, freshly confirmed pair.
+    // No new press, no extension of the transition or configured absolute cap.
+    enum class ECounterPressHoldIC632 { NotLate, NoCover, NoHistory, OverBudget, Hold };
+    inline float CounterPressStableBudgetIC632(float Remaining,float Budget,float Cap,float Relief)
+    {
+        if (!FMath::IsFinite(Remaining) || !FMath::IsFinite(Budget) || !FMath::IsFinite(Cap) || !FMath::IsFinite(Relief) || Budget<=0.0f) return 0.0f;
+        return FMath::Max(0.0f,FMath::Min(Remaining,FMath::Min(FMath::Clamp(Cap,0.5f,3.0f),Budget+FMath::Clamp(Relief,0.0f,0.25f))));
+    }
+    inline ECounterPressHoldIC632 DecideCounterPressHoldIC632(ECounterPressDecisionIC61 Raw,bool bCover,bool bSame,
+        float Arrival,float Budget,float StableBudget)
+    {
+        using E=ECounterPressHoldIC632;
+        if (Raw!=ECounterPressDecisionIC61::Late) return E::NotLate;
+        if (!bCover) return E::NoCover;
+        if (!bSame) return E::NoHistory;
+        if (!FMath::IsFinite(Arrival) || !FMath::IsFinite(Budget) || !FMath::IsFinite(StableBudget) ||
+            Budget<=0.0f || Arrival<=Budget || StableBudget<=Budget || Arrival>StableBudget) return E::OverBudget;
+        return E::Hold;
+    }
+
     // IC6.2 pure policy helpers. Numerical balance modulates a race margin,
     // never substitutes for geometry or arrival safety.
     enum class ECounterAttackDecisionIC62 { Retain, Carry, Outlet, Both };

@@ -66,6 +66,9 @@ struct FCollectiveCounterPressSnapshotIC61
     TWeakObjectPtr<ASoccerCharacterBase> Carrier;
     float Time = -1000.0f, LossTime = -1000.0f;
     bool bValid = false, bRegroup = false;
+    // IC6.3.2: raw IC6.1 remains the comparison reference. Only an eligible
+    // covered authorization can seed the next evaluation of the same pair.
+    bool bRawRegroupIC632 = false, bCanContinueIC632 = false;
 };
 
 // IC6.2: a read-only tactical preference for the current controlled carrier.
@@ -207,6 +210,35 @@ struct FCollectiveAttackContinuityIC6311
     int32 BoundaryStop(E Reason) const { return BoundaryStops[static_cast<int32>(Reason)]; }
 };
 
+// IC6.3.2 observational state. The run accumulator is the same generic
+// duration primitive used for the offensive comparison; it owns no roles.
+struct FCollectiveDefenseStabilityDiagnosticsIC632
+{
+    FCollectiveAttackEpisodesIC622 RawEpisodes, StableEpisodes;
+    FCollectiveAttackRunIC6311 RawRun, StableRun;
+    int32 Checks=0, RawKeep=0, StableKeep=0, Held=0;
+    int32 Late=0, NoCover=0, NoHistory=0, OverBudget=0;
+    int32 SamePair=0, PresserChange=0, CarrierChange=0, RawSuppressed=0, Suppressed=0;
+    int32 Stops[static_cast<int32>(ECollectiveAttackStopIC6311::Count)]={};
+    double ExtraMs=0.0, MaxExtraMs=0.0;
+    TWeakObjectPtr<ASoccerAICharacter> LastPressure;
+    TWeakObjectPtr<ASoccerCharacterBase> LastCarrier;
+    bool bHasPair=false;
+
+    void Begin(float Loss)
+    {
+        RawEpisodes.Begin(Loss); StableEpisodes.Begin(Loss);
+        bHasPair=false; LastPressure.Reset(); LastCarrier.Reset();
+    }
+    void End() { RawEpisodes.End(); StableEpisodes.End(); bHasPair=false; }
+    void ObserveRuns(float Now,bool bRaw,bool bStable,ECollectiveAttackStopIC6311 Reason)
+    {
+        RawRun.Observe(Now,bRaw);
+        if (StableRun.Observe(Now,bStable))
+            ++Stops[static_cast<int32>(Reason==ECollectiveAttackStopIC6311::None ? ECollectiveAttackStopIC6311::Probe : Reason)];
+    }
+};
+
 // IC5 diagnostics are independent of the offensive diagnostic switches.
 struct FCollectiveDefenseDiagnosticsIC5
 {
@@ -219,6 +251,7 @@ struct FCollectiveDefenseDiagnosticsIC5
     double TransitionArrivalIC61 = 0.0, TransitionBudgetIC61 = 0.0;
     double TransitionMsIC61 = 0.0, TransitionMaxMsIC61 = 0.0;
     float LastTransitionLogIC61 = -1000.0f;
+    FCollectiveDefenseStabilityDiagnosticsIC632 DefenseStabilityIC632;
     // IC6.2 uses the same cumulative match diagnostic lifecycle as IC6.1.
     int32 AttackTransitionGainsIC62 = 0, AttackTransitionRequestedIC62 = 0;
     int32 AttackTransitionChecksIC62 = 0, AttackTransitionBypassIC62 = 0;
@@ -2169,6 +2202,12 @@ bool IsPenaltyMatchStateActive() const;
 	bool IsCollectiveDefensiveTransitionActiveForTeam(ESoccerTeam Team) const;
 
     void UpdateCollectiveCounterPressIC61(ESoccerTeam Team, ASoccerAICharacter* Pressure);
+    ECollectiveAttackStopIC6311 GetCollectiveDefenseSampleBlockIC632(ESoccerTeam Team,
+        const FCollectiveCounterPressSnapshotIC61& Snapshot,float Now) const;
+    void ObserveCollectiveDefenseStabilityIC632(ESoccerTeam Team,
+        ECollectiveAttackStopIC6311 Forced=ECollectiveAttackStopIC6311::None,bool bEndEpisode=false);
+    void ObserveAllCollectiveDefenseStabilityIC632(
+        ECollectiveAttackStopIC6311 Forced=ECollectiveAttackStopIC6311::None,bool bEndEpisode=false);
     ESoccerDefensiveTransition GetEffectiveDefensiveTransitionIC61(ESoccerTeam Team,
         const ASoccerAICharacter* Pressure = nullptr) const;
     bool HasControlledCounterPressCarrierIC61(ESoccerTeam Team) const;
@@ -3309,6 +3348,15 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.1", meta = (ClampMin = "600.0", ClampMax = "3000.0"))
     float CollectiveCounterPressCoverRadiusIC61 = 2000.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.2")
+    bool bEnableCollectiveDefenseStabilityIC632 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.2", meta = (ClampMin = "0.0", ClampMax = "0.25"))
+    float CollectiveCounterPressExitBudgetReliefIC632 = 0.15f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.2")
+    bool bLogCollectiveDefenseStabilityIC632 = true;
 
     FCollectiveCounterPressSnapshotIC61 PlayerCounterPressIC61;
     FCollectiveCounterPressSnapshotIC61 OpponentCounterPressIC61;
