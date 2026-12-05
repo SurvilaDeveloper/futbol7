@@ -1151,65 +1151,192 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
         if (S.Searches == 0 && S.SpatialSearches == 0 && S.MarkSearches == 0 &&
             S.MarkContextRejected == 0 && S.MarkMixed == 0 && S.MarkZonal == 0 && S.PassLaneSearches == 0 && S.VacancySearches == 0) return;
         const double N = static_cast<double>(FMath::Max(1, S.Changed));
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d searches=%d candidates=%d pairs=%d changed=%d swapped=%d belowGain=%d noBetter=%d insufficient=%d avgLaneDelta=%.2f avgCenterDelta=%.2f avgReadingDelta=%.2f avgGain=%.2f totalMs=%.3f maxMs=%.4f"),
-            Reason, Now, TeamIndex, S.Searches, S.Candidates, S.Pairs, S.Changed, S.Swapped, S.BelowGain, S.NoBetter, S.Insufficient,
-            S.LaneDelta/N, S.CenterDelta/N, S.ReadingDelta/N, S.Gain/N, S.TotalMs, S.MaxMs);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] REJECT reason=%s time=%.2f team=%d protected=%d laneLoss=%d wrongSide=%d legacyLoss=%d"),
-            Reason, Now, TeamIndex, S.Protected, S.LaneLoss, S.WrongSide, S.LegacyLoss);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d part=1/6 searches=%d candidates=%d pairs=%d"),
+            Reason, Now, TeamIndex, S.Searches, S.Candidates, S.Pairs);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d part=2/6 changed=%d swapped=%d belowGain=%d"),
+            Reason, Now, TeamIndex, S.Changed, S.Swapped, S.BelowGain);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d part=3/6 noBetter=%d insufficient=%d"),
+            Reason, Now, TeamIndex, S.NoBetter, S.Insufficient);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d part=4/6 avgLaneDelta=%.2f avgCenterDelta=%.2f"),
+            Reason, Now, TeamIndex, S.LaneDelta/N, S.CenterDelta/N);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d part=5/6 avgReadingDelta=%.2f avgGain=%.2f"),
+            Reason, Now, TeamIndex, S.ReadingDelta/N, S.Gain/N);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d part=6/6 totalMs=%.3f maxMs=%.4f"),
+            Reason, Now, TeamIndex, S.TotalMs, S.MaxMs);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] REJECT reason=%s time=%.2f team=%d part=1/2 protected=%d laneLoss=%d"),
+            Reason, Now, TeamIndex, S.Protected, S.LaneLoss);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] REJECT reason=%s time=%.2f team=%d part=2/2 wrongSide=%d legacyLoss=%d"),
+            Reason, Now, TeamIndex, S.WrongSide, S.LegacyLoss);
         const double M = static_cast<double>(FMath::Max(1, S.SpatialChanged));
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] SPACING reason=%s time=%.2f team=%d searches=%d candidates=%d changed=%d noNeed=%d noGain=%d navRejected=%d crowded=%d humanClaim=%d unsafe=%d late=%d"),
-            Reason, Now, TeamIndex, S.SpatialSearches, S.SpatialCandidates, S.SpatialChanged, S.SpatialNoNeed, S.SpatialNoGain, S.SpatialNavRejected, S.SpatialCrowded, S.SpatialHumanClaim, S.SpatialUnsafe, S.SpatialLate);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] QUALITY reason=%s time=%.2f team=%d avgLaneGapDelta=%.2f avgPressureGapDelta=%.2f avgVacancyGain=%.4f avgArrivalDelta=%.3f avgShift=%.2f avgGain=%.4f totalMs=%.3f maxMs=%.4f"),
-            Reason, Now, TeamIndex, S.SpatialLaneDelta/M, S.SpatialPressureDelta/M, S.SpatialVacancyGain/M,
-            S.SpatialArrivalDelta/M, S.SpatialShift/M, S.SpatialGain/M, S.SpatialMs, S.SpatialMaxMs);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] SPACING reason=%s time=%.2f team=%d part=1/4 searches=%d candidates=%d"),
+            Reason, Now, TeamIndex, S.SpatialSearches, S.SpatialCandidates);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] SPACING reason=%s time=%.2f team=%d part=2/4 changed=%d noNeed=%d noGain=%d"),
+            Reason, Now, TeamIndex, S.SpatialChanged, S.SpatialNoNeed, S.SpatialNoGain);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] SPACING reason=%s time=%.2f team=%d part=3/4 navRejected=%d crowded=%d"),
+            Reason, Now, TeamIndex, S.SpatialNavRejected, S.SpatialCrowded);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] SPACING reason=%s time=%.2f team=%d part=4/4 humanClaim=%d unsafe=%d late=%d"),
+            Reason, Now, TeamIndex, S.SpatialHumanClaim, S.SpatialUnsafe, S.SpatialLate);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] QUALITY reason=%s time=%.2f team=%d part=1/6 avgLaneGapDelta=%.2f"),
+            Reason, Now, TeamIndex, S.SpatialLaneDelta/M);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] QUALITY reason=%s time=%.2f team=%d part=2/6 avgPressureGapDelta=%.2f"),
+            Reason, Now, TeamIndex, S.SpatialPressureDelta/M);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] QUALITY reason=%s time=%.2f team=%d part=3/6 avgVacancyGain=%.4f"),
+            Reason, Now, TeamIndex, S.SpatialVacancyGain/M);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] QUALITY reason=%s time=%.2f team=%d part=4/6 avgArrivalDelta=%.3f avgShift=%.2f"),
+            Reason, Now, TeamIndex, S.SpatialArrivalDelta/M, S.SpatialShift/M);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] QUALITY reason=%s time=%.2f team=%d part=5/6 avgGain=%.4f totalMs=%.3f"),
+            Reason, Now, TeamIndex, S.SpatialGain/M, S.SpatialMs);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] QUALITY reason=%s time=%.2f team=%d part=6/6 maxMs=%.4f"),
+            Reason, Now, TeamIndex, S.SpatialMaxMs);
         const double K = static_cast<double>(FMath::Max(1, S.MarkChanged));
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] MARKS reason=%s time=%.2f team=%d searches=%d assigned=%d pairs=%d changed=%d actualHandover=%d insufficient=%d noBetter=%d belowGain=%d mixed=%d zonal=%d contextRejected=%d"),
-            Reason, Now, TeamIndex, S.MarkSearches, S.MarkAssigned, S.MarkPairs, S.MarkChanged, S.MarkActualHandover,
-            S.MarkInsufficient, S.MarkNoBetter, S.MarkBelowGain, S.MarkMixed, S.MarkZonal, S.MarkContextRejected);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] REJECT reason=%s time=%.2f team=%d protected=%d wrongSide=%d legacyLoss=%d individualLoss=%d"),
-            Reason, Now, TeamIndex, S.MarkProtected, S.MarkWrongSide, S.MarkLegacyLoss, S.MarkIndividualLoss);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] PROTECTION reason=%s time=%.2f team=%d explicitTarget=%d hold=%d center=%d press=%d otherInstruction=%d markerSub=%d targetSub=%d invalid=%d coverSafety=%d admitted=%d scored=%d"),
-            Reason, Now, TeamIndex, S.MarkProtectExplicit, S.MarkProtectHold, S.MarkProtectCenter, S.MarkProtectPress,
-            S.MarkProtectOtherInstruction, S.MarkProtectMarkerSub, S.MarkProtectTargetSub, S.MarkProtectInvalid, S.MarkProtectCover,
-            S.MarkPairs-S.MarkProtected, S.MarkPairs-S.MarkProtected-S.MarkWrongSide-S.MarkLegacyLoss-S.MarkIndividualLoss);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] QUALITY reason=%s time=%.2f team=%d avgLegacyDelta=%.2f avgForecastDelta=%.2f avgGain=%.2f avgDistanceDelta=%.1f avgFutureDistanceDelta=%.1f totalMs=%.3f maxMs=%.4f"),
-            Reason, Now, TeamIndex, S.MarkLegacyDelta/K, S.MarkForecastDelta/K, S.MarkGain/K,
-            S.MarkDistanceDelta/K, S.MarkFutureDistanceDelta/K, S.MarkMs, S.MarkMaxMs);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] MARKS reason=%s time=%.2f team=%d part=1/5 searches=%d assigned=%d pairs=%d"),
+            Reason, Now, TeamIndex, S.MarkSearches, S.MarkAssigned, S.MarkPairs);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] MARKS reason=%s time=%.2f team=%d part=2/5 changed=%d actualHandover=%d"),
+            Reason, Now, TeamIndex, S.MarkChanged, S.MarkActualHandover);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] MARKS reason=%s time=%.2f team=%d part=3/5 insufficient=%d noBetter=%d"),
+            Reason, Now, TeamIndex, S.MarkInsufficient, S.MarkNoBetter);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] MARKS reason=%s time=%.2f team=%d part=4/5 belowGain=%d mixed=%d zonal=%d"),
+            Reason, Now, TeamIndex, S.MarkBelowGain, S.MarkMixed, S.MarkZonal);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] MARKS reason=%s time=%.2f team=%d part=5/5 contextRejected=%d"),
+            Reason, Now, TeamIndex, S.MarkContextRejected);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] REJECT reason=%s time=%.2f team=%d part=1/2 protected=%d wrongSide=%d"),
+            Reason, Now, TeamIndex, S.MarkProtected, S.MarkWrongSide);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] REJECT reason=%s time=%.2f team=%d part=2/2 legacyLoss=%d individualLoss=%d"),
+            Reason, Now, TeamIndex, S.MarkLegacyLoss, S.MarkIndividualLoss);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] PROTECTION reason=%s time=%.2f team=%d part=1/6 explicitTarget=%d hold=%d"),
+            Reason, Now, TeamIndex, S.MarkProtectExplicit, S.MarkProtectHold);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] PROTECTION reason=%s time=%.2f team=%d part=2/6 center=%d press=%d"),
+            Reason, Now, TeamIndex, S.MarkProtectCenter, S.MarkProtectPress);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] PROTECTION reason=%s time=%.2f team=%d part=3/6 otherInstruction=%d markerSub=%d"),
+            Reason, Now, TeamIndex, S.MarkProtectOtherInstruction, S.MarkProtectMarkerSub);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] PROTECTION reason=%s time=%.2f team=%d part=4/6 targetSub=%d invalid=%d"),
+            Reason, Now, TeamIndex, S.MarkProtectTargetSub, S.MarkProtectInvalid);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] PROTECTION reason=%s time=%.2f team=%d part=5/6 coverSafety=%d admitted=%d"),
+            Reason, Now, TeamIndex, S.MarkProtectCover, S.MarkPairs-S.MarkProtected);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] PROTECTION reason=%s time=%.2f team=%d part=6/6 scored=%d"),
+            Reason, Now, TeamIndex, S.MarkPairs-S.MarkProtected-S.MarkWrongSide-S.MarkLegacyLoss-S.MarkIndividualLoss);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] QUALITY reason=%s time=%.2f team=%d part=1/5 avgLegacyDelta=%.2f"),
+            Reason, Now, TeamIndex, S.MarkLegacyDelta/K);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] QUALITY reason=%s time=%.2f team=%d part=2/5 avgForecastDelta=%.2f avgGain=%.2f"),
+            Reason, Now, TeamIndex, S.MarkForecastDelta/K, S.MarkGain/K);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] QUALITY reason=%s time=%.2f team=%d part=3/5 avgDistanceDelta=%.1f"),
+            Reason, Now, TeamIndex, S.MarkDistanceDelta/K);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] QUALITY reason=%s time=%.2f team=%d part=4/5 avgFutureDistanceDelta=%.1f"),
+            Reason, Now, TeamIndex, S.MarkFutureDistanceDelta/K);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] QUALITY reason=%s time=%.2f team=%d part=5/5 totalMs=%.3f maxMs=%.4f"),
+            Reason, Now, TeamIndex, S.MarkMs, S.MarkMaxMs);
         const double L = static_cast<double>(FMath::Max(1, S.PassLaneChanged));
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] LANES reason=%s time=%.2f team=%d searches=%d noReceivers=%d receivers=%d candidates=%d changed=%d noGain=%d navRejected=%d humanClaim=%d"),
-            Reason, Now, TeamIndex, S.PassLaneSearches, S.PassLaneNoReceivers, S.PassLaneReceivers,
-            S.PassLaneCandidates, S.PassLaneChanged, S.PassLaneNoGain, S.PassLaneNavRejected, S.PassLaneHumanClaim);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] LANES reason=%s time=%.2f team=%d part=1/4 searches=%d noReceivers=%d"),
+            Reason, Now, TeamIndex, S.PassLaneSearches, S.PassLaneNoReceivers);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] LANES reason=%s time=%.2f team=%d part=2/4 receivers=%d candidates=%d"),
+            Reason, Now, TeamIndex, S.PassLaneReceivers, S.PassLaneCandidates);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] LANES reason=%s time=%.2f team=%d part=3/4 changed=%d noGain=%d navRejected=%d"),
+            Reason, Now, TeamIndex, S.PassLaneChanged, S.PassLaneNoGain, S.PassLaneNavRejected);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] LANES reason=%s time=%.2f team=%d part=4/4 humanClaim=%d"),
+            Reason, Now, TeamIndex, S.PassLaneHumanClaim);
         UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] REJECT reason=%s time=%.2f team=%d unsafe=%d late=%d noBenefit=%d"),
             Reason, Now, TeamIndex, S.PassLaneUnsafe, S.PassLaneLate, S.PassLaneNoBenefit);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] QUALITY reason=%s time=%.2f team=%d avgDelta=%.4f avgCurrentDelta=%.4f avgFutureDelta=%.4f avgShift=%.1f avgArrivalDelta=%.3f avgGain=%.4f totalMs=%.3f maxMs=%.4f"),
-            Reason, Now, TeamIndex, S.PassLaneDelta/L, S.PassLaneCurrentDelta/L, S.PassLaneFutureDelta/L,
-            S.PassLaneShift/L, S.PassLaneArrivalDelta/L, S.PassLaneGain/L, S.PassLaneMs, S.PassLaneMaxMs);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] QUALITY reason=%s time=%.2f team=%d part=1/4 avgDelta=%.4f avgCurrentDelta=%.4f"),
+            Reason, Now, TeamIndex, S.PassLaneDelta/L, S.PassLaneCurrentDelta/L);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] QUALITY reason=%s time=%.2f team=%d part=2/4 avgFutureDelta=%.4f avgShift=%.1f"),
+            Reason, Now, TeamIndex, S.PassLaneFutureDelta/L, S.PassLaneShift/L);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] QUALITY reason=%s time=%.2f team=%d part=3/4 avgArrivalDelta=%.3f avgGain=%.4f"),
+            Reason, Now, TeamIndex, S.PassLaneArrivalDelta/L, S.PassLaneGain/L);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] QUALITY reason=%s time=%.2f team=%d part=4/4 totalMs=%.3f maxMs=%.4f"),
+            Reason, Now, TeamIndex, S.PassLaneMs, S.PassLaneMaxMs);
         const double V = static_cast<double>(FMath::Max(1, S.VacancyChanged));
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] VACANCY reason=%s time=%.2f team=%d searches=%d noDeparture=%d otherPlayer=%d noNeed=%d signals=%d candidates=%d changed=%d noGain=%d navRejected=%d humanClaim=%d"),
-            Reason, Now, TeamIndex, S.VacancySearches, S.VacancyNoDeparture, S.VacancyOtherPlayer, S.VacancyNoNeed, S.VacancySignals,
-            S.VacancyCandidates, S.VacancyChanged, S.VacancyNoGain, S.VacancyNavRejected, S.VacancyHumanClaim);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] VACANCY reason=%s time=%.2f team=%d part=1/5 searches=%d noDeparture=%d"),
+            Reason, Now, TeamIndex, S.VacancySearches, S.VacancyNoDeparture);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] VACANCY reason=%s time=%.2f team=%d part=2/5 otherPlayer=%d noNeed=%d"),
+            Reason, Now, TeamIndex, S.VacancyOtherPlayer, S.VacancyNoNeed);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] VACANCY reason=%s time=%.2f team=%d part=3/5 signals=%d candidates=%d"),
+            Reason, Now, TeamIndex, S.VacancySignals, S.VacancyCandidates);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] VACANCY reason=%s time=%.2f team=%d part=4/5 changed=%d noGain=%d"),
+            Reason, Now, TeamIndex, S.VacancyChanged, S.VacancyNoGain);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] VACANCY reason=%s time=%.2f team=%d part=5/5 navRejected=%d humanClaim=%d"),
+            Reason, Now, TeamIndex, S.VacancyNavRejected, S.VacancyHumanClaim);
         UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] REJECT reason=%s time=%.2f team=%d unsafe=%d late=%d noBenefit=%d"),
             Reason, Now, TeamIndex, S.VacancyUnsafe, S.VacancyLate, S.VacancyNoBenefit);
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] QUALITY reason=%s time=%.2f team=%d avgDelta=%.4f avgHomeLoss=%.4f avgDeparture=%.4f avgThreat=%.4f avgShift=%.1f avgArrivalDelta=%.3f avgGain=%.4f totalMs=%.3f maxMs=%.4f"),
-            Reason, Now, TeamIndex, S.VacancyDelta/V, S.VacancyHomeLoss/V, S.VacancyDeparture/V, S.VacancyThreat/V,
-            S.VacancyShift/V, S.VacancyArrivalDelta/V, S.VacancyGain/V, S.VacancyMs, S.VacancyMaxMs);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] QUALITY reason=%s time=%.2f team=%d part=1/5 avgDelta=%.4f avgHomeLoss=%.4f"),
+            Reason, Now, TeamIndex, S.VacancyDelta/V, S.VacancyHomeLoss/V);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] QUALITY reason=%s time=%.2f team=%d part=2/5 avgDeparture=%.4f avgThreat=%.4f"),
+            Reason, Now, TeamIndex, S.VacancyDeparture/V, S.VacancyThreat/V);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] QUALITY reason=%s time=%.2f team=%d part=3/5 avgShift=%.1f avgArrivalDelta=%.3f"),
+            Reason, Now, TeamIndex, S.VacancyShift/V, S.VacancyArrivalDelta/V);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] QUALITY reason=%s time=%.2f team=%d part=4/5 avgGain=%.4f totalMs=%.3f"),
+            Reason, Now, TeamIndex, S.VacancyGain/V, S.VacancyMs);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] QUALITY reason=%s time=%.2f team=%d part=5/5 maxMs=%.4f"),
+            Reason, Now, TeamIndex, S.VacancyMaxMs);
+        if (bEnableCollectiveReachableVacancyIC542 && S.VacancySearches > 0)
+        {
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.2] RELATIVE reason=%s time=%.2f team=%d rescued=%d rejected=%d"),
+                Reason, Now, TeamIndex, S.VacancyRelativeRescuedIC542, S.VacancyRelativeRejectedIC542);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.2] TACTICAL reason=%s time=%.2f team=%d part=1/2 elections=%d changed=%d"),
+                Reason, Now, TeamIndex, S.VacancyTacticalElectionsIC542, S.VacancyTacticalChangedIC542);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.2] TACTICAL reason=%s time=%.2f team=%d part=2/2 noRaw=%d"),
+                Reason, Now, TeamIndex, S.VacancyTacticalNoRawIC542);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.2] PARTIAL reason=%s time=%.2f team=%d part=1/2 used=%d avgCore=%.4f"),
+                Reason, Now, TeamIndex, S.VacancyPartialChangedIC542, S.VacancyCoreDeltaIC542/V);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.2] PARTIAL reason=%s time=%.2f team=%d part=2/2 avgPartial=%.4f"),
+                Reason, Now, TeamIndex, S.VacancyPartialDeltaIC542/V);
+        }
+        if (bEnableCollectiveReachableVacancyIC542 && bEnableCollectiveTemporalVacancyIC543 && S.VacancySearches > 0)
+        {
+            const double T = static_cast<double>(FMath::Max(1, S.VacancyTemporalChangedIC543));
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.3] TIME reason=%s time=%.2f team=%d part=1/3 rays=%d tests=%d"),
+                Reason, Now, TeamIndex, S.VacancyTemporalRaysIC543, S.VacancyTemporalTestsIC543);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.3] TIME reason=%s time=%.2f team=%d part=2/3 triggered=%d added=%d"),
+                Reason, Now, TeamIndex, S.VacancyTemporalTriggeredIC543, S.VacancyTemporalAddedIC543);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.3] TIME reason=%s time=%.2f team=%d part=3/3 scored=%d admitted=%d"),
+                Reason, Now, TeamIndex, S.VacancyTemporalScoredIC543, S.VacancyTemporalAdmittedIC543);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.3] RESULT reason=%s time=%.2f team=%d part=1/2 changed=%d rescued=%d"),
+                Reason, Now, TeamIndex, S.VacancyTemporalChangedIC543, S.VacancyTemporalRescuedIC543);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.3] RESULT reason=%s time=%.2f team=%d part=2/2 avgShift=%.1f dt=%.3f"),
+                Reason, Now, TeamIndex, S.VacancyTemporalShiftIC543/T, S.VacancyTemporalArrivalIC543/T);
+        }
         if (S.VacancyDiagSearches > 0)
         {
             const double D = static_cast<double>(FMath::Max(1, S.VacancyDiagValidDeparture));
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE reason=%s time=%.2f team=%d searches=%d valid=%d invalidAnchor=%d radius=%d depth=%d gap=%d returning=%d notCloser=%d away=%d weak=%d avgGap=%.1f avgFutureGap=%.1f avgDepthGap=%.1f samples=%d"),
-                Reason, Now, TeamIndex, S.VacancyDiagSearches, S.VacancyDiagValidDeparture, S.VacancyDiagInvalidAnchor, S.VacancyDiagRadius,
-                S.VacancyDiagDepth, S.VacancyDiagGap, S.VacancyDiagReturn, S.VacancyDiagNotCloser, S.VacancyDiagAway, S.VacancyDiagWeak,
-                S.VacancyDiagGapSum/D, S.VacancyDiagFutureGapSum/D, S.VacancyDiagDepthSum/D, S.VacancyDiagDepartureSamples);
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION_SUM reason=%s time=%.2f team=%d elections=%d eligible=%d ranked=%d homeInvalid=%d rankNear=%d rankFar=%d noCompensator=%d otherChosen=%d anchor=%d threat=%d covered=%d baseNear=%d"),
-                Reason, Now, TeamIndex, S.VacancyDiagElections, S.VacancyDiagEligible, S.VacancyDiagRanked, S.VacancyDiagHomeInvalid,
-                S.VacancyDiagRankNear, S.VacancyDiagRankFar, S.VacancyDiagNoCompensator, S.VacancyDiagOtherChosen,
-                S.VacancyDiagAnchor, S.VacancyDiagThreat, S.VacancyDiagCovered, S.VacancyDiagBaseNear);
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] VALUE reason=%s time=%.2f team=%d valueInvalid=%d noDelta=%d homeLoss=%d belowGain=%d scored=%d samples=%d"),
-                Reason, Now, TeamIndex, S.VacancyDiagValueInvalid, S.VacancyDiagNoDelta, S.VacancyDiagHomeLoss, S.VacancyDiagBelowGain, S.VacancyDiagScored, S.VacancyDiagActualSamples);
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] SHADOW reason=%s time=%.2f team=%d samples=%d players=%d comparable=%d nominalAccepted=%d alternativeAccepted=%d rescued=%d better=%d shadowMs=%.3f shadowMaxMs=%.4f"),
-                Reason, Now, TeamIndex, S.VacancyDiagElectionSamples, S.VacancyDiagShadowPlayers, S.VacancyDiagShadowComparable,
-                S.VacancyDiagShadowNominalAccepted, S.VacancyDiagShadowAlternativeAccepted, S.VacancyDiagShadowRescued, S.VacancyDiagShadowBetter,
-                S.VacancyDiagShadowMs, S.VacancyDiagShadowMaxMs);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE reason=%s time=%.2f team=%d part=1/6 searches=%d valid=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagSearches, S.VacancyDiagValidDeparture);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE reason=%s time=%.2f team=%d part=2/6 invalidAnchor=%d radius=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagInvalidAnchor, S.VacancyDiagRadius);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE reason=%s time=%.2f team=%d part=3/6 depth=%d gap=%d returning=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagDepth, S.VacancyDiagGap, S.VacancyDiagReturn);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE reason=%s time=%.2f team=%d part=4/6 notCloser=%d away=%d weak=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagNotCloser, S.VacancyDiagAway, S.VacancyDiagWeak);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE reason=%s time=%.2f team=%d part=5/6 avgGap=%.1f avgFutureGap=%.1f"),
+                Reason, Now, TeamIndex, S.VacancyDiagGapSum/D, S.VacancyDiagFutureGapSum/D);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE reason=%s time=%.2f team=%d part=6/6 avgDepthGap=%.1f samples=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagDepthSum/D, S.VacancyDiagDepartureSamples);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION_SUM reason=%s time=%.2f team=%d part=1/6 elections=%d eligible=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagElections, S.VacancyDiagEligible);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION_SUM reason=%s time=%.2f team=%d part=2/6 ranked=%d homeInvalid=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagRanked, S.VacancyDiagHomeInvalid);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION_SUM reason=%s time=%.2f team=%d part=3/6 rankNear=%d rankFar=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagRankNear, S.VacancyDiagRankFar);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION_SUM reason=%s time=%.2f team=%d part=4/6 noCompensator=%d otherChosen=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagNoCompensator, S.VacancyDiagOtherChosen);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION_SUM reason=%s time=%.2f team=%d part=5/6 anchor=%d threat=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagAnchor, S.VacancyDiagThreat);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION_SUM reason=%s time=%.2f team=%d part=6/6 covered=%d baseNear=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagCovered, S.VacancyDiagBaseNear);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] VALUE reason=%s time=%.2f team=%d part=1/3 valueInvalid=%d noDelta=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagValueInvalid, S.VacancyDiagNoDelta);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] VALUE reason=%s time=%.2f team=%d part=2/3 homeLoss=%d belowGain=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagHomeLoss, S.VacancyDiagBelowGain);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] VALUE reason=%s time=%.2f team=%d part=3/3 scored=%d samples=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagScored, S.VacancyDiagActualSamples);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] SHADOW reason=%s time=%.2f team=%d part=1/5 samples=%d players=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagElectionSamples, S.VacancyDiagShadowPlayers);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] SHADOW reason=%s time=%.2f team=%d part=2/5 comparable=%d nominalAccepted=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagShadowComparable, S.VacancyDiagShadowNominalAccepted);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] SHADOW reason=%s time=%.2f team=%d part=3/5 alternativeAccepted=%d rescued=%d"),
+                Reason, Now, TeamIndex, S.VacancyDiagShadowAlternativeAccepted, S.VacancyDiagShadowRescued);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] SHADOW reason=%s time=%.2f team=%d part=4/5 better=%d shadowMs=%.3f"),
+                Reason, Now, TeamIndex, S.VacancyDiagShadowBetter, S.VacancyDiagShadowMs);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] SHADOW reason=%s time=%.2f team=%d part=5/5 shadowMaxMs=%.4f"),
+                Reason, Now, TeamIndex, S.VacancyDiagShadowMaxMs);
         }
     };
     Report(0, PlayerCollectiveDefenseIC5);
@@ -10637,9 +10764,16 @@ FVector ASoccerMatchManager::AdjustCollectiveCenterCoverLocationIC51(
     if (bLog && World->GetTimeSeconds() - Stats.LastSpatialLog >= 0.75f)
     {
         Stats.LastSpatialLog = World->GetTimeSeconds();
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] TARGET time=%.3f team=%d cover=%s lane=%s pressure=%s shift=%.1f laneGap=%.1f->%.1f pressureGap=%.1f->%.1f arrival=%.3f->%.3f vacancy=%.4f gain=%.4f"),
-            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Cover->GetName(), *Lane->GetName(), *Pressure->GetName(), Shift,
-            OldLaneGap, Value.LaneGap, OldPressureGap, Value.PressureGap, Space.BaseArrival, Seconds, Value.VacancyGain, Value.Gain);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] TARGET time=%.3f team=%d part=1/5 cover=%s"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Cover->GetName());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] TARGET time=%.3f team=%d part=2/5 lane=%s"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Lane->GetName());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] TARGET time=%.3f team=%d part=3/5 pressure=%s shift=%.1f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Pressure->GetName(), Shift);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] TARGET time=%.3f team=%d part=4/5 laneGap=%.1f->%.1f pressureGap=%.1f->%.1f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, OldLaneGap, Value.LaneGap, OldPressureGap, Value.PressureGap);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.1] TARGET time=%.3f team=%d part=5/5 arrival=%.3f->%.3f vacancy=%.4f gain=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Space.BaseArrival, Seconds, Value.VacancyGain, Value.Gain);
     }
     return Result;
 }
@@ -10848,9 +10982,16 @@ FVector ASoccerMatchManager::AdjustCollectivePassLaneLocationIC53(
     {
         Stats.LastPassLaneLog = World->GetTimeSeconds();
         const ASoccerCharacterBase* Receiver = Receivers.IsValidIndex(Value.BestLane) ? Receivers[Value.BestLane] : nullptr;
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] SCREEN time=%.3f team=%d cover=%s carrier=%s receiver=%s lanes=%d shift=%.1f currentDelta=%.4f futureDelta=%.4f maxLoss=%.4f arrival=%.3f->%.3f gain=%.4f"),
-            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Cover->GetName(), *Carrier->GetName(),
-            Receiver ? *Receiver->GetName() : TEXT("None"), Lanes.Num(), Shift, Value.CurrentDelta, Value.FutureDelta, Value.MaxLoss, BaseArrival, Seconds, Gain);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] SCREEN time=%.3f team=%d part=1/5 cover=%s"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Cover->GetName());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] SCREEN time=%.3f team=%d part=2/5 carrier=%s"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Carrier->GetName());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] SCREEN time=%.3f team=%d part=3/5 receiver=%s lanes=%d"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Receiver ? *Receiver->GetName() : TEXT("None"), Lanes.Num());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] SCREEN time=%.3f team=%d part=4/5 shift=%.1f currentDelta=%.4f futureDelta=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Shift, Value.CurrentDelta, Value.FutureDelta);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.3] SCREEN time=%.3f team=%d part=5/5 maxLoss=%.4f arrival=%.3f->%.3f gain=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Value.MaxLoss, BaseArrival, Seconds, Gain);
     }
     return Result;
 }
@@ -10936,12 +11077,23 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
     const FVector RawVacancy = BuildDynamicTeamShapeLocationRaw(Team, Pressure, false);
     const FPointIC3 Vacancy = Point(RawVacancy), PressureNow = Point(Pressure->GetActorLocation());
     const FPointIC3 PressureNext = Forecast(Pressure, PressureNow);
-    const float Departure = VacatedDepartureIC54(Vacancy, PressureNow, PressureNext, Source, Radius);
+    const bool bReachable = bEnableCollectiveReachableVacancyIC542;
+    const bool bTemporal = bReachable && bEnableCollectiveTemporalVacancyIC543;
+    const ASoccerCharacterBase* Carrier = PossessingCharacter; // valid in IC5 context
+    const FPointIC3 FutureSource = Forecast(Carrier, Source);
+    const FPointIC3 PursuitSource = bReachable ? FutureSource : Source;
+    const float OldDeparture = VacatedDepartureIC54(Vacancy, PressureNow, PressureNext, Source, Radius);
+    const float Departure = bReachable ? VacatedDepartureIC542(Vacancy,PressureNow,PressureNext,Source,PursuitSource,Radius) : OldDeparture;
     const bool bInvalidAnchor = RawVacancy.ContainsNaN() || RawVacancy.IsNearlyZero() || !InField(Vacancy) || !InField(PressureNow);
+    if (bLog && bReachable && !bInvalidAnchor)
+    {
+        if (OldDeparture <= KINDA_SMALL_NUMBER && Departure > KINDA_SMALL_NUMBER) ++Stats.VacancyRelativeRescuedIC542;
+        if (OldDeparture > KINDA_SMALL_NUMBER && Departure <= KINDA_SMALL_NUMBER) ++Stats.VacancyRelativeRejectedIC542;
+    }
     if (bDiag)
     {
         const float Gap = (PressureNow-Vacancy).Size(), FutureGap = (PressureNext-Vacancy).Size();
-        const float NowThreat = (PressureNow-Source).Size(), FutureThreat = (PressureNext-Source).Size(), ZoneThreat = (Vacancy-Source).Size();
+        const float NowThreat = (PressureNow-Source).Size(), FutureThreat = (PressureNext-PursuitSource).Size(), ZoneThreat = (Vacancy-Source).Size();
         const TCHAR* Cause = TEXT("ok");
         if (bInvalidAnchor) { ++Stats.VacancyDiagInvalidAnchor; Cause = TEXT("invalidAnchor"); }
         else
@@ -10961,10 +11113,29 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
             World->GetTimeSeconds()-Stats.LastVacancyDiagDeparture >= 0.75f)
         {
             ++Stats.VacancyDiagDepartureSamples; Stats.LastVacancyDiagDeparture = World->GetTimeSeconds();
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE_CASE time=%.3f team=%d player=%s pressure=%s cause=%s zone=(%.1f,%.1f) now=(%.1f,%.1f) next=(%.1f,%.1f) source=(%.1f,%.1f) gap=%.1f futureGap=%.1f zoneThreat=%.1f nowThreat=%.1f futureThreat=%.1f departure=%.4f"),
-                World->GetTimeSeconds(), bPlayer ? 0 : 1, *Player->GetName(), *Pressure->GetName(), Cause,
-                Vacancy.X, Vacancy.Y, PressureNow.X, PressureNow.Y, PressureNext.X, PressureNext.Y, Source.X, Source.Y,
-                Gap, FutureGap, ZoneThreat, NowThreat, FutureThreat, Departure);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE_CASE time=%.3f team=%d part=1/8 player=%s"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, *Player->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE_CASE time=%.3f team=%d part=2/8 pressure=%s"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, *Pressure->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE_CASE time=%.3f team=%d part=3/8 cause=%s"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, Cause);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE_CASE time=%.3f team=%d part=4/8 zone=(%.1f,%.1f) now=(%.1f,%.1f)"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, Vacancy.X, Vacancy.Y, PressureNow.X, PressureNow.Y);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE_CASE time=%.3f team=%d part=5/8 next=(%.1f,%.1f) source=(%.1f,%.1f)"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, PressureNext.X, PressureNext.Y, Source.X, Source.Y);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE_CASE time=%.3f team=%d part=6/8 gap=%.1f futureGap=%.1f zoneThreat=%.1f"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, Gap, FutureGap, ZoneThreat);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE_CASE time=%.3f team=%d part=7/8 nowThreat=%.1f futureThreat=%.1f"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, NowThreat, FutureThreat);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] DEPARTURE_CASE time=%.3f team=%d part=8/8 departure=%.4f"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, Departure);
+            if (bReachable)
+            {
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.2] PURSUIT time=%.3f team=%d part=1/2 sourceNext=(%.1f,%.1f) oldFutureGap=%.1f"),
+                    World->GetTimeSeconds(), bPlayer ? 0 : 1, PursuitSource.X, PursuitSource.Y, (PressureNext-Source).Size());
+                UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.2] PURSUIT time=%.3f team=%d part=2/2 newFutureGap=%.1f"),
+                    World->GetTimeSeconds(), bPlayer ? 0 : 1, FutureThreat);
+            }
         }
     }
     if (bInvalidAnchor || Departure <= KINDA_SMALL_NUMBER)
@@ -10976,8 +11147,10 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
     struct FVacancyActor { const ASoccerCharacterBase* Actor; FPointIC3 Now, Next; };
     TArray<FVacancyActor> Mates, Rivals;
     TArray<FPointIC3> OtherCompactAnchors;
-    struct FVacancyRankIC541 { const ASoccerAICharacter* Actor; float Rank; };
-    TArray<FVacancyRankIC541> Ranked;
+    struct FVacancyRankIC541 { const ASoccerAICharacter* Actor; float Rank; FVector Normal = FVector(0.0f,0.0f,0.0f); };
+    TArray<FVacancyRankIC541> Ranked, Pending;
+    struct FNearbyReceiverIC542 { FPointIC3 Pos; float Weight; bool bFuture; };
+    TArray<FNearbyReceiverIC542> Nearby;
     if (bDiag) ++Stats.VacancyDiagElections;
     for (TActorIterator<ASoccerCharacterBase> It(World); It; ++It)
     {
@@ -10999,6 +11172,11 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
             { if (bDiag) ++Stats.VacancyDiagHomeInvalid; continue; }
             if (AI != Player) OtherCompactAnchors.Add(Home);
             const float Rank = (Home-Vacancy).Size();
+            if (bReachable)
+            {
+                if (!Probe) { FVacancyRankIC541 R; R.Actor = AI; R.Rank = Rank; Pending.Add(R); }
+                continue;
+            }
             if (Rank > Radius+Reach || Rank < 60.0f)
             { if (bDiag) { if (Rank > Radius+Reach) ++Stats.VacancyDiagRankFar; else ++Stats.VacancyDiagRankNear; } continue; }
             if (bDiag) { ++Stats.VacancyDiagRanked; FVacancyRankIC541 R; R.Actor = AI; R.Rank = Rank; Ranked.Add(R); }
@@ -11006,6 +11184,44 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
             { Chosen = AI; BestRank = Rank; }
         }
         else if (P->GetTeam() == GetOppositeTeam(Team)) Rivals.Add(A);
+    }
+    if (bReachable)
+    {
+        // Only currently lawful, forward passing options near the vacated
+        // sector qualify for peripheral coverage. Current and forecast are
+        // separate observations, not knowledge of the next actual pass.
+        for (const auto& R : Rivals)
+        {
+            if (R.Actor == Carrier || !CanCharacterBePassReceiverNow(Carrier,R.Actor)) continue;
+            const auto AddNearby = [&](const FPointIC3& P, const FPointIC3& From, bool bFuture)
+            {
+                const float Weight = ZoneCoverIC54(Vacancy,P,Radius)*(bFuture ? 0.75f : 1.0f);
+                if (Weight <= KINDA_SMALL_NUMBER || PassLaneWeightIC53(From,P,Depth,LS,WS,AttackDecisionMinPassDistance,AttackDecisionMaxPassDistance) <= KINDA_SMALL_NUMBER) return;
+                FNearbyReceiverIC542 N; N.Pos = P; N.Weight = Weight; N.bFuture = bFuture; Nearby.Add(N);
+            };
+            AddNearby(R.Now,Source,false); AddNearby(R.Next,FutureSource,true);
+        }
+        for (const auto& R : Pending)
+        {
+            const FVector Normal = R.Actor == Player ? BaseLocation : BuildDefendCompactShapeLocation(R.Actor);
+            const FPointIC3 Home = Point(Normal);
+            if (Normal.ContainsNaN() || Normal.IsNearlyZero() || !InField(Home) || Home.X > Source.X)
+            { if (bDiag) ++Stats.VacancyDiagHomeInvalid; continue; }
+            if ((Home-Vacancy).Size() < 60.0f)
+            { if (bDiag) ++Stats.VacancyDiagRankNear; continue; }
+            const auto Reachable = [&](const FPointIC3& Target)
+            {
+                const FPointIC3 Offset = ReachVacancyOffsetIC542(Target-Home,Reach);
+                return (Target-(Home+Offset)).Size() < Radius;
+            };
+            bool bCanCover = Reachable(Vacancy);
+            for (const auto& N : Nearby) if (Reachable(N.Pos)) { bCanCover = true; break; }
+            if (!bCanCover) { if (bDiag) ++Stats.VacancyDiagRankFar; continue; }
+            FVacancyRankIC541 RankedPlayer = R; RankedPlayer.Normal = Normal; Ranked.Add(RankedPlayer);
+            if (bDiag) ++Stats.VacancyDiagRanked;
+            if (!Chosen || R.Rank < BestRank || (R.Rank == BestRank && R.Actor->GetUniqueID() < Chosen->GetUniqueID()))
+            { Chosen = R.Actor; BestRank = R.Rank; }
+        }
     }
     // Sample the same scene for each eligible ranked player, using the normal
     // projected compact destination and exactly the IC5.4 raw candidate tests.
@@ -11019,19 +11235,36 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
         const int32 Case = Stats.VacancyDiagElectionSamples;
         FVacancyProbeIC541 Nominal, Alternative;
         const ASoccerAICharacter* AlternativeActor = nullptr;
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION time=%.3f team=%d case=%d request=%s pressure=%s chosen=%s ranked=%d rank=%.1f zone=(%.1f,%.1f) now=(%.1f,%.1f) next=(%.1f,%.1f) source=(%.1f,%.1f) departure=%.4f"),
-            World->GetTimeSeconds(), bPlayer ? 0 : 1, Case, *Player->GetName(), *Pressure->GetName(), Chosen ? *Chosen->GetName() : TEXT("None"),
-            Ranked.Num(), Chosen ? BestRank : -1.0f, Vacancy.X, Vacancy.Y, PressureNow.X, PressureNow.Y, PressureNext.X, PressureNext.Y, Source.X, Source.Y, Departure);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION time=%.3f team=%d part=1/6 case=%d request=%s"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Case, *Player->GetName());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION time=%.3f team=%d part=2/6 pressure=%s"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Pressure->GetName());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION time=%.3f team=%d part=3/6 chosen=%s ranked=%d"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Chosen ? *Chosen->GetName() : TEXT("None"), Ranked.Num());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION time=%.3f team=%d part=4/6 rank=%.1f zone=(%.1f,%.1f)"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Chosen ? BestRank : -1.0f, Vacancy.X, Vacancy.Y);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION time=%.3f team=%d part=5/6 now=(%.1f,%.1f) next=(%.1f,%.1f)"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, PressureNow.X, PressureNow.Y, PressureNext.X, PressureNext.Y);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] ELECTION time=%.3f team=%d part=6/6 source=(%.1f,%.1f) departure=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Source.X, Source.Y, Departure);
         for (const auto& R : Ranked)
         {
             FVacancyProbeIC541 Result;
-            const FVector ProbeBase = R.Actor == Player ? BaseLocation : BuildDefendCompactShapeLocation(R.Actor);
+            const FVector ProbeBase = bReachable ? R.Normal : (R.Actor == Player ? BaseLocation : BuildDefendCompactShapeLocation(R.Actor));
             AdjustCollectiveVacatedSpaceIC54(R.Actor, ProbeBase, &Result);
             ++Stats.VacancyDiagShadowPlayers;
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] PROBE time=%.3f team=%d case=%d player=%s nominal=%d rank=%.1f currentGap=%.1f baseGap=%.1f stage=%s threat=%.4f other=%.4f homeThreat=%.4f otherHome=%.4f candidates=%d scored=%d hasScore=%d bestScore=%.4f rawAccepted=%d"),
-                World->GetTimeSeconds(), bPlayer ? 0 : 1, Case, *R.Actor->GetName(), R.Actor == Chosen ? 1 : 0, R.Rank,
-                (Point(R.Actor->GetActorLocation())-Vacancy).Size(), (Point(ProbeBase)-Vacancy).Size(), Result.Stage,
-                Result.Threat, Result.Other, Result.HomeThreat, Result.OtherHome, Result.Candidates, Result.Scored, Result.bHasScore ? 1 : 0, Result.BestScore, Result.bRawAccepted ? 1 : 0);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] PROBE time=%.3f team=%d part=1/6 case=%d player=%s"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, Case, *R.Actor->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] PROBE time=%.3f team=%d part=2/6 nominal=%d rank=%.1f currentGap=%.1f"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, R.Actor == Chosen ? 1 : 0, R.Rank, (Point(R.Actor->GetActorLocation())-Vacancy).Size());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] PROBE time=%.3f team=%d part=3/6 baseGap=%.1f stage=%s"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, (Point(ProbeBase)-Vacancy).Size(), Result.Stage);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] PROBE time=%.3f team=%d part=4/6 threat=%.4f other=%.4f homeThreat=%.4f"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, Result.Threat, Result.Other, Result.HomeThreat);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] PROBE time=%.3f team=%d part=5/6 otherHome=%.4f candidates=%d scored=%d"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, Result.OtherHome, Result.Candidates, Result.Scored);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] PROBE time=%.3f team=%d part=6/6 hasScore=%d bestScore=%.4f rawAccepted=%d"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, Result.bHasScore ? 1 : 0, Result.BestScore, Result.bRawAccepted ? 1 : 0);
             if (R.Actor == Chosen) Nominal = Result;
             else if (Result.bRawAccepted && (!AlternativeActor || Result.BestScore > Alternative.BestScore ||
                 (Result.BestScore == Alternative.BestScore && R.Actor->GetUniqueID() < AlternativeActor->GetUniqueID())))
@@ -11044,13 +11277,44 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
             if (AlternativeActor) ++Stats.VacancyDiagShadowAlternativeAccepted;
             if (!Nominal.bRawAccepted && AlternativeActor) ++Stats.VacancyDiagShadowRescued;
             if (Nominal.bRawAccepted && AlternativeActor && Alternative.BestScore > Nominal.BestScore) ++Stats.VacancyDiagShadowBetter;
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] COMPARE time=%.3f team=%d case=%d nominal=%s alternative=%s nominalAccepted=%d alternativeAccepted=%d nominalGain=%.4f alternativeGain=%.4f"),
-                World->GetTimeSeconds(), bPlayer ? 0 : 1, Case, *Chosen->GetName(), AlternativeActor ? *AlternativeActor->GetName() : TEXT("None"),
-                Nominal.bRawAccepted ? 1 : 0, AlternativeActor ? 1 : 0, Nominal.BestScore, Alternative.BestScore);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] COMPARE time=%.3f team=%d part=1/4 case=%d nominal=%s"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, Case, *Chosen->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] COMPARE time=%.3f team=%d part=2/4 alternative=%s"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, AlternativeActor ? *AlternativeActor->GetName() : TEXT("None"));
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] COMPARE time=%.3f team=%d part=3/4 nominalAccepted=%d alternativeAccepted=%d"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, Nominal.bRawAccepted ? 1 : 0, AlternativeActor ? 1 : 0);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] COMPARE time=%.3f team=%d part=4/4 nominalGain=%.4f alternativeGain=%.4f"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, Nominal.BestScore, Alternative.BestScore);
         }
         ShadowSeconds = FPlatformTime::Seconds()-ShadowStart;
         const double ShadowMs = ShadowSeconds*1000.0;
         Stats.VacancyDiagShadowMs += ShadowMs; Stats.VacancyDiagShadowMaxMs = FMath::Max(Stats.VacancyDiagShadowMaxMs, ShadowMs);
+    }
+    if (bReachable && !Probe && Ranked.Num() >= 2)
+    {
+        // Evaluate all raw reachable alternatives using the same scorer and
+        // guards. Stable tie by actor ID; no dependence on diagnostic flag or
+        // requesting player. Only the elected player's normal call publishes.
+        const ASoccerAICharacter* Nominal = Chosen;
+        const ASoccerAICharacter* Tactical = nullptr;
+        float TacticalGain = MinGain;
+        for (const auto& R : Ranked)
+        {
+            FVacancyProbeIC541 Result; Result.bSilentIC542 = true;
+            AdjustCollectiveVacatedSpaceIC54(R.Actor,R.Normal,&Result);
+            if (Result.bRawAccepted && (!Tactical || Result.BestScore > TacticalGain ||
+                (Result.BestScore == TacticalGain && R.Actor->GetUniqueID() < Tactical->GetUniqueID())))
+            { Tactical = R.Actor; TacticalGain = Result.BestScore; }
+        }
+        if (bLog)
+        {
+            ++Stats.VacancyTacticalElectionsIC542;
+            if (!Tactical) ++Stats.VacancyTacticalNoRawIC542;
+            else if (Tactical != Nominal) ++Stats.VacancyTacticalChangedIC542;
+        }
+        // Keep the nominal for normal noNeed/noGain diagnostics if no raw
+        // winner exists. Navigation failure never triggers a second move.
+        if (Tactical) Chosen = Tactical;
     }
     if (!Probe && Chosen != Player)
     {
@@ -11097,8 +11361,6 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
     // Protect existing forward pass screens too. The selected compact player
     // must not open a line merely to improve coverage of a nominal slot.
     TArray<FPassLaneIC53> Lanes;
-    const ASoccerCharacterBase* Carrier = PossessingCharacter;
-    const FPointIC3 FutureSource = Forecast(Carrier, Source);
     const float LaneRadius = FMath::Clamp(CollectivePassLaneRadiusIC53, 150.0f, 500.0f);
     const float ReceiverRadius = FMath::Clamp(DefensiveDangerousReceiverFreeRadius, 200.0f, 1000.0f);
     for (const auto& R : Rivals)
@@ -11150,8 +11412,32 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
         return ReleaseArrivalSecondsIC43(Distance, FVector::DotProduct(CurrentVelocity, D/FMath::Max(1.0f, Distance)), Movement->GetMaxSpeed(), Movement->MaxAcceleration);
     };
     const float BaseArrival = Arrival(BaseLocation);
+    // Marginal coverage of an actual outlet in the vacancy's neighbourhood.
+    // No extra credit for a teammate's already covered receiver.
+    struct FOutletIC542 { FPointIC3 Pos; float Weight, Other; };
+    TArray<FOutletIC542> Outlets;
+    if (bReachable) for (const auto& N : Nearby)
+    {
+        FOutletIC542 O; O.Pos = N.Pos; O.Weight = N.Weight; O.Other = 0.0f;
+        for (const auto& M : Mates) if (M.Actor != Player)
+            O.Other = FMath::Max(O.Other,ZoneCoverIC54(N.Pos,N.bFuture ? M.Next : M.Now,Radius));
+        O.Other = FMath::Max(O.Other,FMath::Max(ZoneCoverIC54(N.Pos,LaneAnchor,Radius),ZoneCoverIC54(N.Pos,CenterAnchor,Radius)));
+        for (const auto& Home : OtherCompactAnchors) O.Other = FMath::Max(O.Other,ZoneCoverIC54(N.Pos,Home,Radius));
+        Outlets.Add(O);
+    }
+    const auto ReceiverDelta = [&](const FPointIC3& P)
+    {
+        float Delta = 0.0f;
+        for (const auto& O : Outlets) Delta = FMath::Max(Delta,VacancyThreatDeltaIC542(Base,P,O.Pos,Radius,O.Weight,O.Other));
+        return Delta;
+    };
+    const auto CoreDelta = [&](const FPointIC3& P)
+    { return FMath::Max(Other,ZoneCoverIC54(Vacancy,P,Radius))-FMath::Max(Other,ZoneCoverIC54(Vacancy,Base,Radius)); };
     const auto Value = [&](const FPointIC3& P, float Seconds)
-    { return EvaluateVacatedSpaceIC54(Base, P, Vacancy, Radius, Reach, Departure, ThreatWeight, HomeThreat, Other, OtherHome, Reading, Seconds, BaseArrival); };
+    {
+        if (bReachable) return EvaluateVacatedSpaceIC542(Base,P,Vacancy,Radius,Reach,Departure,ThreatWeight,HomeThreat,Other,OtherHome,Reading,Seconds,BaseArrival,ReceiverDelta(P));
+        return EvaluateVacatedSpaceIC54(Base,P,Vacancy,Radius,Reach,Departure,ThreatWeight,HomeThreat,Other,OtherHome,Reading,Seconds,BaseArrival);
+    };
     const FPointIC3 To = Vacancy-Base;
     const float Distance = To.Size();
     const float Step = FMath::Min(Reach, Distance);
@@ -11159,26 +11445,98 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
     float BestGain = MinGain;
     // Probe logs are bounded by the outer election sample limit. A raw
     // candidate rejected by geometry or arrival has no evaluated score.
+    int32 CandidateIndexIC542 = 0;
     const auto ReportCandidate = [&](const TCHAR* Stage, const FPointIC3& P, float Seconds, const FVacatedSpaceValueIC54* V)
     {
-        if (!Probe && !bSampleActual) return;
+        if ((Probe && Probe->bSilentIC542) || (!Probe && !bSampleActual)) return;
         const float Shift = (P-Base).Size();
         const float Benefit = V ? V->Delta*UnitIC3(Departure)*UnitIC3(ThreatWeight)*(0.35f+0.65f*UnitIC3(Reading)) : 0.0f;
         const float ShiftCost = 0.035f*Shift/Reach;
         const float ArrivalCost = FMath::IsFinite(Seconds) && FMath::IsFinite(BaseArrival) ? 0.20f*FMath::Max(0.0f,Seconds-BaseArrival) : 0.0f;
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d shadow=%d case=%d player=%s pressure=%s stage=%s base=(%.1f,%.1f) target=(%.1f,%.1f) shift=%.1f departure=%.4f threat=%.4f other=%.4f homeThreat=%.4f otherHome=%.4f reading=%.4f arrival=%.3f->%.3f hasValue=%d delta=%.4f homeLoss=%.4f benefit=%.4f shiftCost=%.4f arrivalCost=%.4f gain=%.4f minGain=%.4f"),
-            World->GetTimeSeconds(), bPlayer ? 0 : 1, Probe ? 1 : 0, Probe ? Stats.VacancyDiagElectionSamples : Stats.VacancyDiagActualSamples,
-            *Player->GetName(), *Pressure->GetName(), Stage, Base.X, Base.Y, P.X, P.Y, Shift, Departure, ThreatWeight, Other, HomeThreat, OtherHome, Reading,
-            BaseArrival, Seconds, V ? 1 : 0, V ? V->Delta : 0.0f, V ? V->HomeLoss : 0.0f, Benefit, ShiftCost, ArrivalCost,
-            V ? Benefit-V->HomeLoss-ShiftCost-ArrivalCost : 0.0f, MinGain);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d part=1/11 shadow=%d case=%d alt=%d"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Probe ? 1 : 0, Probe ? Stats.VacancyDiagElectionSamples : Stats.VacancyDiagActualSamples, CandidateIndexIC542);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d part=2/11 player=%s"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Player->GetName());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d part=3/11 pressure=%s"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Pressure->GetName());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d part=4/11 stage=%s"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Stage);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d part=5/11 base=(%.1f,%.1f) target=(%.1f,%.1f)"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Base.X, Base.Y, P.X, P.Y);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d part=6/11 shift=%.1f departure=%.4f threat=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Shift, Departure, ThreatWeight);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d part=7/11 other=%.4f homeThreat=%.4f otherHome=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Other, HomeThreat, OtherHome);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d part=8/11 reading=%.4f arrival=%.3f->%.3f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Reading, BaseArrival, Seconds);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d part=9/11 hasValue=%d delta=%.4f homeLoss=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, V ? 1 : 0, V ? V->Delta : 0.0f, V ? V->HomeLoss : 0.0f);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d part=10/11 benefit=%.4f shiftCost=%.4f arrivalCost=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Benefit, ShiftCost, ArrivalCost);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] CANDIDATE time=%.3f team=%d part=11/11 gain=%.4f minGain=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, V ? Benefit-V->HomeLoss-ShiftCost-ArrivalCost : 0.0f, MinGain);
+        if (bReachable && V)
+        {
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.2] DETAIL time=%.3f team=%d alt=%d core=%.4f receiver=%.4f"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, CandidateIndexIC542, CoreDelta(P), 0.35f*ReceiverDelta(P));
+        }
     };
     const float Fractions[] = {0.5f, 1.0f};
-    for (float Fraction : Fractions)
+    TArray<FPointIC3> Offsets, TemporalRays;
+    const auto AddOffset = [&](const FPointIC3& D)
+    {
+        if (bReachable) for (const auto& Existing : Offsets) if ((D-Existing).Size() < 1.0f) return;
+        Offsets.Add(D);
+    };
+    if (bReachable)
+    {
+        const auto AddTowards = [&](const FPointIC3& P)
+        {
+            const FPointIC3 D = ReachVacancyOffsetIC542(P-Base,Reach);
+            for (float Fraction : Fractions) AddOffset(D*Fraction);
+            if (bTemporal)
+            {
+                for (const auto& Existing : TemporalRays) if ((D-Existing).Size() < 1.0f) return;
+                TemporalRays.Add(D);
+            }
+        };
+        AddTowards(Vacancy);
+        for (const auto& O : Outlets) AddTowards(O.Pos);
+    }
+    else for (float Fraction : Fractions)
     {
         const FPointIC3 D = To*(Fraction*Step/Distance);
-        const FVector Target = BaseLocation+Attack*(FMath::Clamp(D.X,-250.0f,250.0f)*LS)+Right*(D.Y*WS);
+        AddOffset(FPointIC3(FMath::Clamp(D.X,-250.0f,250.0f),D.Y));
+    }
+    // Preserve IC5.4.2 candidates and order. Additional candidates are
+    // evaluated by exactly the same safety and scoring functions below.
+    const int32 OriginalOffsetCount = Offsets.Num();
+    if (bTemporal)
+    {
+        for (const auto& Ray : TemporalRays)
+        {
+            const auto Estimate = [&](const FPointIC3& D)
+            { return Arrival(BaseLocation+Attack*(D.X*LS)+Right*(D.Y*WS)); };
+            const auto Temporal = BuildVacancyTemporalOffsetsIC543(Ray, BaseArrival, Estimate);
+            if (bLog)
+            {
+                ++Stats.VacancyTemporalRaysIC543;
+                Stats.VacancyTemporalTestsIC543 += Temporal.Tests;
+                if (Temporal.bTriggered) ++Stats.VacancyTemporalTriggeredIC543;
+            }
+            for (int I = 0; I < Temporal.Count; ++I) AddOffset(Temporal.Offsets[I]);
+        }
+        if (bLog) Stats.VacancyTemporalAddedIC543 += Offsets.Num()-OriginalOffsetCount;
+    }
+    bool bBestTemporal = false, bOriginalAdmitted = false;
+    for (int32 OffsetIndex = 0; OffsetIndex < Offsets.Num(); ++OffsetIndex)
+    {
+        const FPointIC3& D = Offsets[OffsetIndex];
+        const bool bAdaptive = bTemporal && OffsetIndex >= OriginalOffsetCount;
+        const FVector Target = BaseLocation+Attack*(D.X*LS)+Right*(D.Y*WS);
         const FPointIC3 P = Point(Target);
         if ((P-Base).Size() < 60.0f) continue;
+        ++CandidateIndexIC542;
         if (bLog) ++Stats.VacancyCandidates;
         if (Probe) ++Probe->Candidates;
         if (!Safe(P)) { if (bLog) ++Stats.VacancyUnsafe; ReportCandidate(TEXT("unsafe"), P, -1.0f, nullptr); continue; }
@@ -11190,6 +11548,7 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
         if (V.bSafe)
         {
             if (bDiag) ++Stats.VacancyDiagScored;
+            if (bLog && bAdaptive) ++Stats.VacancyTemporalScoredIC543;
             if (Probe) { ++Probe->Scored; if (!Probe->bHasScore || V.Gain > Probe->BestScore) Probe->BestScore = V.Gain; Probe->bHasScore = true; }
         }
         if (!V.bSafe || V.Gain <= MinGain)
@@ -11207,7 +11566,9 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
             continue;
         }
         ReportCandidate(TEXT("admissible"), P, Seconds, &V);
-        if (V.Gain > BestGain) { BestGain = V.Gain; Best = Target; }
+        if (bAdaptive) { if (bLog) ++Stats.VacancyTemporalAdmittedIC543; }
+        else bOriginalAdmitted = true;
+        if (V.Gain > BestGain) { BestGain = V.Gain; Best = Target; bBestTemporal = bAdaptive; }
     }
     if (Probe)
     {
@@ -11233,17 +11594,43 @@ FVector ASoccerMatchManager::AdjustCollectiveVacatedSpaceIC54(
     { if (bLog) ++Stats.VacancyHumanClaim; Finish(); return BaseLocation; }
     if (bLog)
     {
+        if (bBestTemporal)
+        {
+            ++Stats.VacancyTemporalChangedIC543;
+            if (!bOriginalAdmitted) ++Stats.VacancyTemporalRescuedIC543;
+            Stats.VacancyTemporalShiftIC543 += Shift;
+            Stats.VacancyTemporalArrivalIC543 += Seconds-BaseArrival;
+        }
         ++Stats.VacancyChanged; Stats.VacancyDelta += V.Delta; Stats.VacancyHomeLoss += V.HomeLoss;
         Stats.VacancyGain += V.Gain; Stats.VacancyShift += Shift; Stats.VacancyArrivalDelta += Seconds-BaseArrival;
         Stats.VacancyDeparture += Departure; Stats.VacancyThreat += ThreatWeight;
+        if (bReachable)
+        {
+            const float Core = CoreDelta(P), Partial = 0.35f*ReceiverDelta(P);
+            Stats.VacancyCoreDeltaIC542 += Core;
+            Stats.VacancyPartialDeltaIC542 += Partial;
+            if (Partial > Core) ++Stats.VacancyPartialChangedIC542;
+        }
     }
     Finish();
     if (bLog && World->GetTimeSeconds()-Stats.LastVacancyLog >= 0.75f)
     {
         Stats.LastVacancyLog = World->GetTimeSeconds();
-        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] COMPENSATE time=%.3f team=%d player=%s pressure=%s departure=%.4f threat=%.4f other=%.4f gap=%.1f->%.1f delta=%.4f homeLoss=%.4f shift=%.1f arrival=%.3f->%.3f gain=%.4f"),
-            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Player->GetName(), *Pressure->GetName(), Departure, ThreatWeight, Other,
-            (Base-Vacancy).Size(), (P-Vacancy).Size(), V.Delta, V.HomeLoss, Shift, BaseArrival, Seconds, V.Gain);
+        if (bBestTemporal)
+        {
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.3] ADAPT time=%.3f team=%d rescued=%d shift=%.1f dt=%.3f"),
+                World->GetTimeSeconds(), bPlayer ? 0 : 1, bOriginalAdmitted ? 0 : 1, Shift, Seconds-BaseArrival);
+        }
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] COMPENSATE time=%.3f team=%d part=1/5 player=%s"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Player->GetName());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] COMPENSATE time=%.3f team=%d part=2/5 pressure=%s"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, *Pressure->GetName());
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] COMPENSATE time=%.3f team=%d part=3/5 departure=%.4f threat=%.4f other=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Departure, ThreatWeight, Other);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] COMPENSATE time=%.3f team=%d part=4/5 gap=%.1f->%.1f delta=%.4f homeLoss=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, (Base-Vacancy).Size(), (P-Vacancy).Size(), V.Delta, V.HomeLoss);
+        UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4] COMPENSATE time=%.3f team=%d part=5/5 shift=%.1f arrival=%.3f->%.3f gain=%.4f"),
+            World->GetTimeSeconds(), bPlayer ? 0 : 1, Shift, BaseArrival, Seconds, V.Gain);
     }
     return Result;
 }
@@ -11882,10 +12269,18 @@ bool ASoccerMatchManager::TryAssignCollectiveDefensiveCoverIC5(ESoccerTeam Defen
         if (bChanged && Now - S.LastChangeLog >= 0.75f)
         {
             S.LastChangeLog = Now;
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] COVER time=%.3f team=%d pressure=%s oldLane=%s lane=%s oldCenter=%s center=%s laneDelta=%.2f centerDelta=%.2f readingDelta=%.2f gain=%.2f"),
-                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *Pressure->GetName(),
-                *Players[Pair.BaseLane]->GetName(), *OutLane->GetName(), *Players[Pair.BaseCenter]->GetName(), *OutCenter->GetName(),
-                Pair.LaneDelta, Pair.CenterDelta, Pair.ReadingDelta, Pair.Gain);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] COVER time=%.3f team=%d part=1/6 pressure=%s"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *Pressure->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] COVER time=%.3f team=%d part=2/6 oldLane=%s"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *Players[Pair.BaseLane]->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] COVER time=%.3f team=%d part=3/6 lane=%s"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *OutLane->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] COVER time=%.3f team=%d part=4/6 oldCenter=%s"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *Players[Pair.BaseCenter]->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] COVER time=%.3f team=%d part=5/6 center=%s laneDelta=%.2f"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *OutCenter->GetName(), Pair.LaneDelta);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] COVER time=%.3f team=%d part=6/6 centerDelta=%.2f readingDelta=%.2f gain=%.2f"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, Pair.CenterDelta, Pair.ReadingDelta, Pair.Gain);
         }
     }
     return bComplete;
@@ -22595,10 +22990,24 @@ void ASoccerMatchManager::RebuildExplicitIndividualMarkingAssignmentsForTeam(
         if (Now - MarkStatsIC52.LastMarkLog >= 0.75f)
         {
             MarkStatsIC52.LastMarkLog = Now;
-            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] EXCHANGE time=%.3f team=%d markerA=%s oldA=%s newA=%s markerB=%s oldB=%s newB=%s legacyDelta=%.2f forecastDelta=%.2f gain=%.2f distanceDelta=%.1f futureDistanceDelta=%.1f handover=%d"),
-                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *A.Marker->GetName(), *A.Target->GetName(), *B.Target->GetName(),
-                *B.Marker->GetName(), *B.Target->GetName(), *A.Target->GetName(), Exchange.LegacyDelta, Exchange.ForecastDelta,
-                Exchange.Gain, Exchange.DistanceDelta, Exchange.FutureDistanceDelta, bHandover ? 1 : 0);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] EXCHANGE time=%.3f team=%d part=1/9 markerA=%s"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *A.Marker->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] EXCHANGE time=%.3f team=%d part=2/9 oldA=%s"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *A.Target->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] EXCHANGE time=%.3f team=%d part=3/9 newA=%s"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *B.Target->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] EXCHANGE time=%.3f team=%d part=4/9 markerB=%s"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *B.Marker->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] EXCHANGE time=%.3f team=%d part=5/9 oldB=%s"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *B.Target->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] EXCHANGE time=%.3f team=%d part=6/9 newB=%s"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, *A.Target->GetName());
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] EXCHANGE time=%.3f team=%d part=7/9 legacyDelta=%.2f forecastDelta=%.2f gain=%.2f"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, Exchange.LegacyDelta, Exchange.ForecastDelta, Exchange.Gain);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] EXCHANGE time=%.3f team=%d part=8/9 distanceDelta=%.1f futureDistanceDelta=%.1f"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, Exchange.DistanceDelta, Exchange.FutureDistanceDelta);
+            UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.2.2] EXCHANGE time=%.3f team=%d part=9/9 handover=%d"),
+                Now, DefendingTeam == ESoccerTeam::PlayerTeam ? 0 : 1, bHandover ? 1 : 0);
         }
     }
 }

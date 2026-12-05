@@ -53,6 +53,7 @@ struct FVacancyProbeIC541
     const TCHAR* Stage = TEXT("context");
     int32 Candidates = 0, Scored = 0;
     bool bRawAccepted = false, bHasScore = false;
+    bool bSilentIC542 = false; // real election: raw evaluation, no diagnostic output
     float BestScore = 0.0f;
     float Threat = 0.0f, Other = 0.0f, HomeThreat = 0.0f, OtherHome = 0.0f;
 };
@@ -100,6 +101,16 @@ struct FCollectiveDefenseDiagnosticsIC5
     double VacancyDelta = 0.0, VacancyHomeLoss = 0.0, VacancyGain = 0.0, VacancyShift = 0.0;
     double VacancyArrivalDelta = 0.0, VacancyDeparture = 0.0, VacancyThreat = 0.0, VacancyMs = 0.0, VacancyMaxMs = 0.0;
     float LastVacancyLog = -1000.0f;
+    int32 VacancyRelativeRescuedIC542 = 0, VacancyRelativeRejectedIC542 = 0;
+    int32 VacancyTacticalElectionsIC542 = 0, VacancyTacticalChangedIC542 = 0, VacancyTacticalNoRawIC542 = 0;
+    int32 VacancyPartialChangedIC542 = 0;
+    double VacancyCoreDeltaIC542 = 0.0, VacancyPartialDeltaIC542 = 0.0;
+    // IC5.4.3: added temporal candidates, not completed movements.
+    int32 VacancyTemporalRaysIC543 = 0, VacancyTemporalTestsIC543 = 0;
+    int32 VacancyTemporalTriggeredIC543 = 0, VacancyTemporalAddedIC543 = 0;
+    int32 VacancyTemporalScoredIC543 = 0, VacancyTemporalAdmittedIC543 = 0;
+    int32 VacancyTemporalChangedIC543 = 0, VacancyTemporalRescuedIC543 = 0;
+    double VacancyTemporalShiftIC543 = 0.0, VacancyTemporalArrivalIC543 = 0.0;
     // IC5.4.1: first-failure counters and bounded raw shadow comparisons.
     int32 VacancyDiagSearches = 0, VacancyDiagValidDeparture = 0, VacancyDiagInvalidAnchor = 0;
     int32 VacancyDiagRadius = 0, VacancyDiagDepth = 0, VacancyDiagGap = 0, VacancyDiagReturn = 0;
@@ -4417,7 +4428,15 @@ bool IsPenaltyMatchStateActive() const;
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.4", meta = (ClampMin = "0.0", ClampMax = "1.0"))
     float CollectiveVacatedSpaceMinGainIC54 = 0.025f;
 
-    // Pure diagnostics, no change to the IC5.4 target selection.
+    // IC5.4.2: relative pursuit, reachable candidates and tactical election.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.4")
+    bool bEnableCollectiveReachableVacancyIC542 = true;
+
+    // IC5.4.3: add reachable-in-time alternatives, preserving IC5.4.2.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.4")
+    bool bEnableCollectiveTemporalVacancyIC543 = true;
+
+    // Pure diagnostics, no change to the target selection.
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC5.4|Diagnostics")
     bool bLogCollectiveVacancyIC541 = true;
 

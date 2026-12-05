@@ -716,4 +716,136 @@ namespace SoccerCollectiveShared
         return R;
     }
 
+    // IC5.4.2: compare motion in the carrier's moving frame. Keep all
+    // current-position, depth, return and departure-strength requirements.
+    inline float VacatedDepartureIC542(const FPointIC3& Zone, const FPointIC3& Now,
+        const FPointIC3& Next, const FPointIC3& Threat, const FPointIC3& FutureThreat, float Radius)
+    {
+        const float Gap = (Now-Zone).Size(), FutureGap = (Next-Zone).Size();
+        if (Radius <= 1.0f || Zone.X+250.0f > Threat.X || Gap < 0.65f*Radius ||
+            FutureGap+25.0f < Gap || (Now-Threat).Size() >= (Zone-Threat).Size() ||
+            (Next-FutureThreat).Size() > (Now-Threat).Size()+25.0f) return 0.0f;
+        return UnitIC3((FMath::Min(Gap,FutureGap)-0.65f*Radius)/(0.65f*Radius));
+    }
+
+    // Euclidean closest displacement to To within the intersection of the
+    // reach disk and the depth slab. The old radial-then-X-clamp discarded
+    // usable lateral reach. This is only geometric, not a path guarantee.
+    inline FPointIC3 ReachVacancyOffsetIC542(const FPointIC3& To, float Reach)
+    {
+        if (Reach <= 0.0f || !FMath::IsFinite(To.X) || !FMath::IsFinite(To.Y)) return FPointIC3();
+        const float D = To.Size();
+        if (D <= KINDA_SMALL_NUMBER) return FPointIC3();
+        const FPointIC3 Radial = To*FMath::Min(1.0f, Reach/D);
+        if (FMath::Abs(Radial.X) <= 250.0f) return Radial;
+        const float X = FMath::Clamp(Radial.X,-250.0f,250.0f);
+        const float YMax = FMath::Sqrt(FMath::Max(0.0f,Reach*Reach-X*X));
+        return FPointIC3(X,FMath::Clamp(To.Y,-YMax,YMax));
+    }
+
+    // Only actual coverage of a nearby opponent, not distance to empty space.
+    // Weight is the opponent's proximity to the nominal vacancy, discounted
+    // for a forecast. Other represents the best teammate already covering it.
+    inline float VacancyThreatDeltaIC542(const FPointIC3& Base, const FPointIC3& Candidate,
+        const FPointIC3& Receiver, float Radius, float Weight, float Other)
+    {
+        return UnitIC3(Weight)*FMath::Max(0.0f,
+            FMath::Max(UnitIC3(Other),ZoneCoverIC54(Receiver,Candidate,Radius))-
+            FMath::Max(UnitIC3(Other),ZoneCoverIC54(Receiver,Base,Radius)));
+    }
+
+    inline FVacatedSpaceValueIC54 EvaluateVacatedSpaceIC542(const FPointIC3& Base, const FPointIC3& Candidate,
+        const FPointIC3& Zone, float Radius, float Reach, float Departure, float Threat, float HomeThreat,
+        float Other, float OtherHome, float Reading, float Arrival, float BaseArrival, float ReceiverDelta)
+    {
+        FVacatedSpaceValueIC54 R = EvaluateVacatedSpaceIC54(Base,Candidate,Zone,Radius,Reach,Departure,Threat,HomeThreat,
+            Other,OtherHome,Reading,Arrival,BaseArrival);
+        const float Shift = (Candidate-Base).Size();
+        if (Radius <= 1.0f || Reach <= 0.0f || Shift < 60.0f || Shift > Reach+1.0f ||
+            !FMath::IsFinite(Arrival) || !FMath::IsFinite(BaseArrival) || Arrival > 3.0f || Arrival > BaseArrival+0.35f ||
+            R.Delta < 0.0f || R.HomeLoss > 0.15f) return R;
+        // No stacking, no enlarged zone radius. A peripheral receiver screen
+        // is worth at most 35% of a full core-coverage improvement.
+        R.Delta = FMath::Max(R.Delta,0.35f*UnitIC3(ReceiverDelta));
+        if (R.Delta <= 0.0f) return R;
+        R.Gain = R.Delta*UnitIC3(Departure)*UnitIC3(Threat)*(0.35f+0.65f*UnitIC3(Reading)) -
+            R.HomeLoss - 0.035f*Shift/Reach - 0.20f*FMath::Max(0.0f,Arrival-BaseArrival);
+        R.bSafe = true;
+        return R;
+    }
+
+    // IC5.4.3: use the existing arrival estimator for every probe. Arrival
+    // along a ray need not be monotone (current position, turning cost).
+    // Keep the original half/full candidates; only add time-feasible offsets
+    // when at least one of those candidates misses the existing time window.
+    inline bool VacancyArrivalAllowedIC543(float Arrival, float BaseArrival)
+    {
+        return FMath::IsFinite(Arrival) && FMath::IsFinite(BaseArrival) &&
+            Arrival >= 0.0f && BaseArrival >= 0.0f && Arrival <= 3.0f && Arrival <= BaseArrival+0.35f;
+    }
+    struct FVacancyTemporalOffsetsIC543
+    {
+        FPointIC3 Offsets[3];
+        int Count = 0, Tests = 0;
+        bool bTriggered = false;
+    };
+    template<typename TArrival>
+    inline FVacancyTemporalOffsetsIC543 BuildVacancyTemporalOffsetsIC543(
+        const FPointIC3& Direction, float BaseArrival, const TArrival& Arrival)
+    {
+        FVacancyTemporalOffsetsIC543 R;
+        const float Length = Direction.Size();
+        // Leave a small margin over the original 60 cm minimum for conversion
+        // between normalized and world coordinates. Never enlarge the ray.
+        if (!FMath::IsFinite(Length) || Length < 62.0f ||
+            !FMath::IsFinite(BaseArrival) || BaseArrival < 0.0f) return R;
+        const auto Allowed = [&](float Fraction)
+        {
+            ++R.Tests;
+            return VacancyArrivalAllowedIC543(Arrival(Direction*Fraction), BaseArrival);
+        };
+        const bool bHalf = 0.5f*Length >= 60.0f ? Allowed(0.5f) : true;
+        const bool bFull = Allowed(1.0f);
+        if (bHalf && bFull) return R;
+        R.bTriggered = true;
+        // Sample the whole interval, including possible feasible islands away
+        // from the base. Refine only a bracket with a known feasible endpoint.
+        const float First = 62.0f/Length;
+        float Fractions[9]; bool Feasible[9];
+        int Low = -1, High = -1;
+        for (int I = 0; I < 9; ++I)
+        {
+            Fractions[I] = First+(1.0f-First)*(static_cast<float>(I)/8.0f);
+            Feasible[I] = I == 8 ? bFull : Allowed(Fractions[I]);
+            if (Feasible[I]) { if (Low < 0) Low = I; High = I; }
+        }
+        if (High < 0) return R;
+        float Upper = Fractions[High];
+        if (High < 8)
+        {
+            float Fail = Fractions[High+1];
+            for (int I = 0; I < 5; ++I)
+            {
+                const float Mid = 0.5f*(Upper+Fail);
+                if (Allowed(Mid)) Upper = Mid; else Fail = Mid;
+            }
+        }
+        const auto Add = [&](float Fraction)
+        {
+            const FPointIC3 D = Direction*Fraction;
+            if ((D-Direction*0.5f).Size() < 1.0f || (D-Direction).Size() < 1.0f) return;
+            for (int I = 0; I < R.Count; ++I) if ((D-R.Offsets[I]).Size() < 1.0f) return;
+            if (R.Count < 3) R.Offsets[R.Count++] = D;
+        };
+        // Keep a far, a small and an intermediate feasible choice. The full
+        // tactical scorer, not the arrival estimate, chooses the winner.
+        Add(Upper);
+        Add(Fractions[Low]);
+        const float Middle = 0.5f*(Fractions[Low]+Upper);
+        int Closest = Low;
+        for (int I = Low; I <= High; ++I)
+            if (Feasible[I] && FMath::Abs(Fractions[I]-Middle) < FMath::Abs(Fractions[Closest]-Middle)) Closest = I;
+        Add(Fractions[Closest]);
+        return R;
+    }
 }
