@@ -68,6 +68,14 @@ struct FCollectiveCounterPressSnapshotIC61
     bool bValid = false, bRegroup = false;
 };
 
+// IC6.2: a read-only tactical preference for the current controlled carrier.
+struct FCollectiveCounterAttackSnapshotIC62
+{
+    TWeakObjectPtr<ASoccerCharacterBase> Carrier;
+    float Time = -1000.0f, GainTime = -1000.0f;
+    bool bValid = false, bRetain = false;
+};
+
 // IC5 diagnostics are independent of the offensive diagnostic switches.
 struct FCollectiveDefenseDiagnosticsIC5
 {
@@ -80,6 +88,17 @@ struct FCollectiveDefenseDiagnosticsIC5
     double TransitionArrivalIC61 = 0.0, TransitionBudgetIC61 = 0.0;
     double TransitionMsIC61 = 0.0, TransitionMaxMsIC61 = 0.0;
     float LastTransitionLogIC61 = -1000.0f;
+    // IC6.2 uses the same cumulative match diagnostic lifecycle as IC6.1.
+    int32 AttackTransitionGainsIC62 = 0, AttackTransitionRequestedIC62 = 0;
+    int32 AttackTransitionChecksIC62 = 0, AttackTransitionBypassIC62 = 0;
+    int32 AttackTransitionKeepIC62 = 0, AttackTransitionRetainIC62 = 0;
+    int32 AttackTransitionCarryIC62 = 0, AttackTransitionOutletIC62 = 0, AttackTransitionBothIC62 = 0;
+    int32 AttackTransitionProbesIC62 = 0, AttackTransitionSafeIC62 = 0;
+    int32 AttackTransitionLaneRejectIC62 = 0, AttackTransitionRaceRejectIC62 = 0;
+    int32 AttackTransitionOffsideIC62 = 0, AttackTransitionAdvancedIC62 = 0;
+    int32 AttackTransitionInferiorIC62 = 0, AttackTransitionNoProbeIC62 = 0;
+    double AttackTransitionMsIC62 = 0.0, AttackTransitionMaxMsIC62 = 0.0;
+    float LastAttackTransitionLogIC62 = -1000.0f;
     int32 Searches = 0, Candidates = 0, Pairs = 0, Changed = 0, Swapped = 0;
     int32 BelowGain = 0, NoBetter = 0, Insufficient = 0;
     int32 Protected = 0, LaneLoss = 0, WrongSide = 0, LegacyLoss = 0;
@@ -2002,6 +2021,8 @@ bool IsPenaltyMatchStateActive() const;
     ESoccerDefensiveTransition GetEffectiveDefensiveTransitionIC61(ESoccerTeam Team,
         const ASoccerAICharacter* Pressure = nullptr) const;
     bool HasControlledCounterPressCarrierIC61(ESoccerTeam Team) const;
+    void UpdateCollectiveCounterAttackIC62(ESoccerTeam Team);
+    ESoccerAttackingTransition GetEffectiveAttackingTransitionIC62(ESoccerTeam Team) const;
 
 	float GetCollectiveDefensiveBlockDepthOffsetAlpha(ESoccerTeam Team) const;
 	float GetCollectiveAttackWidthScale(ESoccerTeam Team) const;
@@ -3131,6 +3152,28 @@ bool IsPenaltyMatchStateActive() const;
 
     FCollectiveCounterPressSnapshotIC61 PlayerCounterPressIC61;
     FCollectiveCounterPressSnapshotIC61 OpponentCounterPressIC61;
+
+    // IC6.2 only overrides CounterAttack, never the persistent coach plan.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2")
+    bool bEnableCollectiveCounterAttackIC62 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2", meta = (ClampMin = "0.5", ClampMax = "3.0"))
+    float CollectiveCounterAttackArrivalBudgetIC62 = 1.8f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2", meta = (ClampMin = "0.05", ClampMax = "0.6"))
+    float CollectiveCounterAttackArrivalMarginIC62 = 0.20f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2", meta = (ClampMin = "1000.0", ClampMax = "3500.0"))
+    float CollectiveCounterAttackLocalRadiusIC62 = 2200.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2", meta = (ClampMin = "200.0", ClampMax = "600.0"))
+    float CollectiveCounterAttackLaneRadiusIC62 = 360.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2", meta = (ClampMin = "350.0", ClampMax = "1200.0"))
+    float CollectiveCounterAttackCarryDepthIC62 = 650.0f;
+
+    FCollectiveCounterAttackSnapshotIC62 PlayerCounterAttackIC62;
+    FCollectiveCounterAttackSnapshotIC62 OpponentCounterAttackIC62;
 
 	// Transition state is runtime-only and is updated only when controlled
 	// possession actually changes team; a same-team pass through a free ball

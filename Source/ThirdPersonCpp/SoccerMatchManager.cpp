@@ -1149,7 +1149,7 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
     const auto Report = [&](int32 TeamIndex, const FCollectiveDefenseDiagnosticsIC5& S)
     {
         if (S.Searches == 0 && S.SpatialSearches == 0 && S.MarkSearches == 0 &&
-            S.MarkContextRejected == 0 && S.MarkMixed == 0 && S.MarkZonal == 0 && S.PassLaneSearches == 0 && S.VacancySearches == 0 && S.TransitionLossesIC61 == 0 && S.TransitionChecksIC61 == 0) return;
+            S.MarkContextRejected == 0 && S.MarkMixed == 0 && S.MarkZonal == 0 && S.PassLaneSearches == 0 && S.VacancySearches == 0 && S.TransitionLossesIC61 == 0 && S.TransitionChecksIC61 == 0 && S.AttackTransitionGainsIC62 == 0 && S.AttackTransitionChecksIC62 == 0) return;
         const double N = static_cast<double>(FMath::Max(1, S.Changed));
         UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d part=1/6 searches=%d candidates=%d pairs=%d"),
             Reason, Now, TeamIndex, S.Searches, S.Candidates, S.Pairs);
@@ -1349,6 +1349,18 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] EFFECT reason=%s time=%.2f team=%d suppressed=%d"),Reason,Now,TeamIndex,S.TransitionPressSuppressedIC61);
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] QUALITY reason=%s time=%.2f team=%d part=1/2 eta=%.3f budget=%.3f"),Reason,Now,TeamIndex,S.TransitionArrivalIC61/Count,S.TransitionBudgetIC61/Count);
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] QUALITY reason=%s time=%.2f team=%d part=2/2 ms=%.3f maxMs=%.4f"),Reason,Now,TeamIndex,S.TransitionMsIC61,S.TransitionMaxMsIC61);
+        }
+        if (S.AttackTransitionGainsIC62 || S.AttackTransitionChecksIC62)
+        {
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] GAIN %s t=%.2f team=%d gains=%d requested=%d"),Reason,Now,TeamIndex,S.AttackTransitionGainsIC62,S.AttackTransitionRequestedIC62);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] CHECK %s t=%.2f team=%d checks=%d bypass=%d"),Reason,Now,TeamIndex,S.AttackTransitionChecksIC62,S.AttackTransitionBypassIC62);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] RESULT %s t=%.2f team=%d keep=%d retain=%d"),Reason,Now,TeamIndex,S.AttackTransitionKeepIC62,S.AttackTransitionRetainIC62);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] PATH %s t=%.2f team=%d carry=%d outlet=%d both=%d"),Reason,Now,TeamIndex,S.AttackTransitionCarryIC62,S.AttackTransitionOutletIC62,S.AttackTransitionBothIC62);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] PROBE %s t=%.2f team=%d probes=%d safe=%d"),Reason,Now,TeamIndex,S.AttackTransitionProbesIC62,S.AttackTransitionSafeIC62);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] REJECT %s t=%.2f team=%d lane=%d race=%d"),Reason,Now,TeamIndex,S.AttackTransitionLaneRejectIC62,S.AttackTransitionRaceRejectIC62);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] CONTEXT %s t=%.2f team=%d off=%d advanced=%d"),Reason,Now,TeamIndex,S.AttackTransitionOffsideIC62,S.AttackTransitionAdvancedIC62);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] BALANCE %s t=%.2f team=%d inferior=%d noProbe=%d"),Reason,Now,TeamIndex,S.AttackTransitionInferiorIC62,S.AttackTransitionNoProbeIC62);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] PERF %s t=%.2f team=%d ms=%.3f max=%.4f"),Reason,Now,TeamIndex,S.AttackTransitionMsIC62,S.AttackTransitionMaxMsIC62);
         }
     };
     Report(0, PlayerCollectiveDefenseIC5);
@@ -1877,6 +1889,8 @@ void ASoccerMatchManager::InitializeMatchClock()
 {
     PlayerCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
     OpponentCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
+    PlayerCounterAttackIC62 = FCollectiveCounterAttackSnapshotIC62();
+    OpponentCounterAttackIC62 = FCollectiveCounterAttackSnapshotIC62();
     PlayerCollectiveDefenseIC5 = FCollectiveDefenseDiagnosticsIC5();
     OpponentCollectiveDefenseIC5 = FCollectiveDefenseDiagnosticsIC5();
     bCollectiveDefenseDirtyIC5 = false;
@@ -7334,11 +7348,12 @@ FVector ASoccerMatchManager::BuildAttackShapeLocation(
 
 			if (IsCollectiveAttackingTransitionActiveForTeam(Team))
 			{
-				if (TacticalPlan.AttackingTransition == ESoccerAttackingTransition::RetainPossession)
+				const auto EffectiveTransition = GetEffectiveAttackingTransitionIC62(Team);
+				if (EffectiveTransition == ESoccerAttackingTransition::RetainPossession)
 				{
 					ProgressScale *= 0.88f;
 				}
-				else if (TacticalPlan.AttackingTransition == ESoccerAttackingTransition::CounterAttack)
+				else if (EffectiveTransition == ESoccerAttackingTransition::CounterAttack)
 				{
 					ProgressScale *= 1.18f;
 				}
@@ -16753,6 +16768,13 @@ void ASoccerMatchManager::AssignAttackDefenseRoles()
 		AttackingTeam = GetOppositeTeam(EmergencyDefendingTeam);
 	}
 
+    if (!bDangerousLooseBallEmergency) UpdateCollectiveCounterAttackIC62(AttackingTeam);
+    else
+    {
+        PlayerCounterAttackIC62 = FCollectiveCounterAttackSnapshotIC62();
+        OpponentCounterAttackIC62 = FCollectiveCounterAttackSnapshotIC62();
+    }
+
 	// Explicit man marking only belongs to the side currently defending.
 	ClearExplicitIndividualMarkingAssignmentsForTeam(AttackingTeam);
 
@@ -17398,6 +17420,8 @@ void ASoccerMatchManager::ClearAttackState()
 {
     PlayerCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
     OpponentCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
+    PlayerCounterAttackIC62 = FCollectiveCounterAttackSnapshotIC62();
+    OpponentCounterAttackIC62 = FCollectiveCounterAttackSnapshotIC62();
 	ClearOpenPlayPassIntent();
 	ClearFreeBallChaserMemory();
 
@@ -21826,6 +21850,15 @@ void ASoccerMatchManager::UpdateCollectiveTacticalTransitionTracking()
         bCollectiveDefenseDirtyIC5 = true;
     }
 
+    if (bEnableCollectiveCounterAttackIC62 && bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5)
+    {
+        auto& Stats = ControlledTeam == ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
+        ++Stats.AttackTransitionGainsIC62;
+        if (GetTacticalPlanForTeamInternal(ControlledTeam).AttackingTransition == ESoccerAttackingTransition::CounterAttack)
+            ++Stats.AttackTransitionRequestedIC62;
+        bCollectiveDefenseDirtyIC5 = true;
+    }
+
 	if (ControlledTeam == ESoccerTeam::PlayerTeam)
 	{
 		PlayerTeamLastCollectivePossessionGainTime = CurrentTime;
@@ -21914,6 +21947,239 @@ bool ASoccerMatchManager::HasControlledCounterPressCarrierIC61(ESoccerTeam Team)
     const auto* CarrierHuman = Cast<AThirdPersonCppCharacter>(PossessingCharacter);
     return IsValid(CarrierAI) ? CarrierAI->IsAIPossessingBall() && CarrierAI->GetControlledAIBall() == SoccerBall &&
         !IsCharacterInVisualSubstitution(CarrierAI) : IsValid(CarrierHuman) && CarrierHuman->HasHumanLogicalBallControl();
+}
+
+// IC6.2 is a policy probe only. It never issues a pass, carry or movement order.
+void ASoccerMatchManager::UpdateCollectiveCounterAttackIC62(ESoccerTeam Team)
+{
+    using namespace SoccerCollectiveShared;
+    auto& Snapshot = Team == ESoccerTeam::PlayerTeam ? PlayerCounterAttackIC62 : OpponentCounterAttackIC62;
+    Snapshot = FCollectiveCounterAttackSnapshotIC62();
+    if (!bEnableCollectiveCounterAttackIC62 || !IsMatchPeriodGameplayActive() ||
+        !IsCollectiveAttackingTransitionActiveForTeam(Team) ||
+        GetTacticalPlanForTeamInternal(Team).AttackingTransition != ESoccerAttackingTransition::CounterAttack) return;
+    auto& Stats = Team == ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
+    const bool bLog = bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5;
+    const double Start = bLog ? FPlatformTime::Seconds() : 0.0;
+    const auto Finish = [&]()
+    {
+        if (!bLog) return;
+        const double Ms = (FPlatformTime::Seconds()-Start)*1000.0;
+        Stats.AttackTransitionMsIC62 += Ms;
+        Stats.AttackTransitionMaxMsIC62 = FMath::Max(Stats.AttackTransitionMaxMsIC62, Ms);
+    };
+    const auto Bypass = [&]() { if (bLog) ++Stats.AttackTransitionBypassIC62; Finish(); };
+    if (bLog) { ++Stats.AttackTransitionChecksIC62; bCollectiveDefenseDirtyIC5 = true; }
+    UWorld* World = GetWorld();
+    if (!World || !HasControlledCounterPressCarrierIC61(GetOppositeTeam(Team)) ||
+        PossessingCharacter->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper) { Bypass(); return; }
+    const ASoccerCharacterBase* Carrier = PossessingCharacter;
+    const float Now = World->GetTimeSeconds();
+    const float Gain = Team == ESoccerTeam::PlayerTeam ? PlayerTeamLastCollectivePossessionGainTime : OpponentTeamLastCollectivePossessionGainTime;
+    const float Remaining = CollectiveTransitionDuration-(Now-Gain);
+    if (!bHasCollectiveLastControlledPossessionTeam || CollectiveLastControlledPossessionTeam!=Team || Gain<0.0f || Remaining<=0.0f)
+    { Bypass(); return; }
+    const float Budget = FMath::Min(Remaining,FMath::Clamp(CollectiveCounterAttackArrivalBudgetIC62,0.5f,3.0f));
+    FVector Goal, Attack;
+    float FieldLength=0.0f;
+    if (!TryGetAttackFieldFrame(Team,Goal,Attack,FieldLength)) { Bypass(); return; }
+    const FVector Right=GetFieldRightDirectionForTeam(Team);
+    const float LS=FMath::Max(KINDA_SMALL_NUMBER,SoccerFieldDimensions::GetAuthoredLengthScale());
+    const float WS=FMath::Max(KINDA_SMALL_NUMBER,SoccerFieldDimensions::GetAuthoredWidthScale());
+    const float Depth=FieldLength/LS, HalfWidth=SoccerFieldDimensions::HalfPitchWidthCm/WS;
+    if (Right.IsNearlyZero() || Depth<=1.0f || HalfWidth<=1.0f) { Bypass(); return; }
+    const auto Point = [&](const FVector& P) { const FVector D=P-Goal; return FPointIC3(FVector::DotProduct(D,Attack)/LS,FVector::DotProduct(D,Right)/WS); };
+    const auto InField = [&](const FPointIC3& P) { return FMath::IsFinite(P.X) && FMath::IsFinite(P.Y) && P.X>=0.0f && P.X<=Depth && FMath::Abs(P.Y)<=HalfWidth; };
+    const auto Forecast = [&](const ASoccerCharacterBase* P,const FPointIC3& Current)
+    {
+        const FVector V=P->GetVelocity();
+        if (V.ContainsNaN()) return Current;
+        const FPointIC3 Next=PredictMarkPositionIC52(Current,FPointIC3(FVector::DotProduct(V,Attack)/LS,FVector::DotProduct(V,Right)/WS));
+        return InField(Next) ? Next : Current;
+    };
+    const auto Arrival = [&](const ASoccerCharacterBase* P,const FPointIC3& Target,float ContactRadius,bool bRival)
+    {
+        FVector D=Goal+Attack*(Target.X*LS)+Right*(Target.Y*WS)-P->GetActorLocation(); D.Z=0.0f;
+        const float Dist=D.Size();
+        if (Dist<=ContactRadius) return 0.0f;
+        const auto* M=P->GetCharacterMovement();
+        // Unknown movement must not certify a safe outlet. For opponents use
+        // zero as a conservative bound; for our player reject the probe.
+        if (!M || !FMath::IsFinite(Dist) || !FMath::IsFinite(M->GetMaxSpeed()) ||
+            !FMath::IsFinite(M->MaxAcceleration) || M->GetMaxSpeed()<=1.0f || M->MaxAcceleration<=1.0f || P->GetVelocity().ContainsNaN())
+            return bRival ? 0.0f : 1.e6f;
+        return ReleaseArrivalSecondsIC43(FMath::Max(0.0f,Dist-ContactRadius),
+            FVector::DotProduct(P->GetVelocity(),D/FMath::Max(1.0f,Dist)),M->GetMaxSpeed(),M->MaxAcceleration);
+    };
+    const FPointIC3 Source=Point(Carrier->GetActorLocation());
+    if (!InField(Source)) { Bypass(); return; }
+    const FPointIC3 SourceNext=Forecast(Carrier,Source);
+    struct FActorIC62 { const ASoccerCharacterBase* Actor; FPointIC3 Current, Future; };
+    TArray<FActorIC62,TInlineAllocator<8>> Rivals, Mates;
+    int32 AheadMates=0, AheadRivals=0;
+    const float LocalRadius=FMath::Clamp(CollectiveCounterAttackLocalRadiusIC62,1000.0f,3500.0f);
+    const auto LocalAhead = [&](const FPointIC3& P)
+    { return P.X>=Source.X-150.0f && (P-Source).Size()<=LocalRadius; };
+    for (TActorIterator<ASoccerCharacterBase> It(World); It; ++It)
+    {
+        const ASoccerCharacterBase* P=*It;
+        if (!IsValid(P) || P==Carrier) continue;
+        const auto* AI=Cast<const ASoccerAICharacter>(P);
+        if (IsValid(AI) && IsCharacterInVisualSubstitution(AI)) continue;
+        const FPointIC3 Current=Point(P->GetActorLocation());
+        if (!InField(Current)) continue;
+        FActorIC62 A; A.Actor=P; A.Current=Current; A.Future=Forecast(P,Current);
+        if (P->GetTeam()==GetOppositeTeam(Team))
+        {
+            Rivals.Add(A); // keeper also obstructs lanes and targets
+            if (P->GetPlayerRole()!=ESoccerPlayerRole::Goalkeeper && (LocalAhead(Current)||LocalAhead(A.Future))) ++AheadRivals;
+        }
+        else if (P->GetTeam()==Team && P->GetPlayerRole()!=ESoccerPlayerRole::Goalkeeper &&
+            CanCharacterBePassReceiverNow(Carrier,P) && CanCharacterTouchBallNow(P))
+        {
+            Mates.Add(A);
+            if (LocalAhead(Current) && LocalAhead(A.Future)) ++AheadMates;
+        }
+    }
+    if (Rivals.Num()==0) { Bypass(); return; }
+    // Include the carrier. A local numerical disadvantage increases the
+    // required race margin but cannot itself create or forbid an outlet.
+    const int32 Balance=1+AheadMates-AheadRivals;
+    const float Margin=CounterAttackMarginIC62(Balance,CollectiveCounterAttackArrivalMarginIC62);
+    const float LaneRadius=FMath::Clamp(CollectiveCounterAttackLaneRadiusIC62,200.0f,600.0f);
+    const float Contact=FMath::Max(80.0f,DefensivePressureCommitDistance);
+    const auto LaneRisk = [&](const FPointIC3& Target)
+    {
+        float Risk=0.0f;
+        for (const auto& R : Rivals)
+        {
+            Risk=FMath::Max(Risk,LaneThreatIC3(Source,Target,R.Current,LaneRadius));
+            Risk=FMath::Max(Risk,LaneThreatIC3(SourceNext,Target,R.Future,LaneRadius));
+            Risk=FMath::Max(Risk,ReceiverPressureIC3(Target,R.Current,LaneRadius));
+            Risk=FMath::Max(Risk,ReceiverPressureIC3(Target,R.Future,LaneRadius));
+        }
+        return Risk;
+    };
+    const auto RivalArrival = [&](const FPointIC3& Target)
+    {
+        float Earliest=1.e6f;
+        for (const auto& R : Rivals) Earliest=FMath::Min(Earliest,Arrival(R.Actor,Target,Contact,true));
+        return Earliest;
+    };
+    int32 Probes=0, Safe=0, LaneRejected=0, RaceRejected=0;
+    float BestSlack=-1.e6f;
+    const ASoccerCharacterBase* BestReceiver=nullptr;
+    bool bCarry=false, bOutlet=false;
+    const auto Test = [&](const ASoccerCharacterBase* Runner,const FPointIC3& Target,bool bCarryProbe)
+    {
+        ++Probes;
+        const float Risk=LaneRisk(Target);
+        if (Risk>0.35f) { ++LaneRejected; return; }
+        const float ETA=Arrival(Runner,Target,bCarryProbe?0.0f:80.0f,false);
+        const float RivalETA=RivalArrival(Target);
+        // Use the existing nominal kick settings as a time proxy, not a ball
+        // trajectory. A receiver already at the target still needs the pass to
+        // reach him. Real passes retain their contact/flight/interception solver.
+        float Required=ETA;
+        if (!bCarryProbe)
+        {
+            float Speed=HumanPassRequestNormalHorizontalSpeed, MinTime=HumanPassRequestNormalMinTravelTime, MaxTime=HumanPassRequestNormalMaxTravelTime;
+            const auto* Controller=Cast<ASoccerAIController>(Carrier->GetController());
+            if (IsValid(Controller))
+            {
+                const bool bMovingTarget=(Target-Point(Runner->GetActorLocation())).Size()>=100.0f;
+                Controller->GetSmartAttackPassKickSettings(bMovingTarget?ESoccerAttackPassType::ForwardSpace:ESoccerAttackPassType::ToFeet,
+                    Speed,MinTime,MaxTime);
+            }
+            const FPointIC3 Delta=Target-Source;
+            const float Distance=FPointIC3(Delta.X*LS,Delta.Y*WS).Size();
+            const float PassTime=CounterAttackPassWindowIC62(Distance,Speed,MinTime);
+            Required=FMath::Max(ETA,PassTime);
+        }
+        if (!IsCounterAttackRaceIC62(ETA,Required,RivalETA,Budget,Margin)) { ++RaceRejected; return; }
+        ++Safe;
+        if (bCarryProbe) bCarry=true;
+        else { bOutlet=true; if (RivalETA-Required>BestSlack) { BestSlack=RivalETA-Required; BestReceiver=Runner; } }
+    };
+    // Test a modest run toward goal, not a new carry target or an instruction
+    // for the human. Nearby pressure at the origin invalidates a carry probe.
+    bool bOriginPressed=false;
+    for (const auto& R : Rivals)
+        if ((R.Current-Source).Size()<LaneRadius || (R.Future-SourceNext).Size()<LaneRadius) { bOriginPressed=true; break; }
+    const float CarryDepth=FMath::Clamp(CollectiveCounterAttackCarryDepthIC62,350.0f,1200.0f);
+    if (!bOriginPressed)
+    {
+        const float Laterals[]={0.0f,-0.45f,0.45f};
+        for (float Lateral : Laterals)
+        {
+            const FPointIC3 Target=Source+FPointIC3(CarryDepth,CarryDepth*Lateral);
+            if (InField(Target)) Test(Carrier,Target,true);
+        }
+    }
+    float DefenderProgress=0.0f;
+    const bool bCheckOffside=bEnableOffsideRule && TryGetOffsideDefenderProgress(Team,Goal,Attack,0.0f,DefenderProgress);
+    const float BallProgress=FVector::DotProduct(SoccerBall->GetActorLocation()-Goal,Attack);
+    int32 Offside=0, Advanced=0;
+    for (const auto& M : Mates)
+    {
+        if (bCheckOffside && IsCharacterInOffsidePositionForCurrentTouch(M.Actor,Team,BallProgress,DefenderProgress,FieldLength*0.5f,Goal,Attack))
+        { ++Offside; continue; }
+        const auto CanProbe = [&](const FPointIC3& Target)
+        {
+            const FPointIC3 D=Target-Source;
+            const float Distance=FPointIC3(D.X*LS,D.Y*WS).Size();
+            return InField(Target) && D.X>=250.0f && Distance>=AttackDecisionMinPassDistance && Distance<=AttackDecisionMaxPassDistance;
+        };
+        const bool bFutureProbe=bEnableAttackForwardSpacePass && !M.Actor->IsPlayerControlled() &&
+            (M.Future-M.Current).Size()>=100.0f && CanProbe(M.Future);
+        if (!CanProbe(M.Current) && !bFutureProbe) continue;
+        ++Advanced;
+        if (CanProbe(M.Current)) Test(M.Actor,M.Current,false);
+        // Do not assume the human will run to a hypothetical target. Only
+        // observed movement of a bot generates the second receiving probe.
+        if (bFutureProbe) Test(M.Actor,M.Future,false);
+    }
+    const auto Decision=DecideCounterAttackIC62(bCarry,bOutlet);
+    Snapshot.bValid=true; Snapshot.bRetain=Decision==ECounterAttackDecisionIC62::Retain;
+    Snapshot.Carrier=PossessingCharacter; Snapshot.Time=Now; Snapshot.GainTime=Gain;
+    if (bLog)
+    {
+        if (Snapshot.bRetain) ++Stats.AttackTransitionRetainIC62; else ++Stats.AttackTransitionKeepIC62;
+        if (bCarry) ++Stats.AttackTransitionCarryIC62;
+        if (bOutlet) ++Stats.AttackTransitionOutletIC62;
+        if (bCarry && bOutlet) ++Stats.AttackTransitionBothIC62;
+        Stats.AttackTransitionProbesIC62+=Probes; Stats.AttackTransitionSafeIC62+=Safe;
+        Stats.AttackTransitionLaneRejectIC62+=LaneRejected; Stats.AttackTransitionRaceRejectIC62+=RaceRejected;
+        Stats.AttackTransitionOffsideIC62+=Offside; Stats.AttackTransitionAdvancedIC62+=Advanced;
+        if (Balance<0) ++Stats.AttackTransitionInferiorIC62;
+        if (Snapshot.bRetain && Probes==0) ++Stats.AttackTransitionNoProbeIC62;
+        Finish();
+        if (Now-Stats.LastAttackTransitionLogIC62>=0.75f)
+        {
+            Stats.LastAttackTransitionLogIC62=Now;
+            const int32 T=static_cast<int32>(Team);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] POLICY t=%.3f team=%d part=1/5 carrier=%s"),Now,T,*GetNameSafe(Carrier));
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] POLICY t=%.3f team=%d part=2/5 decision=%d balance=%d"),Now,T,static_cast<int32>(Decision),Balance);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] POLICY t=%.3f team=%d part=3/5 probes=%d safe=%d budget=%.2f"),Now,T,Probes,Safe,Budget);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] POLICY t=%.3f team=%d part=4/5 outlet=%s"),Now,T,*GetNameSafe(BestReceiver));
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] POLICY t=%.3f team=%d part=5/5 lane=%d race=%d off=%d"),Now,T,LaneRejected,RaceRejected,Offside);
+        }
+    }
+}
+
+ESoccerAttackingTransition ASoccerMatchManager::GetEffectiveAttackingTransitionIC62(ESoccerTeam Team) const
+{
+    const auto Requested=GetTacticalPlanForTeamInternal(Team).AttackingTransition;
+    if (!bEnableCollectiveCounterAttackIC62 || Requested!=ESoccerAttackingTransition::CounterAttack) return Requested;
+    const auto& Snapshot=Team==ESoccerTeam::PlayerTeam ? PlayerCounterAttackIC62 : OpponentCounterAttackIC62;
+    const UWorld* World=GetWorld();
+    const float Gain=Team==ESoccerTeam::PlayerTeam ? PlayerTeamLastCollectivePossessionGainTime : OpponentTeamLastCollectivePossessionGainTime;
+    if (!Snapshot.bValid || !Snapshot.bRetain || !World || Snapshot.Carrier.Get()!=PossessingCharacter || Snapshot.GainTime!=Gain ||
+        World->GetTimeSeconds()<Snapshot.Time || World->GetTimeSeconds()-Snapshot.Time>FMath::Max(0.30f,2.0f*MatchStateUpdateInterval) ||
+        !IsMatchPeriodGameplayActive() || !IsCollectiveAttackingTransitionActiveForTeam(Team) ||
+        !bHasCollectiveLastControlledPossessionTeam || CollectiveLastControlledPossessionTeam!=Team ||
+        !HasControlledCounterPressCarrierIC61(GetOppositeTeam(Team))) return Requested;
+    return ESoccerAttackingTransition::RetainPossession;
 }
 
 void ASoccerMatchManager::UpdateCollectiveCounterPressIC61(ESoccerTeam Team, ASoccerAICharacter* Pressure)
@@ -22174,11 +22440,12 @@ float ASoccerMatchManager::GetCollectivePassToSpaceLeadDistance(
 
 	if (IsCollectiveAttackingTransitionActiveForTeam(Team))
 	{
-		if (TacticalPlan.AttackingTransition == ESoccerAttackingTransition::RetainPossession)
+		const auto EffectiveTransition = GetEffectiveAttackingTransitionIC62(Team);
+		if (EffectiveTransition == ESoccerAttackingTransition::RetainPossession)
 		{
 			LeadDistance *= 0.90f;
 		}
-		else if (TacticalPlan.AttackingTransition == ESoccerAttackingTransition::CounterAttack)
+		else if (EffectiveTransition == ESoccerAttackingTransition::CounterAttack)
 		{
 			LeadDistance *= 1.18f;
 		}
@@ -22221,11 +22488,12 @@ float ASoccerMatchManager::GetCollectivePassRequiredScoreAdjustment(
 
 	if (IsCollectiveAttackingTransitionActiveForTeam(Team))
 	{
-		if (TacticalPlan.AttackingTransition == ESoccerAttackingTransition::RetainPossession)
+		const auto EffectiveTransition = GetEffectiveAttackingTransitionIC62(Team);
+		if (EffectiveTransition == ESoccerAttackingTransition::RetainPossession)
 		{
 			Adjustment -= 70.0f;
 		}
-		else if (TacticalPlan.AttackingTransition == ESoccerAttackingTransition::CounterAttack)
+		else if (EffectiveTransition == ESoccerAttackingTransition::CounterAttack)
 		{
 			Adjustment -= 20.0f;
 		}
@@ -24349,6 +24617,8 @@ void ASoccerMatchManager::ClearAssignedAI()
 {
     PlayerCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
     OpponentCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
+    PlayerCounterAttackIC62 = FCollectiveCounterAttackSnapshotIC62();
+    OpponentCounterAttackIC62 = FCollectiveCounterAttackSnapshotIC62();
     // Invalidate all previously advertised destinations on possession/phase resets.
     ++CollectiveDestinationGenerationIC2;
 	PlayerTeamPressureAI = nullptr;
@@ -27414,7 +27684,7 @@ bool ASoccerMatchManager::CanBallCarrierAdvanceAggressively(
 		if (
 			ShouldApplyCollectiveTacticsToOpenPlay(Team) &&
 			IsCollectiveAttackingTransitionActiveForTeam(Team) &&
-			GetTacticalPlanForTeamInternal(Team).AttackingTransition ==
+			GetEffectiveAttackingTransitionIC62(Team) ==
 				ESoccerAttackingTransition::RetainPossession
 			)
 		{
@@ -27451,11 +27721,12 @@ bool ASoccerMatchManager::CanBallCarrierAdvanceAggressively(
 
 		if (IsCollectiveAttackingTransitionActiveForTeam(Team))
 		{
-			if (TacticalPlan.AttackingTransition == ESoccerAttackingTransition::RetainPossession)
+			const auto EffectiveTransition = GetEffectiveAttackingTransitionIC62(Team);
+			if (EffectiveTransition == ESoccerAttackingTransition::RetainPossession)
 			{
 				RequiredFreedom += 0.10f;
 			}
-			else if (TacticalPlan.AttackingTransition == ESoccerAttackingTransition::CounterAttack)
+			else if (EffectiveTransition == ESoccerAttackingTransition::CounterAttack)
 			{
 				RequiredFreedom -= 0.11f;
 			}
@@ -30256,7 +30527,8 @@ float ASoccerMatchManager::ScoreAttackPassOption(
 
 		if (IsCollectiveAttackingTransitionActiveForTeam(Team))
 		{
-			if (TacticalPlan.AttackingTransition == ESoccerAttackingTransition::RetainPossession)
+			const auto EffectiveTransition = GetEffectiveAttackingTransitionIC62(Team);
+			if (EffectiveTransition == ESoccerAttackingTransition::RetainPossession)
 			{
 				if (ProgressAlpha <= 0.12f && !bLaneBlocked)
 				{
@@ -30268,7 +30540,7 @@ float ASoccerMatchManager::ScoreAttackPassOption(
 					Score -= TransitionStrength * 0.55f;
 				}
 			}
-			else if (TacticalPlan.AttackingTransition == ESoccerAttackingTransition::CounterAttack)
+			else if (EffectiveTransition == ESoccerAttackingTransition::CounterAttack)
 			{
 				Score += FMath::Max(0.0f, ProgressAlpha) * TransitionStrength * 2.8f;
 

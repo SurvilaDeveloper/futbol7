@@ -877,4 +877,30 @@ namespace SoccerCollectiveShared
             return ECounterPressDecisionIC61::Late;
         return bCover ? ECounterPressDecisionIC61::Keep : ECounterPressDecisionIC61::NoCover;
     }
+
+    // IC6.2 pure policy helpers. Numerical balance modulates a race margin,
+    // never substitutes for geometry or arrival safety.
+    enum class ECounterAttackDecisionIC62 { Retain, Carry, Outlet, Both };
+    inline float CounterAttackMarginIC62(int32 Balance,float BaseMargin)
+    {
+        return FMath::Clamp(BaseMargin,0.05f,0.6f)+0.10f*FMath::Clamp(static_cast<float>(-Balance),0.0f,3.0f);
+    }
+    inline float CounterAttackPassWindowIC62(float Distance,float Speed,float MinTravel)
+    {
+        if (!FMath::IsFinite(Distance) || !FMath::IsFinite(Speed) || !FMath::IsFinite(MinTravel) ||
+            Distance<0.0f || Speed<=1.0f || MinTravel<0.0f) return 1.e6f;
+        // Nominal speed and a small preparation allowance, not ball physics.
+        return 0.15f+FMath::Max(FMath::Max(0.15f,MinTravel),Distance/Speed);
+    }
+    inline bool IsCounterAttackRaceIC62(float ETA,float Required,float RivalETA,float Budget,float Margin)
+    {
+        return FMath::IsFinite(ETA) && FMath::IsFinite(Required) && FMath::IsFinite(RivalETA) &&
+            FMath::IsFinite(Budget) && FMath::IsFinite(Margin) && ETA>=0.0f && Required>=ETA &&
+            Budget>0.0f && Required<=Budget && RivalETA>=Required+FMath::Max(0.0f,Margin);
+    }
+    inline ECounterAttackDecisionIC62 DecideCounterAttackIC62(bool bCarry,bool bOutlet)
+    {
+        return bCarry ? (bOutlet ? ECounterAttackDecisionIC62::Both : ECounterAttackDecisionIC62::Carry) :
+            (bOutlet ? ECounterAttackDecisionIC62::Outlet : ECounterAttackDecisionIC62::Retain);
+    }
 }
