@@ -240,8 +240,30 @@ struct FCollectiveDefenseStabilityDiagnosticsIC632
 };
 
 // IC5 diagnostics are independent of the offensive diagnostic switches.
+// IC6.3.3: runtime-only sample of the positional transition modifier.
+// No stored world-space destination or ownership of a tactical role.
+struct FCollectiveReorganizationStateIC633
+{
+    TWeakObjectPtr<ASoccerCharacterBase> Carrier;
+    FSoccerTeamTacticalPlan Plan;
+    float Epoch=-1000.0f, LastActive=-1000.0f, Window=0.0f, Duration=0.0f;
+    float Start=-1000.0f, Modifier=0.0f;
+    bool bArmed=false, bAttack=false, bFading=false;
+};
+
+struct FCollectiveReorganizationDiagnosticsIC633
+{
+    int32 Armed=0, BeforeStart=0;
+    int32 AttackStarts=0, DefenseStarts=0, Complete=0, Cancel=0, Neutral=0, Miss=0;
+    int32 AttackRetain=0, AttackCounter=0, DefenseRegroup=0, DefensePress=0;
+    int32 AttackSamples=0, DefenseSamples=0, Protected=0, NavReject=0, GeometryReject=0;
+    double AttackShift=0.0, DefenseShift=0.0;
+    float MaxAttackShift=0.0f, MaxDefenseShift=0.0f;
+};
+
 struct FCollectiveDefenseDiagnosticsIC5
 {
+    FCollectiveReorganizationDiagnosticsIC633 ReorganizationIC633;
     // IC6.1 counts observed possession switches and normal role rebuilds.
     int32 TransitionLossesIC61 = 0, TransitionCounterPressLossesIC61 = 0;
     int32 TransitionChecksIC61 = 0, TransitionBypassIC61 = 0;
@@ -2159,7 +2181,7 @@ bool IsPenaltyMatchStateActive() const;
 	FVector BuildDynamicTeamShapeLocationRaw(
 		ESoccerTeam Team,
 		const ASoccerAICharacter* SoccerAICharacter,
-        bool bProjectToNav = true
+        bool bProjectToNav = true, float ExtraDepthAlphaIC633 = 0.0f
 	) const;
 
 	void BeginLiveTacticalShapeTransitionForTeam(ESoccerTeam Team);
@@ -2222,6 +2244,19 @@ bool IsPenaltyMatchStateActive() const;
         ECollectiveAttackStopIC6311 Forced=ECollectiveAttackStopIC6311::None,bool bEndEpisode=false);
     void UpdateCollectiveCounterAttackIC62(ESoccerTeam Team);
     ESoccerAttackingTransition GetEffectiveAttackingTransitionIC62(ESoccerTeam Team) const;
+
+    bool CanObserveCollectiveReorganizationIC633(ESoccerTeam Team, bool bAttack) const;
+    bool MatchesCollectiveReorganizationIC633(ESoccerTeam Team, bool bAttack,
+        const FCollectiveReorganizationStateIC633& Sample,float Epoch,float Window,float Duration) const;
+    void UpdateCollectiveReorganizationIC633();
+    void ClearCollectiveReorganizationIC633();
+    void CloseCollectiveReorganizationIC633(ESoccerTeam Team,bool bComplete=false);
+    float GetCollectiveReorganizationResidualIC633(const ASoccerAICharacter* Character,
+        ESoccerAIOrder Order,bool bAttack) const;
+    FVector ApplyCollectiveDefenseReorganizationIC633(const ASoccerAICharacter* Character,
+        ESoccerAIOrder Order,const FVector& Ordinary) const;
+    bool ShouldLogCollectiveReorganizationIC633() const;
+    void RecordCollectiveReorganizationShiftIC633(ESoccerTeam Team,bool bAttack,float Shift) const;
 
 	float GetCollectiveDefensiveBlockDepthOffsetAlpha(ESoccerTeam Team) const;
 	float GetCollectiveAttackWidthScale(ESoccerTeam Team) const;
@@ -2438,7 +2473,7 @@ bool IsPenaltyMatchStateActive() const;
 	FVector BuildAttackShapeLocation(
 		const ASoccerAICharacter* SoccerAICharacter,
 		ESoccerAIOrder AttackOrder,
-        bool bUseFutureDestinationsIC2 = false
+        bool bUseFutureDestinationsIC2 = false, float ResidualProgressIC633 = 0.0f
 	) const;
 
 	float GetAttackDepthAlphaForLocation(
@@ -3409,6 +3444,19 @@ bool IsPenaltyMatchStateActive() const;
     // Diagnostic switch only; requires bLogCollectiveAI5 and IC6.3.1.
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.1.1")
     bool bLogCollectiveAttackContinuityIC6311 = true;
+
+    // IC6.3.3 is a movement-only tail, independent of IC6.1-IC6.3.2 decisions.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.3")
+    bool bEnableCollectiveReorganizationIC633 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.3", meta = (ClampMin = "0.0", ClampMax = "1.5"))
+    float CollectiveReorganizationDurationIC633 = 0.75f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.3")
+    bool bLogCollectiveReorganizationIC633 = true;
+
+    FCollectiveReorganizationStateIC633 PlayerReorganizationIC633;
+    FCollectiveReorganizationStateIC633 OpponentReorganizationIC633;
 
     FCollectiveCounterAttackSnapshotIC62 PlayerCounterAttackIC62;
     FCollectiveCounterAttackSnapshotIC62 OpponentCounterAttackIC62;

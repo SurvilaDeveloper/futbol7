@@ -1000,4 +1000,34 @@ namespace SoccerCollectiveShared
         return FMath::IsFinite(Now) && FMath::IsFinite(Sample) && FMath::IsFinite(MaxAge) && Now>=Sample && Now-Sample<=MaxAge;
     }
 
+    // IC6.3.3: a finite residual of the previous positional contribution.
+    // These helpers do not extend the actual tactical transition.
+    inline float ReorganizationWeightIC633(float Now,float Start,float Duration)
+    {
+        if (!FMath::IsFinite(Now) || !FMath::IsFinite(Start) || !FMath::IsFinite(Duration) ||
+            Duration<=0.0f || Now<Start) return 0.0f;
+        const float Alpha=FMath::Clamp((Now-Start)/Duration,0.0f,1.0f);
+        return 1.0f-Alpha*Alpha*(3.0f-2.0f*Alpha);
+    }
+    inline bool CanStartReorganizationIC633(float Now,float NominalEnd,float LastActive,float MaxAge,float Duration)
+    {
+        if (!FMath::IsFinite(Now) || !FMath::IsFinite(NominalEnd) || !FMath::IsFinite(LastActive) ||
+            !FMath::IsFinite(MaxAge) || !FMath::IsFinite(Duration) || Now<NominalEnd ||
+            LastActive<0.0f || MaxAge<0.0f || Duration<=0.0f || Now<LastActive || Now-LastActive>MaxAge) return false;
+        return ReorganizationWeightIC633(Now,FMath::Max(NominalEnd,LastActive),Duration)>0.0f;
+    }
+    inline bool IsDefenseReorganizationDepthSafeIC633(float Delta,float BaseDepth,float TargetDepth,float ThreatDepth,
+        bool bForward,float MaxShift,float ProjectionTolerance)
+    {
+        if (!FMath::IsFinite(Delta) || !FMath::IsFinite(BaseDepth) || !FMath::IsFinite(TargetDepth) ||
+            !FMath::IsFinite(ThreatDepth) || !FMath::IsFinite(MaxShift) || !FMath::IsFinite(ProjectionTolerance) ||
+            MaxShift<0.0f || ProjectionTolerance<0.0f || Delta==0.0f) return false;
+        const float Shift=TargetDepth-BaseDepth;
+        if (FMath::Abs(Shift)>MaxShift+ProjectionTolerance) return false;
+        if (Delta<0.0f) return Shift<0.0f;
+        // Do not preserve the advanced block for defenders/midfielders. A
+        // free forward may ease back only if he remains goal-side of threat.
+        return bForward && Shift>0.0f && TargetDepth<=ThreatDepth;
+    }
+
 }
