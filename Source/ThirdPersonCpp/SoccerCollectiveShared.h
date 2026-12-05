@@ -903,4 +903,27 @@ namespace SoccerCollectiveShared
         return bCarry ? (bOutlet ? ECounterAttackDecisionIC62::Both : ECounterAttackDecisionIC62::Carry) :
             (bOutlet ? ECounterAttackDecisionIC62::Outlet : ECounterAttackDecisionIC62::Retain);
     }
+
+    // IC6.2.1: time-aligned path checks. These are nominal tactical estimates,
+    // not the authoritative ball-flight or character collision simulation.
+    inline int32 CounterAttackPathStepsIC621(float AuthoredDistance)
+    {
+        if (!FMath::IsFinite(AuthoredDistance) || AuthoredDistance <= 0.0f) return 0;
+        return FMath::Clamp(FMath::CeilToInt(FMath::Min(AuthoredDistance,4800.0f)/100.0f),3,48);
+    }
+    inline float CounterAttackPassPointTimeIC621(float PassTime,float Fraction)
+    {
+        if (!FMath::IsFinite(PassTime) || PassTime < 0.15f || !FMath::IsFinite(Fraction)) return 1.e6f;
+        return 0.15f + (PassTime-0.15f)*UnitIC3(Fraction);
+    }
+    inline float CounterAttackMarginIC621(int32 Balance,float BaseMargin)
+    {
+        return FMath::Clamp(BaseMargin,0.05f,0.6f)+0.05f*FMath::Clamp(static_cast<float>(-Balance),0.0f,3.0f);
+    }
+    inline bool IsCounterAttackPathPointSafeIC621(float TravelerETA,float RivalETA,float Margin)
+    {
+        return FMath::IsFinite(TravelerETA) && FMath::IsFinite(RivalETA) && FMath::IsFinite(Margin) &&
+            TravelerETA>=0.0f && TravelerETA<1.e6f && RivalETA>=0.0f &&
+            RivalETA>TravelerETA+FMath::Max(0.0f,Margin);
+    }
 }

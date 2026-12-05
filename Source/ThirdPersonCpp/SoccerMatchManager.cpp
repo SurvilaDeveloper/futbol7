@@ -1361,6 +1361,21 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] CONTEXT %s t=%.2f team=%d off=%d advanced=%d"),Reason,Now,TeamIndex,S.AttackTransitionOffsideIC62,S.AttackTransitionAdvancedIC62);
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] BALANCE %s t=%.2f team=%d inferior=%d noProbe=%d"),Reason,Now,TeamIndex,S.AttackTransitionInferiorIC62,S.AttackTransitionNoProbeIC62);
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] PERF %s t=%.2f team=%d ms=%.3f max=%.4f"),Reason,Now,TeamIndex,S.AttackTransitionMsIC62,S.AttackTransitionMaxMsIC62);
+            if (S.AttackDynamicChecksIC621)
+            {
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] CMP %s t=%.2f team=%d n=%d"),Reason,Now,TeamIndex,S.AttackDynamicChecksIC621);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] KEEP %s t=%.2f team=%d old=%d new=%d"),Reason,Now,TeamIndex,S.AttackLegacyKeepIC621,S.AttackDynamicKeepIC621);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] DELTA %s t=%.2f team=%d add=%d lost=%d"),Reason,Now,TeamIndex,S.AttackDynamicRescuedIC621,S.AttackDynamicLostIC621);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] PATH %s t=%.2f team=%d changed=%d"),Reason,Now,TeamIndex,S.AttackDynamicChangedPathIC621);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] OLD %s t=%.2f team=%d probes=%d safe=%d"),Reason,Now,TeamIndex,S.AttackLegacyProbesIC621,S.AttackLegacySafeIC621);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] EXTRA %s t=%.2f team=%d probes=%d safe=%d"),Reason,Now,TeamIndex,S.AttackDynamicExtraIC621,S.AttackDynamicExtraSafeIC621);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] RESCUE %s t=%.2f team=%d lane=%d race=%d"),Reason,Now,TeamIndex,S.AttackDynamicLaneRescueIC621,S.AttackDynamicRaceRescueIC621);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] LOST %s t=%.2f team=%d probes=%d"),Reason,Now,TeamIndex,S.AttackDynamicNewRejectIC621);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] CARRY %s t=%.2f team=%d short=%d escape=%d"),Reason,Now,TeamIndex,S.AttackDynamicShortSafeIC621,S.AttackDynamicEscapeSafeIC621);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] REJECT %s t=%.2f team=%d path=%d race=%d"),Reason,Now,TeamIndex,S.AttackDynamicPathRejectIC621,S.AttackDynamicRaceRejectIC621);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] ORIGIN %s t=%.2f team=%d block=%d tests=%d"),Reason,Now,TeamIndex,S.AttackDynamicOriginRejectIC621,S.AttackDynamicPathTestsIC621);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] PERF %s t=%.2f team=%d ms=%.3f max=%.4f"),Reason,Now,TeamIndex,S.AttackDynamicMsIC621,S.AttackDynamicMaxMsIC621);
+            }
         }
     };
     Report(0, PlayerCollectiveDefenseIC5);
@@ -22066,21 +22081,50 @@ void ASoccerMatchManager::UpdateCollectiveCounterAttackIC62(ESoccerTeam Team)
         for (const auto& R : Rivals) Earliest=FMath::Min(Earliest,Arrival(R.Actor,Target,Contact,true));
         return Earliest;
     };
-    int32 Probes=0, Safe=0, LaneRejected=0, RaceRejected=0;
-    float BestSlack=-1.e6f;
-    const ASoccerCharacterBase* BestReceiver=nullptr;
-    bool bCarry=false, bOutlet=false;
-    const auto Test = [&](const ASoccerCharacterBase* Runner,const FPointIC3& Target,bool bCarryProbe)
+    const bool bDynamic=bEnableCollectiveDynamicCounterAttackIC621;
+    const float DynamicMargin=CounterAttackMarginIC621(Balance,CollectiveCounterAttackArrivalMarginIC62);
+    const float PathContact=FMath::Clamp(CollectiveCounterAttackPathContactIC621,80.0f,220.0f);
+    const float PathMargin=0.05f;
+    struct FProbeResultIC621
     {
-        ++Probes;
-        const float Risk=LaneRisk(Target);
-        if (Risk>0.35f) { ++LaneRejected; return; }
+        int32 Probes=0, Safe=0, LaneRejected=0, RaceRejected=0;
+        float BestSlack=-1.e6f;
+        const ASoccerCharacterBase* BestReceiver=nullptr;
+        bool bCarry=false, bOutlet=false;
+        void Accept(const ASoccerCharacterBase* Runner,bool bCarryProbe,float Slack)
+        {
+            ++Safe;
+            if (bCarryProbe) bCarry=true;
+            else { bOutlet=true; if (Slack>BestSlack) { BestSlack=Slack; BestReceiver=Runner; } }
+        }
+    };
+    FProbeResultIC621 Legacy, Dynamic;
+    int32 Extra=0, ExtraSafe=0, LaneRescue=0, RaceRescue=0, NewReject=0;
+    int32 ShortSafe=0, EscapeSafe=0, PathReject=0, OriginReject=0, PathTests=0;
+    double DynamicMs=0.0;
+    // Preserve the original origin gate for the legacy shadow. The new policy
+    // checks physical contact at the start and timed interception along each ray.
+    bool bOriginPressed=false, bOriginContact=false;
+    for (const auto& R : Rivals)
+    {
+        if ((R.Current-Source).Size()<LaneRadius || (R.Future-SourceNext).Size()<LaneRadius) bOriginPressed=true;
+        const FPointIC3 D=R.Current-Source;
+        if (FPointIC3(D.X*LS,D.Y*WS).Size()<=PathContact) bOriginContact=true;
+    }
+    const auto Test = [&](const ASoccerCharacterBase* Runner,const FPointIC3& Target,bool bCarryProbe,
+        bool bLegacyProbe=true,bool bShort=false)
+    {
+        const float Risk=bLegacyProbe ? LaneRisk(Target) : 0.0f;
+        const bool bLegacyLaneFail=bLegacyProbe && Risk>0.35f;
+        if (bLegacyProbe)
+        {
+            ++Legacy.Probes;
+            if (bLegacyLaneFail) ++Legacy.LaneRejected;
+        }
+        if (bLegacyLaneFail && !bDynamic) return;
         const float ETA=Arrival(Runner,Target,bCarryProbe?0.0f:80.0f,false);
         const float RivalETA=RivalArrival(Target);
-        // Use the existing nominal kick settings as a time proxy, not a ball
-        // trajectory. A receiver already at the target still needs the pass to
-        // reach him. Real passes retain their contact/flight/interception solver.
-        float Required=ETA;
+        float Required=ETA, PassTime=0.0f;
         if (!bCarryProbe)
         {
             float Speed=HumanPassRequestNormalHorizontalSpeed, MinTime=HumanPassRequestNormalMinTravelTime, MaxTime=HumanPassRequestNormalMaxTravelTime;
@@ -22093,27 +22137,83 @@ void ASoccerMatchManager::UpdateCollectiveCounterAttackIC62(ESoccerTeam Team)
             }
             const FPointIC3 Delta=Target-Source;
             const float Distance=FPointIC3(Delta.X*LS,Delta.Y*WS).Size();
-            const float PassTime=CounterAttackPassWindowIC62(Distance,Speed,MinTime);
+            PassTime=CounterAttackPassWindowIC62(Distance,Speed,MinTime);
             Required=FMath::Max(ETA,PassTime);
         }
-        if (!IsCounterAttackRaceIC62(ETA,Required,RivalETA,Budget,Margin)) { ++RaceRejected; return; }
-        ++Safe;
-        if (bCarryProbe) bCarry=true;
-        else { bOutlet=true; if (RivalETA-Required>BestSlack) { BestSlack=RivalETA-Required; BestReceiver=Runner; } }
+        bool bLegacySafe=false;
+        if (bLegacyProbe && !bLegacyLaneFail)
+        {
+            bLegacySafe=IsCounterAttackRaceIC62(ETA,Required,RivalETA,Budget,Margin);
+            if (bLegacySafe) Legacy.Accept(Runner,bCarryProbe,RivalETA-Required);
+            else ++Legacy.RaceRejected;
+        }
+        if (!bDynamic) return;
+        const double DynamicStart=bLog ? FPlatformTime::Seconds() : 0.0;
+        ++Dynamic.Probes;
+        if (!bLegacyProbe) ++Extra;
+        bool bSafe=false;
+        if (bCarryProbe && bOriginContact)
+        {
+            ++OriginReject; ++Dynamic.LaneRejected;
+        }
+        else if (!IsCounterAttackRaceIC62(ETA,Required,RivalETA,Budget,DynamicMargin))
+        {
+            ++Dynamic.RaceRejected;
+        }
+        else
+        {
+            // Compare the carrier/ball and each opponent at the SAME path
+            // point and time, rather than the maximum of two static corridors.
+            // The destination already passed the full endpoint race above.
+            const FPointIC3 Delta=Target-Source;
+            const int32 Steps=CounterAttackPathStepsIC621(Delta.Size());
+            bool bPathSafe=Steps>0;
+            for (int32 I=1; bPathSafe && I<Steps; ++I)
+            {
+                const float Fraction=static_cast<float>(I)/static_cast<float>(Steps);
+                const FPointIC3 P=Source+Delta*Fraction;
+                const float T=bCarryProbe ? Arrival(Runner,P,0.0f,false) : CounterAttackPassPointTimeIC621(PassTime,Fraction);
+                for (const auto& R : Rivals)
+                {
+                    ++PathTests;
+                    const float RivalTime=Arrival(R.Actor,P,PathContact,true);
+                    if (!IsCounterAttackPathPointSafeIC621(T,RivalTime,PathMargin)) { bPathSafe=false; break; }
+                }
+            }
+            if (!bPathSafe) { ++PathReject; ++Dynamic.LaneRejected; }
+            else
+            {
+                bSafe=true; Dynamic.Accept(Runner,bCarryProbe,RivalETA-Required);
+                if (!bLegacyProbe) ++ExtraSafe;
+                if (bLegacyLaneFail) ++LaneRescue;
+                else if (bLegacyProbe && !bLegacySafe) ++RaceRescue;
+                if (bCarryProbe && bShort) ++ShortSafe;
+                if (bCarryProbe && bOriginPressed) ++EscapeSafe;
+            }
+        }
+        if (bLegacySafe && !bSafe) ++NewReject;
+        if (bLog) DynamicMs+=(FPlatformTime::Seconds()-DynamicStart)*1000.0;
     };
-    // Test a modest run toward goal, not a new carry target or an instruction
-    // for the human. Nearby pressure at the origin invalidates a carry probe.
-    bool bOriginPressed=false;
-    for (const auto& R : Rivals)
-        if ((R.Current-Source).Size()<LaneRadius || (R.Future-SourceNext).Size()<LaneRadius) { bOriginPressed=true; break; }
     const float CarryDepth=FMath::Clamp(CollectiveCounterAttackCarryDepthIC62,350.0f,1200.0f);
-    if (!bOriginPressed)
+    const float Laterals[]={0.0f,-0.45f,0.45f};
+    if (!bOriginPressed || bDynamic)
     {
-        const float Laterals[]={0.0f,-0.45f,0.45f};
         for (float Lateral : Laterals)
         {
             const FPointIC3 Target=Source+FPointIC3(CarryDepth,CarryDepth*Lateral);
-            if (InField(Target)) Test(Carrier,Target,true);
+            if (InField(Target)) Test(Carrier,Target,true,!bOriginPressed);
+        }
+    }
+    if (bDynamic)
+    {
+        // Short, more lateral escape probes allow an initial progression
+        // without requiring a full 650 cm run in the remaining window.
+        const float ShortDepth=CarryDepth*FMath::Clamp(CollectiveCounterAttackShortDepthFractionIC621,0.35f,0.85f);
+        const float ShortLaterals[]={0.0f,-0.45f,0.45f,-0.90f,0.90f};
+        for (float Lateral : ShortLaterals)
+        {
+            const FPointIC3 Target=Source+FPointIC3(ShortDepth,ShortDepth*Lateral);
+            if (InField(Target)) Test(Carrier,Target,true,false,true);
         }
     }
     float DefenderProgress=0.0f;
@@ -22139,7 +22239,31 @@ void ASoccerMatchManager::UpdateCollectiveCounterAttackIC62(ESoccerTeam Team)
         // observed movement of a bot generates the second receiving probe.
         if (bFutureProbe) Test(M.Actor,M.Future,false);
     }
-    const auto Decision=DecideCounterAttackIC62(bCarry,bOutlet);
+    const auto LegacyDecision=DecideCounterAttackIC62(Legacy.bCarry,Legacy.bOutlet);
+    const FProbeResultIC621& Active=bDynamic ? Dynamic : Legacy;
+    const auto Decision=DecideCounterAttackIC62(Active.bCarry,Active.bOutlet);
+    const bool bCarry=Active.bCarry, bOutlet=Active.bOutlet;
+    const int32 Probes=Active.Probes, Safe=Active.Safe, LaneRejected=Active.LaneRejected, RaceRejected=Active.RaceRejected;
+    const ASoccerCharacterBase* BestReceiver=Active.BestReceiver;
+    if (bLog && bDynamic)
+    {
+        ++Stats.AttackDynamicChecksIC621;
+        const bool bOldKeep=LegacyDecision!=ECounterAttackDecisionIC62::Retain;
+        const bool bNewKeep=Decision!=ECounterAttackDecisionIC62::Retain;
+        if (bOldKeep) ++Stats.AttackLegacyKeepIC621;
+        if (bNewKeep) ++Stats.AttackDynamicKeepIC621;
+        if (!bOldKeep && bNewKeep) ++Stats.AttackDynamicRescuedIC621;
+        if (bOldKeep && !bNewKeep) ++Stats.AttackDynamicLostIC621;
+        if (LegacyDecision!=Decision) ++Stats.AttackDynamicChangedPathIC621;
+        Stats.AttackLegacyProbesIC621+=Legacy.Probes; Stats.AttackLegacySafeIC621+=Legacy.Safe;
+        Stats.AttackDynamicExtraIC621+=Extra; Stats.AttackDynamicExtraSafeIC621+=ExtraSafe;
+        Stats.AttackDynamicLaneRescueIC621+=LaneRescue; Stats.AttackDynamicRaceRescueIC621+=RaceRescue;
+        Stats.AttackDynamicNewRejectIC621+=NewReject;
+        Stats.AttackDynamicShortSafeIC621+=ShortSafe; Stats.AttackDynamicEscapeSafeIC621+=EscapeSafe;
+        Stats.AttackDynamicPathRejectIC621+=PathReject; Stats.AttackDynamicOriginRejectIC621+=OriginReject;
+        Stats.AttackDynamicRaceRejectIC621+=Dynamic.RaceRejected; Stats.AttackDynamicPathTestsIC621+=PathTests;
+        Stats.AttackDynamicMsIC621+=DynamicMs; Stats.AttackDynamicMaxMsIC621=FMath::Max(Stats.AttackDynamicMaxMsIC621,DynamicMs);
+    }
     Snapshot.bValid=true; Snapshot.bRetain=Decision==ECounterAttackDecisionIC62::Retain;
     Snapshot.Carrier=PossessingCharacter; Snapshot.Time=Now; Snapshot.GainTime=Gain;
     if (bLog)
@@ -22163,6 +22287,12 @@ void ASoccerMatchManager::UpdateCollectiveCounterAttackIC62(ESoccerTeam Team)
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] POLICY t=%.3f team=%d part=3/5 probes=%d safe=%d budget=%.2f"),Now,T,Probes,Safe,Budget);
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] POLICY t=%.3f team=%d part=4/5 outlet=%s"),Now,T,*GetNameSafe(BestReceiver));
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] POLICY t=%.3f team=%d part=5/5 lane=%d race=%d off=%d"),Now,T,LaneRejected,RaceRejected,Offside);
+            if (bDynamic)
+            {
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] POLICY t=%.3f team=%d old=%d new=%d"),Now,T,static_cast<int32>(LegacyDecision),static_cast<int32>(Decision));
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] EXTRA t=%.3f team=%d short=%d escape=%d"),Now,T,ShortSafe,EscapeSafe);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] REASON t=%.3f team=%d lane=%d race=%d"),Now,T,LaneRescue,RaceRescue);
+            }
         }
     }
 }

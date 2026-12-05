@@ -99,6 +99,16 @@ struct FCollectiveDefenseDiagnosticsIC5
     int32 AttackTransitionInferiorIC62 = 0, AttackTransitionNoProbeIC62 = 0;
     double AttackTransitionMsIC62 = 0.0, AttackTransitionMaxMsIC62 = 0.0;
     float LastAttackTransitionLogIC62 = -1000.0f;
+    // IC6.2.1: shadow comparison on the same role rebuild, not a second decision.
+    int32 AttackDynamicChecksIC621 = 0, AttackLegacyKeepIC621 = 0, AttackDynamicKeepIC621 = 0;
+    int32 AttackDynamicRescuedIC621 = 0, AttackDynamicLostIC621 = 0, AttackDynamicChangedPathIC621 = 0;
+    int32 AttackLegacyProbesIC621 = 0, AttackLegacySafeIC621 = 0;
+    int32 AttackDynamicExtraIC621 = 0, AttackDynamicExtraSafeIC621 = 0;
+    int32 AttackDynamicLaneRescueIC621 = 0, AttackDynamicRaceRescueIC621 = 0, AttackDynamicNewRejectIC621 = 0;
+    int32 AttackDynamicShortSafeIC621 = 0, AttackDynamicEscapeSafeIC621 = 0;
+    int32 AttackDynamicPathRejectIC621 = 0, AttackDynamicRaceRejectIC621 = 0, AttackDynamicOriginRejectIC621 = 0;
+    int32 AttackDynamicPathTestsIC621 = 0;
+    double AttackDynamicMsIC621 = 0.0, AttackDynamicMaxMsIC621 = 0.0;
     int32 Searches = 0, Candidates = 0, Pairs = 0, Changed = 0, Swapped = 0;
     int32 BelowGain = 0, NoBetter = 0, Insufficient = 0;
     int32 Protected = 0, LaneLoss = 0, WrongSide = 0, LegacyLoss = 0;
@@ -3171,6 +3181,18 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2", meta = (ClampMin = "350.0", ClampMax = "1200.0"))
     float CollectiveCounterAttackCarryDepthIC62 = 650.0f;
+
+    // IC6.2.1 retains the original IC6.2 policy when disabled.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2.1")
+    bool bEnableCollectiveDynamicCounterAttackIC621 = true;
+
+    // Actual contact/interception radius in world cm, not the broad tactical lane radius.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2.1", meta = (ClampMin = "80.0", ClampMax = "220.0"))
+    float CollectiveCounterAttackPathContactIC621 = 130.0f;
+
+    // Fraction of the original authored carry depth for the short alternatives.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2.1", meta = (ClampMin = "0.35", ClampMax = "0.85"))
+    float CollectiveCounterAttackShortDepthFractionIC621 = 0.55f;
 
     FCollectiveCounterAttackSnapshotIC62 PlayerCounterAttackIC62;
     FCollectiveCounterAttackSnapshotIC62 OpponentCounterAttackIC62;
