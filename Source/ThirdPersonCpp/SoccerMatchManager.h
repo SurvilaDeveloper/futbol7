@@ -58,9 +58,28 @@ struct FVacancyProbeIC541
     float Threat = 0.0f, Other = 0.0f, HomeThreat = 0.0f, OtherHome = 0.0f;
 };
 
+// IC6.1: a single policy snapshot per normal role rebuild. No movement order,
+// possession change or extra presser is owned by this state.
+struct FCollectiveCounterPressSnapshotIC61
+{
+    TWeakObjectPtr<ASoccerAICharacter> Pressure;
+    TWeakObjectPtr<ASoccerCharacterBase> Carrier;
+    float Time = -1000.0f, LossTime = -1000.0f;
+    bool bValid = false, bRegroup = false;
+};
+
 // IC5 diagnostics are independent of the offensive diagnostic switches.
 struct FCollectiveDefenseDiagnosticsIC5
 {
+    // IC6.1 counts observed possession switches and normal role rebuilds.
+    int32 TransitionLossesIC61 = 0, TransitionCounterPressLossesIC61 = 0;
+    int32 TransitionChecksIC61 = 0, TransitionBypassIC61 = 0;
+    int32 TransitionKeepIC61 = 0, TransitionRegroupIC61 = 0;
+    int32 TransitionCommittedIC61 = 0, TransitionLateIC61 = 0, TransitionNoCoverIC61 = 0;
+    int32 TransitionPressSuppressedIC61 = 0;
+    double TransitionArrivalIC61 = 0.0, TransitionBudgetIC61 = 0.0;
+    double TransitionMsIC61 = 0.0, TransitionMaxMsIC61 = 0.0;
+    float LastTransitionLogIC61 = -1000.0f;
     int32 Searches = 0, Candidates = 0, Pairs = 0, Changed = 0, Swapped = 0;
     int32 BelowGain = 0, NoBetter = 0, Insufficient = 0;
     int32 Protected = 0, LaneLoss = 0, WrongSide = 0, LegacyLoss = 0;
@@ -1979,6 +1998,11 @@ bool IsPenaltyMatchStateActive() const;
 	bool IsCollectiveAttackingTransitionActiveForTeam(ESoccerTeam Team) const;
 	bool IsCollectiveDefensiveTransitionActiveForTeam(ESoccerTeam Team) const;
 
+    void UpdateCollectiveCounterPressIC61(ESoccerTeam Team, ASoccerAICharacter* Pressure);
+    ESoccerDefensiveTransition GetEffectiveDefensiveTransitionIC61(ESoccerTeam Team,
+        const ASoccerAICharacter* Pressure = nullptr) const;
+    bool HasControlledCounterPressCarrierIC61(ESoccerTeam Team) const;
+
 	float GetCollectiveDefensiveBlockDepthOffsetAlpha(ESoccerTeam Team) const;
 	float GetCollectiveAttackWidthScale(ESoccerTeam Team) const;
 	float GetCollectiveAttackChannelLateralShift(ESoccerTeam Team) const;
@@ -3093,6 +3117,20 @@ bool IsPenaltyMatchStateActive() const;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Tactics|Collective|Runtime", meta = (ClampMin = "0.0"))
 	float CollectiveTransitionPassScoreStrength = 230.0f;
+
+    // IC6.1: only a requested CounterPress may fall back to the existing
+    // Regroup policy. Balanced/Regroup, emergencies and free-ball logic remain unchanged.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.1")
+    bool bEnableCollectiveCounterPressIC61 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.1", meta = (ClampMin = "0.5", ClampMax = "3.0"))
+    float CollectiveCounterPressArrivalBudgetIC61 = 1.6f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.1", meta = (ClampMin = "600.0", ClampMax = "3000.0"))
+    float CollectiveCounterPressCoverRadiusIC61 = 2000.0f;
+
+    FCollectiveCounterPressSnapshotIC61 PlayerCounterPressIC61;
+    FCollectiveCounterPressSnapshotIC61 OpponentCounterPressIC61;
 
 	// Transition state is runtime-only and is updated only when controlled
 	// possession actually changes team; a same-team pass through a free ball

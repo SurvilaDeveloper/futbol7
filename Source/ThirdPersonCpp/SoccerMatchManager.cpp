@@ -1149,7 +1149,7 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
     const auto Report = [&](int32 TeamIndex, const FCollectiveDefenseDiagnosticsIC5& S)
     {
         if (S.Searches == 0 && S.SpatialSearches == 0 && S.MarkSearches == 0 &&
-            S.MarkContextRejected == 0 && S.MarkMixed == 0 && S.MarkZonal == 0 && S.PassLaneSearches == 0 && S.VacancySearches == 0) return;
+            S.MarkContextRejected == 0 && S.MarkMixed == 0 && S.MarkZonal == 0 && S.PassLaneSearches == 0 && S.VacancySearches == 0 && S.TransitionLossesIC61 == 0 && S.TransitionChecksIC61 == 0) return;
         const double N = static_cast<double>(FMath::Max(1, S.Changed));
         UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5] SUMMARY reason=%s time=%.2f team=%d part=1/6 searches=%d candidates=%d pairs=%d"),
             Reason, Now, TeamIndex, S.Searches, S.Candidates, S.Pairs);
@@ -1337,6 +1337,18 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
                 Reason, Now, TeamIndex, S.VacancyDiagShadowBetter, S.VacancyDiagShadowMs);
             UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] SHADOW reason=%s time=%.2f team=%d part=5/5 shadowMaxMs=%.4f"),
                 Reason, Now, TeamIndex, S.VacancyDiagShadowMaxMs);
+        }
+        if (S.TransitionLossesIC61 || S.TransitionChecksIC61)
+        {
+            const double Count=static_cast<double>(FMath::Max(1,S.TransitionKeepIC61+S.TransitionRegroupIC61));
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] LOSS reason=%s time=%.2f team=%d losses=%d cp=%d"),Reason,Now,TeamIndex,S.TransitionLossesIC61,S.TransitionCounterPressLossesIC61);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] CHECK reason=%s time=%.2f team=%d part=1/3 checks=%d bypass=%d"),Reason,Now,TeamIndex,S.TransitionChecksIC61,S.TransitionBypassIC61);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] CHECK reason=%s time=%.2f team=%d part=2/3 keep=%d regroup=%d"),Reason,Now,TeamIndex,S.TransitionKeepIC61,S.TransitionRegroupIC61);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] CHECK reason=%s time=%.2f team=%d part=3/3 committed=%d"),Reason,Now,TeamIndex,S.TransitionCommittedIC61);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] REJECT reason=%s time=%.2f team=%d late=%d noCover=%d"),Reason,Now,TeamIndex,S.TransitionLateIC61,S.TransitionNoCoverIC61);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] EFFECT reason=%s time=%.2f team=%d suppressed=%d"),Reason,Now,TeamIndex,S.TransitionPressSuppressedIC61);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] QUALITY reason=%s time=%.2f team=%d part=1/2 eta=%.3f budget=%.3f"),Reason,Now,TeamIndex,S.TransitionArrivalIC61/Count,S.TransitionBudgetIC61/Count);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] QUALITY reason=%s time=%.2f team=%d part=2/2 ms=%.3f maxMs=%.4f"),Reason,Now,TeamIndex,S.TransitionMsIC61,S.TransitionMaxMsIC61);
         }
     };
     Report(0, PlayerCollectiveDefenseIC5);
@@ -1863,6 +1875,8 @@ void ASoccerMatchManager::UpdateGroundBodyContests(float DeltaTime)
 
 void ASoccerMatchManager::InitializeMatchClock()
 {
+    PlayerCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
+    OpponentCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
     PlayerCollectiveDefenseIC5 = FCollectiveDefenseDiagnosticsIC5();
     OpponentCollectiveDefenseIC5 = FCollectiveDefenseDiagnosticsIC5();
     bCollectiveDefenseDirtyIC5 = false;
@@ -16887,6 +16901,18 @@ void ASoccerMatchManager::AssignAttackDefenseRoles()
 		DefendingPressure = nullptr;
 	}
 
+    // The existing presser has already been selected and human priority applied.
+    // Both IC5 coordination and subsequent movement queries see the same policy.
+    if (!bDangerousLooseBallEmergency)
+    {
+        UpdateCollectiveCounterPressIC61(DefendingTeam, DefendingPressure);
+    }
+    else
+    {
+        PlayerCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
+        OpponentCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
+    }
+
 	TArray<const ASoccerAICharacter*> ExcludedDefenders;
 
 	if (DefendingPressure != nullptr)
@@ -17370,6 +17396,8 @@ bool ASoccerMatchManager::DoesTeamHavePossession(ESoccerTeam Team) const
 
 void ASoccerMatchManager::ClearAttackState()
 {
+    PlayerCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
+    OpponentCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
 	ClearOpenPlayPassIntent();
 	ClearFreeBallChaserMemory();
 
@@ -21789,6 +21817,15 @@ void ASoccerMatchManager::UpdateCollectiveTacticalTransitionTracking()
 	const float CurrentTime = World->GetTimeSeconds();
 	const ESoccerTeam LosingTeam = CollectiveLastControlledPossessionTeam;
 
+    if (bEnableCollectiveCounterPressIC61 && bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5)
+    {
+        auto& Stats = LosingTeam == ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
+        ++Stats.TransitionLossesIC61;
+        const bool bCounterPress = GetTacticalPlanForTeamInternal(LosingTeam).DefensiveTransition == ESoccerDefensiveTransition::CounterPress;
+        if (bCounterPress) ++Stats.TransitionCounterPressLossesIC61;
+        bCollectiveDefenseDirtyIC5 = true;
+    }
+
 	if (ControlledTeam == ESoccerTeam::PlayerTeam)
 	{
 		PlayerTeamLastCollectivePossessionGainTime = CurrentTime;
@@ -21868,6 +21905,149 @@ bool ASoccerMatchManager::IsCollectiveDefensiveTransitionActiveForTeam(
 		FMath::Max(0.0f, CollectiveTransitionDuration);
 }
 
+bool ASoccerMatchManager::HasControlledCounterPressCarrierIC61(ESoccerTeam Team) const
+{
+    if (!IsValid(SoccerBall) || !IsValid(PossessingCharacter) ||
+        PossessingCharacter->GetTeam() != GetOppositeTeam(Team) ||
+        !DoesTeamHavePossession(GetOppositeTeam(Team)) || IsBallSecuredByGoalkeeperHands()) return false;
+    const auto* CarrierAI = Cast<ASoccerAICharacter>(PossessingCharacter);
+    const auto* CarrierHuman = Cast<AThirdPersonCppCharacter>(PossessingCharacter);
+    return IsValid(CarrierAI) ? CarrierAI->IsAIPossessingBall() && CarrierAI->GetControlledAIBall() == SoccerBall &&
+        !IsCharacterInVisualSubstitution(CarrierAI) : IsValid(CarrierHuman) && CarrierHuman->HasHumanLogicalBallControl();
+}
+
+void ASoccerMatchManager::UpdateCollectiveCounterPressIC61(ESoccerTeam Team, ASoccerAICharacter* Pressure)
+{
+    using namespace SoccerCollectiveShared;
+    auto& Snapshot = Team == ESoccerTeam::PlayerTeam ? PlayerCounterPressIC61 : OpponentCounterPressIC61;
+    Snapshot = FCollectiveCounterPressSnapshotIC61();
+    if (!bEnableCollectiveCounterPressIC61 || !IsMatchPeriodGameplayActive() ||
+        !IsCollectiveDefensiveTransitionActiveForTeam(Team) ||
+        GetTacticalPlanForTeamInternal(Team).DefensiveTransition != ESoccerDefensiveTransition::CounterPress) return;
+    const bool bLog = bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5;
+    auto& Stats = Team == ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
+    const double Start = bLog ? FPlatformTime::Seconds() : 0.0;
+    const auto Finish = [&]()
+    {
+        if (!bLog) return;
+        const double Ms = (FPlatformTime::Seconds()-Start)*1000.0;
+        Stats.TransitionMsIC61 += Ms; Stats.TransitionMaxMsIC61 = FMath::Max(Stats.TransitionMaxMsIC61,Ms);
+    };
+    const auto Bypass = [&]() { if (bLog) ++Stats.TransitionBypassIC61; Finish(); };
+    if (bLog) { ++Stats.TransitionChecksIC61; bCollectiveDefenseDirtyIC5 = true; }
+    // No policy override for loose ball, a human claim, restart, protected ball,
+    // near-goal emergency, invalid actor, or goalkeeper authority.
+    UWorld* World = GetWorld();
+    if (!World || !IsValid(Pressure) || Pressure->GetTeam() != Team ||
+        Pressure->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper || IsCharacterInVisualSubstitution(Pressure) ||
+        !CanCharacterTouchBallNow(Pressure) || IsImmediateDefensiveDangerForTeam(Team) ||
+        !HasControlledCounterPressCarrierIC61(Team)) { Bypass(); return; }
+    const FVector SourceWorld = PossessingCharacter->GetActorLocation();
+    if (GetAttackDepthAlphaForLocation(SourceWorld, Team) <= FMath::Max(DefensivePressureNearOwnGoalDepthAlpha,CollectiveLowPressEmergencyThreatDepthAlpha)) { Bypass(); return; }
+    ASoccerAICharacter* Keeper = nullptr;
+    FVector AreaThreat, AreaGoal, AreaAttack, AreaRight;
+    if (TryBuildGoalAreaDefenderCoordinationContext(Pressure,Keeper,AreaThreat,AreaGoal,AreaAttack,AreaRight)) { Bypass(); return; }
+    const auto* Movement = Pressure->GetCharacterMovement();
+    if (!Movement || !FMath::IsFinite(Movement->GetMaxSpeed()) || !FMath::IsFinite(Movement->MaxAcceleration) ||
+        Movement->GetMaxSpeed() <= 1.0f || Movement->MaxAcceleration <= 1.0f) { Bypass(); return; }
+    const FVector Goal = GetOwnGoalReferenceLocation(Team);
+    FVector Attack = GetOpponentGoalReferenceLocation(Team)-Goal; Attack.Z = 0.0f;
+    const float FieldLength = Attack.Size();
+    const FVector Right = GetFieldRightDirectionForTeam(Team);
+    if (FieldLength <= 1.0f || Right.IsNearlyZero()) { Bypass(); return; }
+    Attack /= FieldLength;
+    const float LS = FMath::Max(KINDA_SMALL_NUMBER,SoccerFieldDimensions::GetAuthoredLengthScale());
+    const float WS = FMath::Max(KINDA_SMALL_NUMBER,SoccerFieldDimensions::GetAuthoredWidthScale());
+    const float Depth = FieldLength/LS, HalfWidth = SoccerFieldDimensions::HalfPitchWidthCm/WS;
+    const auto Point = [&](const FVector& P) { const FVector D=P-Goal; return FPointIC3(FVector::DotProduct(D,Attack)/LS,FVector::DotProduct(D,Right)/WS); };
+    const auto InField = [&](const FPointIC3& P) { return FMath::IsFinite(P.X) && FMath::IsFinite(P.Y) && P.X>=0.0f && P.X<=Depth && FMath::Abs(P.Y)<=HalfWidth; };
+    const auto Forecast = [&](const ASoccerCharacterBase* P,const FPointIC3& Now)
+    {
+        const FVector V=P->GetVelocity();
+        if (V.ContainsNaN()) return Now;
+        const FPointIC3 Next=PredictMarkPositionIC52(Now,FPointIC3(FVector::DotProduct(V,Attack)/LS,FVector::DotProduct(V,Right)/WS));
+        return InField(Next) ? Next : Now;
+    };
+    const FPointIC3 Source=Point(SourceWorld), Press=Point(Pressure->GetActorLocation());
+    if (!InField(Source) || !InField(Press) || Pressure->GetVelocity().ContainsNaN()) { Bypass(); return; }
+    const FPointIC3 SourceNext=Forecast(PossessingCharacter,Source), PressNext=Forecast(Pressure,Press);
+    const float Now=World->GetTimeSeconds();
+    const float LossTime=Team==ESoccerTeam::PlayerTeam ? PlayerTeamLastCollectivePossessionLossTime : OpponentTeamLastCollectivePossessionLossTime;
+    const float Remaining=FMath::Max(0.0f,CollectiveTransitionDuration-(Now-LossTime));
+    float Reading=0.5f;
+    if (Pressure->HasPlayerProfile()) Reading=0.45f*UnitIC3(Pressure->GetPlayerProfileAnticipationAlpha())+
+        0.35f*UnitIC3(Pressure->GetPlayerProfileDecisionMakingAlpha())+0.20f*UnitIC3(Pressure->GetPlayerProfileDefensivePositioningAlpha());
+    const float Budget=CounterPressBudgetIC61(Remaining,CollectiveCounterPressArrivalBudgetIC61,Reading);
+    const float Commit=FMath::Max(0.0f,DefensivePressureCommitDistance);
+    FVector D=Goal+Attack*(SourceNext.X*LS)+Right*(SourceNext.Y*WS)-Pressure->GetActorLocation(); D.Z=0.0f;
+    const float Distance=D.Size();
+    const float CurrentDistance=FVector::Dist2D(Pressure->GetActorLocation(),SourceWorld);
+    const float Arrival=ReleaseArrivalSecondsIC43(FMath::Max(0.0f,Distance-Commit),
+        FVector::DotProduct(Pressure->GetVelocity(),D/FMath::Max(1.0f,Distance)),Movement->GetMaxSpeed(),Movement->MaxAcceleration);
+    if (!FMath::IsFinite(Arrival) || !FMath::IsFinite(Budget) || !FMath::IsFinite(CurrentDistance)) { Bypass(); return; }
+    bool bCover=false;
+    const float Radius=FMath::Clamp(CollectiveCounterPressCoverRadiusIC61,600.0f,3000.0f);
+    // Preserve actual field-player coverage, not an assumed nominal assignment.
+    // The human is excluded: no automatic movement is promised on their behalf.
+    for (TActorIterator<ASoccerAICharacter> It(World); It; ++It)
+    {
+        const auto* Mate=*It;
+        if (!IsValid(Mate) || Mate==Pressure || Mate->GetTeam()!=Team || Mate->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper ||
+            IsCharacterInVisualSubstitution(Mate) || !CanCharacterTouchBallNow(Mate)) continue;
+        const FPointIC3 MateNow=Point(Mate->GetActorLocation());
+        if (InField(MateNow) && IsCounterPressCoverIC61(MateNow,Forecast(Mate,MateNow),Press,PressNext,Source,SourceNext,Radius)) { bCover=true; break; }
+    }
+    const auto Decision=DecideCounterPressIC61(CurrentDistance,Commit,Arrival,Budget,bCover);
+    Snapshot.bValid=true; Snapshot.Pressure=Pressure; Snapshot.Carrier=PossessingCharacter;
+    Snapshot.Time=Now; Snapshot.LossTime=LossTime;
+    Snapshot.bRegroup=Decision==ECounterPressDecisionIC61::Late || Decision==ECounterPressDecisionIC61::NoCover;
+    if (bLog)
+    {
+        if (Snapshot.bRegroup) ++Stats.TransitionRegroupIC61; else ++Stats.TransitionKeepIC61;
+        if (Decision==ECounterPressDecisionIC61::Committed) ++Stats.TransitionCommittedIC61;
+        if (Decision==ECounterPressDecisionIC61::Late) ++Stats.TransitionLateIC61;
+        if (Decision==ECounterPressDecisionIC61::NoCover) ++Stats.TransitionNoCoverIC61;
+        // Count when the snapshot actually narrows the original engagement range.
+        const auto& Plan=GetTacticalPlanForTeamInternal(Team);
+        float Normal=CollectiveMediumPressMaxEngagementDistance;
+        if (Plan.PressingIntensity==ESoccerPressingIntensity::Low) Normal=CollectiveLowPressMaxEngagementDistance;
+        else if (Plan.PressingIntensity==ESoccerPressingIntensity::High) Normal=CollectiveHighPressMaxEngagementDistance;
+        if (Snapshot.bRegroup && CurrentDistance<=FMath::Max(100.0f,FMath::Max(Normal,CollectiveHighPressMaxEngagementDistance)) &&
+            CurrentDistance>FMath::Max(100.0f,FMath::Min(Normal,CollectiveRegroupPressMaxEngagementDistance))) ++Stats.TransitionPressSuppressedIC61;
+        Stats.TransitionArrivalIC61+=Arrival; Stats.TransitionBudgetIC61+=Budget;
+        Finish();
+        if (Now-Stats.LastTransitionLogIC61>=0.75f)
+        {
+            Stats.LastTransitionLogIC61=Now;
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] POLICY time=%.3f team=%d part=1/4 press=%s"),Now,static_cast<int32>(Team),*GetNameSafe(Pressure));
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] POLICY time=%.3f team=%d part=2/4 carrier=%s"),Now,static_cast<int32>(Team),*GetNameSafe(PossessingCharacter));
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] POLICY time=%.3f team=%d part=3/4 decision=%d cover=%d"),Now,static_cast<int32>(Team),static_cast<int32>(Decision),bCover?1:0);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] POLICY time=%.3f team=%d part=4/4 eta=%.3f budget=%.3f"),Now,static_cast<int32>(Team),Arrival,Budget);
+        }
+    }
+}
+
+ESoccerDefensiveTransition ASoccerMatchManager::GetEffectiveDefensiveTransitionIC61(ESoccerTeam Team,
+    const ASoccerAICharacter* Pressure) const
+{
+    const auto Requested=GetTacticalPlanForTeamInternal(Team).DefensiveTransition;
+    if (!bEnableCollectiveCounterPressIC61 || Requested!=ESoccerDefensiveTransition::CounterPress) return Requested;
+    const auto& Snapshot=Team==ESoccerTeam::PlayerTeam ? PlayerCounterPressIC61 : OpponentCounterPressIC61;
+    const UWorld* World=GetWorld();
+    const auto* Selected=Snapshot.Pressure.Get();
+    const float LossTime=Team==ESoccerTeam::PlayerTeam ? PlayerTeamLastCollectivePossessionLossTime : OpponentTeamLastCollectivePossessionLossTime;
+    if (!Snapshot.bValid || !Snapshot.bRegroup || !World || !IsValid(Selected) || Selected->GetTeam()!=Team ||
+        (Pressure && Pressure!=Selected) || Snapshot.Carrier.Get()!=PossessingCharacter || Snapshot.LossTime!=LossTime ||
+        World->GetTimeSeconds()<Snapshot.Time || World->GetTimeSeconds()-Snapshot.Time>FMath::Max(0.30f,2.0f*MatchStateUpdateInterval) ||
+        !IsMatchPeriodGameplayActive() || !IsCollectiveDefensiveTransitionActiveForTeam(Team) ||
+        !HasControlledCounterPressCarrierIC61(Team) || IsCharacterInVisualSubstitution(Selected) ||
+        !CanCharacterTouchBallNow(Selected) || IsImmediateDefensiveDangerForTeam(Team)) return Requested;
+    const FVector Threat=PossessingCharacter->GetActorLocation();
+    if (GetAttackDepthAlphaForLocation(Threat,Team)<=FMath::Max(DefensivePressureNearOwnGoalDepthAlpha,CollectiveLowPressEmergencyThreatDepthAlpha) ||
+        FVector::Dist2D(Selected->GetActorLocation(),Threat)<=FMath::Max(0.0f,DefensivePressureCommitDistance)) return Requested;
+    return ESoccerDefensiveTransition::Regroup;
+}
+
 float ASoccerMatchManager::GetCollectiveDefensiveBlockDepthOffsetAlpha(
 	ESoccerTeam Team
 ) const
@@ -21893,11 +22073,12 @@ float ASoccerMatchManager::GetCollectiveDefensiveBlockDepthOffsetAlpha(
 
 	if (IsCollectiveDefensiveTransitionActiveForTeam(Team))
 	{
-		if (TacticalPlan.DefensiveTransition == ESoccerDefensiveTransition::Regroup)
+		const ESoccerDefensiveTransition EffectiveTransition = GetEffectiveDefensiveTransitionIC61(Team);
+		if (EffectiveTransition == ESoccerDefensiveTransition::Regroup)
 		{
 			OffsetAlpha -= CollectiveRegroupExtraDepthShiftAlpha;
 		}
-		else if (TacticalPlan.DefensiveTransition == ESoccerDefensiveTransition::CounterPress)
+		else if (EffectiveTransition == ESoccerDefensiveTransition::CounterPress)
 		{
 			OffsetAlpha += CollectiveCounterPressExtraDepthShiftAlpha;
 		}
@@ -22099,14 +22280,15 @@ bool ASoccerMatchManager::ShouldCollectivePressureEngageBall(
 
 	if (IsCollectiveDefensiveTransitionActiveForTeam(DefendingTeam))
 	{
-		if (TacticalPlan.DefensiveTransition == ESoccerDefensiveTransition::Regroup)
+		const ESoccerDefensiveTransition EffectiveTransition = GetEffectiveDefensiveTransitionIC61(DefendingTeam, PressureCharacter);
+		if (EffectiveTransition == ESoccerDefensiveTransition::Regroup)
 		{
 			MaxEngagementDistance = FMath::Min(
 				MaxEngagementDistance,
 				CollectiveRegroupPressMaxEngagementDistance
 			);
 		}
-		else if (TacticalPlan.DefensiveTransition == ESoccerDefensiveTransition::CounterPress)
+		else if (EffectiveTransition == ESoccerDefensiveTransition::CounterPress)
 		{
 			MaxEngagementDistance = FMath::Max(
 				MaxEngagementDistance,
@@ -24165,6 +24347,8 @@ void ASoccerMatchManager::ReleaseAllAIBallPossessions()
 
 void ASoccerMatchManager::ClearAssignedAI()
 {
+    PlayerCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
+    OpponentCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
     // Invalidate all previously advertised destinations on possession/phase resets.
     ++CollectiveDestinationGenerationIC2;
 	PlayerTeamPressureAI = nullptr;

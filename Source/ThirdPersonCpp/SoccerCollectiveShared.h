@@ -848,4 +848,33 @@ namespace SoccerCollectiveShared
         Add(Fractions[Closest]);
         return R;
     }
+
+    // IC6.1: conservative local viability of a requested counterpress.
+    // Arrival is a straight-line estimate to the contest radius, not a steal prediction.
+    enum class ECounterPressDecisionIC61 { Keep, Committed, Late, NoCover };
+    inline float CounterPressBudgetIC61(float Remaining, float MaxBudget, float Reading)
+    {
+        return FMath::Max(0.0f, FMath::Min(Remaining,
+            FMath::Clamp(MaxBudget, 0.5f, 3.0f)*(0.65f+0.35f*UnitIC3(Reading))));
+    }
+    inline bool IsCounterPressCoverIC61(const FPointIC3& Mate, const FPointIC3& MateFuture,
+        const FPointIC3& Pressure, const FPointIC3& PressureFuture,
+        const FPointIC3& Source, const FPointIC3& SourceFuture, float Radius)
+    {
+        // An observed teammate must already be and remain goal-side of both.
+        // Human input is not a promised future covering action (caller excludes human).
+        if (!FMath::IsFinite(Radius) || Radius <= 0.0f) return false;
+        return Mate.X <= FMath::Min(Pressure.X,Source.X)-100.0f &&
+            MateFuture.X <= FMath::Min(PressureFuture.X,SourceFuture.X)-100.0f &&
+            (Mate-Source).Size() <= Radius && (MateFuture-SourceFuture).Size() <= Radius;
+    }
+    inline ECounterPressDecisionIC61 DecideCounterPressIC61(float Distance, float CommitDistance,
+        float Arrival, float Budget, bool bCover)
+    {
+        if (FMath::IsFinite(Distance) && Distance >= 0.0f && Distance <= FMath::Max(0.0f,CommitDistance))
+            return ECounterPressDecisionIC61::Committed;
+        if (!FMath::IsFinite(Arrival) || !FMath::IsFinite(Budget) || Arrival < 0.0f || Budget <= 0.0f || Arrival > Budget)
+            return ECounterPressDecisionIC61::Late;
+        return bCover ? ECounterPressDecisionIC61::Keep : ECounterPressDecisionIC61::NoCover;
+    }
 }
