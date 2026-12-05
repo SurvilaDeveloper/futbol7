@@ -128,6 +128,85 @@ struct FCollectiveAttackEpisodesIC622
     }
 };
 
+// IC6.3.1.1: observational continuity only. Never consulted by a policy.
+enum class ECollectiveAttackStopIC6311 : uint8
+{
+    None, Control, Carrier, Turnover, Stale, Deadline, Runner, Probe,
+    Context, Reset, Emergency, Final, Count
+};
+
+struct FCollectiveAttackRunIC6311
+{
+    int32 Started=0, Closed=0;
+    double Total=0.0, Max=0.0;
+    float StartTime=0.0f;
+    bool bActive=false;
+
+    // Returns true exactly once when an observed authorization ends.
+    bool Observe(float Now,bool bKeep)
+    {
+        if (!FMath::IsFinite(Now)) return false;
+        if (bKeep)
+        {
+            if (!bActive) { bActive=true; StartTime=Now; ++Started; }
+            return false;
+        }
+        if (!bActive) return false;
+        const double Duration=static_cast<double>(FMath::Max(0.0f,Now-StartTime));
+        Total+=Duration; Max=FMath::Max(Max,Duration); ++Closed; bActive=false;
+        return true;
+    }
+    double OpenSeconds(float Now) const
+    {
+        return bActive && FMath::IsFinite(Now) ? FMath::Max(0.0f,Now-StartTime) : 0.0;
+    }
+};
+
+struct FCollectiveAttackContinuityIC6311
+{
+    using E=ECollectiveAttackStopIC6311;
+    FCollectiveAttackRunIC6311 Raw, Stable;
+    int32 Stops[static_cast<int32>(E::Count)]={};
+    int32 BoundaryStops[static_cast<int32>(E::Count)]={};
+    int32 Episodes=0, Reached=0, Early=0, Ready=0, Never=0, Lost=0, NoEvalAtEdge=0;
+    float Gain=-1000.0f;
+    bool bEpisode=false, bBoundary=false, bEverStable=false;
+    E LastStop=E::None;
+
+    void Begin(float NewGain)
+    {
+        EndEpisode(); ++Episodes; Gain=NewGain; bEpisode=true;
+        bBoundary=bEverStable=false; LastStop=E::None;
+    }
+    void EndEpisode()
+    {
+        if (bEpisode && !bBoundary) ++Early;
+        bEpisode=false;
+    }
+    void Observe(float Now,bool bRaw,bool bStable,E Reason)
+    {
+        Raw.Observe(Now,bRaw);
+        if (Stable.Observe(Now,bStable))
+        {
+            LastStop=Reason==E::None ? E::Context : Reason;
+            ++Stops[static_cast<int32>(LastStop)];
+        }
+        if (bEpisode && bStable) bEverStable=true;
+    }
+    void Boundary(float Now,float Duration,bool bEligible,bool bEvaluated)
+    {
+        if (!bEpisode || bBoundary || !FMath::IsFinite(Now) ||
+            !FMath::IsFinite(Duration) || Now-Gain<FMath::Max(0.0f,Duration)) return;
+        bBoundary=true; ++Reached;
+        if (bEligible) ++Ready;
+        else if (!bEverStable) { ++Never; if (!bEvaluated) ++NoEvalAtEdge; }
+        else { ++Lost; ++BoundaryStops[static_cast<int32>(LastStop)]; }
+    }
+    int32 Pending() const { return Episodes-Reached-Early; }
+    int32 Stop(E Reason) const { return Stops[static_cast<int32>(Reason)]; }
+    int32 BoundaryStop(E Reason) const { return BoundaryStops[static_cast<int32>(Reason)]; }
+};
+
 // IC5 diagnostics are independent of the offensive diagnostic switches.
 struct FCollectiveDefenseDiagnosticsIC5
 {
@@ -170,6 +249,7 @@ struct FCollectiveDefenseDiagnosticsIC5
     int32 AttackStableRevalidationFailIC631=0, AttackStableBypassIC631=0;
     int32 AttackStablePathTestsIC631=0;
     double AttackStableMsIC631=0.0, AttackStableMaxMsIC631=0.0;
+    FCollectiveAttackContinuityIC6311 AttackContinuityIC6311;
     int32 Searches = 0, Candidates = 0, Pairs = 0, Changed = 0, Swapped = 0;
     int32 BelowGain = 0, NoBetter = 0, Insufficient = 0;
     int32 Protected = 0, LaneLoss = 0, WrongSide = 0, LegacyLoss = 0;
@@ -2094,6 +2174,13 @@ bool IsPenaltyMatchStateActive() const;
     bool HasControlledCounterPressCarrierIC61(ESoccerTeam Team) const;
     bool IsCollectiveAttackStabilityEnabledIC631() const;
     bool CanContinueCollectiveAttackIC631(ESoccerTeam Team, const FCollectiveCounterAttackSnapshotIC62& Snapshot) const;
+    // Observers only: no changes to snapshots, role assignment or tactical decisions.
+    ECollectiveAttackStopIC6311 GetCollectiveAttackSampleBlockIC6311(ESoccerTeam Team,
+        const FCollectiveCounterAttackSnapshotIC62& Snapshot,float Now) const;
+    void ObserveCollectiveAttackContinuityIC6311(ESoccerTeam Team,
+        ECollectiveAttackStopIC6311 Forced=ECollectiveAttackStopIC6311::None,bool bEndEpisode=false);
+    void ObserveAllCollectiveAttackContinuityIC6311(
+        ECollectiveAttackStopIC6311 Forced=ECollectiveAttackStopIC6311::None,bool bEndEpisode=false);
     void UpdateCollectiveCounterAttackIC62(ESoccerTeam Team);
     ESoccerAttackingTransition GetEffectiveAttackingTransitionIC62(ESoccerTeam Team) const;
 
@@ -3270,6 +3357,10 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.1", meta = (ClampMin = "0.0", ClampMax = "0.10"))
     float CollectiveAttackExitMarginReliefIC631 = 0.05f;
+
+    // Diagnostic switch only; requires bLogCollectiveAI5 and IC6.3.1.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.1.1")
+    bool bLogCollectiveAttackContinuityIC6311 = true;
 
     FCollectiveCounterAttackSnapshotIC62 PlayerCounterAttackIC62;
     FCollectiveCounterAttackSnapshotIC62 OpponentCounterAttackIC62;
