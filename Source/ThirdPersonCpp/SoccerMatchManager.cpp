@@ -1376,6 +1376,22 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
                 UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] ORIGIN %s t=%.2f team=%d block=%d tests=%d"),Reason,Now,TeamIndex,S.AttackDynamicOriginRejectIC621,S.AttackDynamicPathTestsIC621);
                 UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.1] PERF %s t=%.2f team=%d ms=%.3f max=%.4f"),Reason,Now,TeamIndex,S.AttackDynamicMsIC621,S.AttackDynamicMaxMsIC621);
             }
+            const auto& E=S.AttackEpisodesIC622;
+            const auto& R=S.AttackRaceIC622;
+            if (E.Started || E.Untracked || R.Carry || R.Pass)
+            {
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.2] BUD %s t=%.2f team=%d player=%d ball=%d"),Reason,Now,TeamIndex,R.PlayerBudget,R.BallBudget);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.2] BUD2 %s t=%.2f team=%d both=%d invalid=%d"),Reason,Now,TeamIndex,R.BothBudget,R.Invalid);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.2] RACE %s t=%.2f team=%d rival=%d margin=%d"),Reason,Now,TeamIndex,R.RivalEarlier,R.Margin);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.2] LIMIT %s t=%.2f team=%d window=%d cap=%d"),Reason,Now,TeamIndex,R.WindowOnly,R.OverCap);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.2] TYPE %s t=%.2f team=%d carry=%d pass=%d"),Reason,Now,TeamIndex,R.Carry,R.Pass);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.2] EP %s t=%.2f team=%d start=%d eval=%d"),Reason,Now,TeamIndex,E.Started,E.Evaluated);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.2] EP0 %s t=%.2f team=%d noEval=%d first=%d"),Reason,Now,TeamIndex,E.Started-E.Evaluated,E.FirstKeep);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.2] EKEEP %s t=%.2f team=%d old=%d new=%d"),Reason,Now,TeamIndex,E.EverOld,E.EverKeep);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.2] EDELTA %s t=%.2f team=%d add=%d lost=%d"),Reason,Now,TeamIndex,E.EverKeep-E.BothEver,E.EverOld-E.BothEver);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.2] ECHANGE %s t=%.2f team=%d ep=%d flips=%d"),Reason,Now,TeamIndex,E.Switched,E.Switches);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2.2] EDELAY %s t=%.2f team=%d avg=%.3f miss=%d"),Reason,Now,TeamIndex,E.FirstKeepDelay/FMath::Max(1,E.EverKeep),E.Untracked);
+            }
         }
     };
     Report(0, PlayerCollectiveDefenseIC5);
@@ -17433,6 +17449,8 @@ bool ASoccerMatchManager::DoesTeamHavePossession(ESoccerTeam Team) const
 
 void ASoccerMatchManager::ClearAttackState()
 {
+    PlayerCollectiveDefenseIC5.AttackEpisodesIC622.End();
+    OpponentCollectiveDefenseIC5.AttackEpisodesIC622.End();
     PlayerCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
     OpponentCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
     PlayerCounterAttackIC62 = FCollectiveCounterAttackSnapshotIC62();
@@ -21865,12 +21883,19 @@ void ASoccerMatchManager::UpdateCollectiveTacticalTransitionTracking()
         bCollectiveDefenseDirtyIC5 = true;
     }
 
+    // Diagnostic episodes follow the same actual possession switches as IC6.2.
+    PlayerCollectiveDefenseIC5.AttackEpisodesIC622.End();
+    OpponentCollectiveDefenseIC5.AttackEpisodesIC622.End();
     if (bEnableCollectiveCounterAttackIC62 && bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5)
     {
         auto& Stats = ControlledTeam == ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
         ++Stats.AttackTransitionGainsIC62;
         if (GetTacticalPlanForTeamInternal(ControlledTeam).AttackingTransition == ESoccerAttackingTransition::CounterAttack)
+        {
             ++Stats.AttackTransitionRequestedIC62;
+            if (bLogCollectiveAttackDetailIC622 && bEnableCollectiveDynamicCounterAttackIC621)
+                Stats.AttackEpisodesIC622.Begin(CurrentTime);
+        }
         bCollectiveDefenseDirtyIC5 = true;
     }
 
@@ -22082,6 +22107,7 @@ void ASoccerMatchManager::UpdateCollectiveCounterAttackIC62(ESoccerTeam Team)
         return Earliest;
     };
     const bool bDynamic=bEnableCollectiveDynamicCounterAttackIC621;
+    const bool bDetail=bLog && bDynamic && bLogCollectiveAttackDetailIC622;
     const float DynamicMargin=CounterAttackMarginIC621(Balance,CollectiveCounterAttackArrivalMarginIC62);
     const float PathContact=FMath::Clamp(CollectiveCounterAttackPathContactIC621,80.0f,220.0f);
     const float PathMargin=0.05f;
@@ -22159,6 +22185,28 @@ void ASoccerMatchManager::UpdateCollectiveCounterAttackIC62(ESoccerTeam Team)
         else if (!IsCounterAttackRaceIC62(ETA,Required,RivalETA,Budget,DynamicMargin))
         {
             ++Dynamic.RaceRejected;
+            if (bDetail)
+            {
+                auto& R=Stats.AttackRaceIC622;
+                if (bCarryProbe) ++R.Carry; else ++R.Pass;
+                using E=ECounterAttackRaceRejectIC622;
+                const E Cause=ClassifyCounterAttackRaceIC622(ETA,Required,PassTime,RivalETA,Budget,DynamicMargin,bCarryProbe);
+                switch (Cause)
+                {
+                    case E::PlayerBudget: ++R.PlayerBudget; break;
+                    case E::BallBudget: ++R.BallBudget; break;
+                    case E::BothBudget: ++R.BothBudget; break;
+                    case E::RivalEarlier: ++R.RivalEarlier; break;
+                    case E::Margin: ++R.Margin; break;
+                    default: ++R.Invalid; break;
+                }
+                if (Cause==E::PlayerBudget || Cause==E::BallBudget || Cause==E::BothBudget)
+                {
+                    // Separate an exhausted transition window from the configured cap.
+                    const float Cap=FMath::Clamp(CollectiveCounterAttackArrivalBudgetIC62,0.5f,3.0f);
+                    if (Required<=Cap) ++R.WindowOnly; else ++R.OverCap;
+                }
+            }
         }
         else
         {
@@ -22250,6 +22298,7 @@ void ASoccerMatchManager::UpdateCollectiveCounterAttackIC62(ESoccerTeam Team)
         ++Stats.AttackDynamicChecksIC621;
         const bool bOldKeep=LegacyDecision!=ECounterAttackDecisionIC62::Retain;
         const bool bNewKeep=Decision!=ECounterAttackDecisionIC62::Retain;
+        if (bDetail) Stats.AttackEpisodesIC622.Observe(Gain,Now,bNewKeep,bOldKeep);
         if (bOldKeep) ++Stats.AttackLegacyKeepIC621;
         if (bNewKeep) ++Stats.AttackDynamicKeepIC621;
         if (!bOldKeep && bNewKeep) ++Stats.AttackDynamicRescuedIC621;

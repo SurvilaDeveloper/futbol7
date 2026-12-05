@@ -926,4 +926,33 @@ namespace SoccerCollectiveShared
             TravelerETA>=0.0f && TravelerETA<1.e6f && RivalETA>=0.0f &&
             RivalETA>TravelerETA+FMath::Max(0.0f,Margin);
     }
+
+    // IC6.2.2: classify an already rejected terminal race; never used to decide it.
+    enum class ECounterAttackRaceRejectIC622
+    {
+        None, Invalid, PlayerBudget, BallBudget, BothBudget, RivalEarlier, Margin
+    };
+    inline ECounterAttackRaceRejectIC622 ClassifyCounterAttackRaceIC622(
+        float ETA,float Required,float PassTime,float RivalETA,float Budget,float Margin,bool bCarry)
+    {
+        using E = ECounterAttackRaceRejectIC622;
+        if (IsCounterAttackRaceIC62(ETA,Required,RivalETA,Budget,Margin)) return E::None;
+        if (!FMath::IsFinite(ETA) || !FMath::IsFinite(Required) || !FMath::IsFinite(RivalETA) ||
+            !FMath::IsFinite(Budget) || !FMath::IsFinite(Margin) || ETA<0.0f || ETA>=1.e6f ||
+            Required<ETA || Budget<=0.0f || RivalETA<0.0f ||
+            (!bCarry && (!FMath::IsFinite(PassTime) || PassTime<0.0f || PassTime>=1.e6f))) return E::Invalid;
+        // Exclusive first cause: budget precedes competition at the endpoint.
+        if (Required>Budget)
+        {
+            const bool bPlayerLate=ETA>Budget;
+            const bool bBallLate=!bCarry && PassTime>Budget;
+            if (bPlayerLate && bBallLate) return E::BothBudget;
+            if (bPlayerLate) return E::PlayerBudget;
+            if (bBallLate) return E::BallBudget;
+            return E::Invalid;
+        }
+        if (RivalETA<Required) return E::RivalEarlier;
+        if (RivalETA<Required+FMath::Max(0.0f,Margin)) return E::Margin;
+        return E::Invalid; // defensive accounting for unexpected inputs
+    }
 }

@@ -76,6 +76,54 @@ struct FCollectiveCounterAttackSnapshotIC62
     bool bValid = false, bRetain = false;
 };
 
+// IC6.2.2: observational counters, independent of the tactical snapshot.
+struct FCollectiveAttackRaceDiagnosticsIC622
+{
+    int32 PlayerBudget=0, BallBudget=0, BothBudget=0, RivalEarlier=0, Margin=0, Invalid=0;
+    int32 WindowOnly=0, OverCap=0, Carry=0, Pass=0;
+};
+
+// One episode per observed opponent-to-team possession switch with counterattack
+// requested. Same-team passes and repeated evaluations never start an episode.
+// Cumulative counters are updated once per episode as facts become known.
+struct FCollectiveAttackEpisodesIC622
+{
+    int32 Started=0, Evaluated=0, FirstKeep=0, EverKeep=0, EverOld=0, BothEver=0;
+    int32 Switches=0, Switched=0, Untracked=0;
+    double FirstKeepDelay=0.0;
+    float GainTime=-1000.0f;
+    bool bTracking=false, bEvaluated=false, bEverKeep=false, bEverOld=false;
+    bool bBothEver=false, bLastKeep=false, bSwitched=false;
+
+    void End() { bTracking=false; }
+    void Begin(float Gain)
+    {
+        ++Started; GainTime=Gain; bTracking=true;
+        bEvaluated=bEverKeep=bEverOld=bBothEver=bLastKeep=bSwitched=false;
+    }
+    void Observe(float Gain,float Now,bool bKeep,bool bOldKeep)
+    {
+        if (!bTracking || Gain!=GainTime) { ++Untracked; return; }
+        if (!bEvaluated)
+        {
+            bEvaluated=true; ++Evaluated;
+            if (bKeep) ++FirstKeep;
+        }
+        else if (bKeep!=bLastKeep)
+        {
+            ++Switches;
+            if (!bSwitched) { bSwitched=true; ++Switched; }
+        }
+        bLastKeep=bKeep;
+        if (bKeep && !bEverKeep)
+        {
+            bEverKeep=true; ++EverKeep; FirstKeepDelay+=FMath::Max(0.0f,Now-GainTime);
+        }
+        if (bOldKeep && !bEverOld) { bEverOld=true; ++EverOld; }
+        if (bEverKeep && bEverOld && !bBothEver) { bBothEver=true; ++BothEver; }
+    }
+};
+
 // IC5 diagnostics are independent of the offensive diagnostic switches.
 struct FCollectiveDefenseDiagnosticsIC5
 {
@@ -109,6 +157,8 @@ struct FCollectiveDefenseDiagnosticsIC5
     int32 AttackDynamicPathRejectIC621 = 0, AttackDynamicRaceRejectIC621 = 0, AttackDynamicOriginRejectIC621 = 0;
     int32 AttackDynamicPathTestsIC621 = 0;
     double AttackDynamicMsIC621 = 0.0, AttackDynamicMaxMsIC621 = 0.0;
+    FCollectiveAttackRaceDiagnosticsIC622 AttackRaceIC622;
+    FCollectiveAttackEpisodesIC622 AttackEpisodesIC622;
     int32 Searches = 0, Candidates = 0, Pairs = 0, Changed = 0, Swapped = 0;
     int32 BelowGain = 0, NoBetter = 0, Insufficient = 0;
     int32 Protected = 0, LaneLoss = 0, WrongSide = 0, LegacyLoss = 0;
@@ -3193,6 +3243,10 @@ bool IsPenaltyMatchStateActive() const;
     // Fraction of the original authored carry depth for the short alternatives.
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2.1", meta = (ClampMin = "0.35", ClampMax = "0.85"))
     float CollectiveCounterAttackShortDepthFractionIC621 = 0.55f;
+
+    // IC6.2.2: diagnostics only; requires bLogCollectiveAI5 and IC6.2.1.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2.2")
+    bool bLogCollectiveAttackDetailIC622 = true;
 
     FCollectiveCounterAttackSnapshotIC62 PlayerCounterAttackIC62;
     FCollectiveCounterAttackSnapshotIC62 OpponentCounterAttackIC62;
