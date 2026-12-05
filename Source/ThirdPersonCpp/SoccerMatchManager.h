@@ -251,8 +251,89 @@ struct FCollectiveReorganizationStateIC633
     bool bArmed=false, bAttack=false, bFading=false;
 };
 
+// IC6.3.3.1: diagnostics only. A closure has one primary cause;
+// explicit reset sources and observed control at a reset are separate evidence.
+enum class ECollectiveReorganizationCloseIC6331 : uint8
+{
+    Other, Control, Carrier, Turnover, PassIntent, Danger, Restart, Phase,
+    Substitution, Plan, Keeper, Config, Epoch, ResetAI, ResetAttack,
+    Neutral, Miss, Reactivated, Final, Count
+};
+
+struct FCollectiveReorganizationDetailIC6331
+{
+    int32 Before[static_cast<int32>(ECollectiveReorganizationCloseIC6331::Count)] = {};
+    int32 During[static_cast<int32>(ECollectiveReorganizationCloseIC6331::Count)] = {};
+    int32 ResetAI=0, ResetAttack=0, ResetPass=0;
+    int32 ResetNoControl=0, ResetSame=0, ResetMate=0, ResetRival=0, ResetWithPassIntent=0;
+    // First confirmed field-player control after a control/intent interruption.
+    // This is independent of the gameplay sample and never re-arms it.
+    TWeakObjectPtr<ASoccerCharacterBase> FollowCarrier;
+    float FollowDeadline=-1000.0f;
+    bool bFollowPending=false, bFollowAttack=false, bFollowPass=false;
+    int32 FollowStart=0, FollowSame=0, FollowMate=0, FollowRival=0, FollowTimeout=0, FollowStop=0;
+    int32 FollowPassStart=0, FollowPassSame=0, FollowPassMate=0, FollowPassRival=0, FollowPassTimeout=0, FollowPassStop=0;
+    void FinishFollow(int32 Outcome)
+    {
+        if (!bFollowPending) return;
+        switch (Outcome)
+        {
+        case 1: ++FollowSame; if (bFollowPass) ++FollowPassSame; break;
+        case 2: ++FollowMate; if (bFollowPass) ++FollowPassMate; break;
+        case 3: ++FollowRival; if (bFollowPass) ++FollowPassRival; break;
+        case 4: ++FollowTimeout; if (bFollowPass) ++FollowPassTimeout; break;
+        default: ++FollowStop; if (bFollowPass) ++FollowPassStop; break;
+        }
+        bFollowPending=false; bFollowPass=false; FollowCarrier.Reset(); FollowDeadline=-1000.0f;
+    }
+    void BeginFollow(const FCollectiveReorganizationStateIC633& Sample,float Deadline,bool bPass)
+    {
+        FinishFollow(0);
+        bFollowPending=true; bFollowAttack=Sample.bAttack; bFollowPass=bPass;
+        FollowCarrier=Sample.Carrier; FollowDeadline=Deadline;
+        ++FollowStart; if (bPass) ++FollowPassStart;
+    }
+    int32 AttackQueries=0, DefenseQueries=0, AttackAllowed=0, DefenseAllowed=0;
+    int32 DefCompact=0, DefShape=0, DefPriority=0, DefComp=0, DefOther=0;
+    int32 DefBadBase=0, DefZero=0, PreviewQueries=0, PreviewUses=0;
+    int32 AttackUsed=0, AttackEmpty=0, AttackNoQuery=0;
+    int32 DefenseUsed=0, DefenseEmpty=0, DefenseNoQuery=0;
+    int32 OrphanUses=0;
+    int32 CurrentQueries=0, CurrentUses=0;
+    void Arm() { CurrentQueries=0; CurrentUses=0; }
+    void Query(bool bAttack,bool bPreview)
+    {
+        ++CurrentQueries;
+        if (bAttack) ++AttackQueries; else ++DefenseQueries;
+        if (bPreview) ++PreviewQueries;
+    }
+    void Use(bool bPreview) { ++CurrentUses; if (bPreview) ++PreviewUses; }
+    void Close(bool bAttack,bool bFading,bool bComplete,ECollectiveReorganizationCloseIC6331 Why)
+    {
+        if (!bFading)
+        {
+            ++Before[static_cast<int32>(Why)];
+            OrphanUses+=CurrentUses;
+        }
+        else
+        {
+            if (!bComplete) ++During[static_cast<int32>(Why)];
+            if (bAttack)
+            {
+                if (CurrentUses>0) ++AttackUsed; else if (CurrentQueries>0) ++AttackEmpty; else ++AttackNoQuery;
+            }
+            else
+            {
+                if (CurrentUses>0) ++DefenseUsed; else if (CurrentQueries>0) ++DefenseEmpty; else ++DefenseNoQuery;
+            }
+        }
+        Arm();
+    }
+};
+
 struct FCollectiveReorganizationDiagnosticsIC633
 {
+    FCollectiveReorganizationDetailIC6331 Detail;
     int32 Armed=0, BeforeStart=0;
     int32 AttackStarts=0, DefenseStarts=0, Complete=0, Cancel=0, Neutral=0, Miss=0;
     int32 AttackRetain=0, AttackCounter=0, DefenseRegroup=0, DefensePress=0;
@@ -2249,8 +2330,15 @@ bool IsPenaltyMatchStateActive() const;
     bool MatchesCollectiveReorganizationIC633(ESoccerTeam Team, bool bAttack,
         const FCollectiveReorganizationStateIC633& Sample,float Epoch,float Window,float Duration) const;
     void UpdateCollectiveReorganizationIC633();
-    void ClearCollectiveReorganizationIC633();
-    void CloseCollectiveReorganizationIC633(ESoccerTeam Team,bool bComplete=false);
+    void ClearCollectiveReorganizationIC633(ECollectiveReorganizationCloseIC6331 Why=ECollectiveReorganizationCloseIC6331::Other);
+    void CloseCollectiveReorganizationIC633(ESoccerTeam Team,bool bComplete=false,
+        ECollectiveReorganizationCloseIC6331 Why=ECollectiveReorganizationCloseIC6331::Other);
+    ECollectiveReorganizationCloseIC6331 DiagnoseReorganizationCloseIC6331(ESoccerTeam Team,
+        const FCollectiveReorganizationStateIC633& Sample,ECollectiveReorganizationCloseIC6331 Why) const;
+    float GetCollectiveReorganizationWindowResidualIC6331(const ASoccerAICharacter* Character,bool bAttack) const;
+    bool ShouldLogCollectiveReorganizationDetailIC6331() const;
+    void ObserveReorganizationFollowIC6331(bool bForceClose=false);
+    void ObserveReorganizationDefenseBypassIC6331(const ASoccerAICharacter* Character,ESoccerAIOrder Order,bool bCompensation) const;
     float GetCollectiveReorganizationResidualIC633(const ASoccerAICharacter* Character,
         ESoccerAIOrder Order,bool bAttack) const;
     FVector ApplyCollectiveDefenseReorganizationIC633(const ASoccerAICharacter* Character,
@@ -3455,6 +3543,9 @@ bool IsPenaltyMatchStateActive() const;
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.3")
     bool bLogCollectiveReorganizationIC633 = true;
 
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.3.1")
+    bool bLogCollectiveReorganizationDetailIC6331 = true;
+
     FCollectiveReorganizationStateIC633 PlayerReorganizationIC633;
     FCollectiveReorganizationStateIC633 OpponentReorganizationIC633;
 
@@ -4478,6 +4569,7 @@ bool IsPenaltyMatchStateActive() const;
 	void ReleaseAllHumanBallPossessions();
 
 	void ClearAssignedAI();
+    void ClearAssignedAIWithReorganizationReasonIC6331(ECollectiveReorganizationCloseIC6331 ReorganizationWhy);
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Attack Shape")
 		float AttackShortSupportBackDistance = 480.0f;
