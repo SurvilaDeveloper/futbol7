@@ -74,6 +74,10 @@ struct FCollectiveCounterAttackSnapshotIC62
     TWeakObjectPtr<ASoccerCharacterBase> Carrier;
     float Time = -1000.0f, GainTime = -1000.0f;
     bool bValid = false, bRetain = false;
+    // IC6.3.1: only a freshly revalidated candidate can sustain the preference.
+    TWeakObjectPtr<ASoccerCharacterBase> StableRunnerIC631;
+    int32 StableSlotIC631 = -1;
+    bool bStableKeepIC631 = false;
 };
 
 // IC6.2.2: observational counters, independent of the tactical snapshot.
@@ -159,6 +163,13 @@ struct FCollectiveDefenseDiagnosticsIC5
     double AttackDynamicMsIC621 = 0.0, AttackDynamicMaxMsIC621 = 0.0;
     FCollectiveAttackRaceDiagnosticsIC622 AttackRaceIC622;
     FCollectiveAttackEpisodesIC622 AttackEpisodesIC622;
+    FCollectiveAttackEpisodesIC622 AttackStableEpisodesIC631;
+    int32 AttackStableChecksIC631=0, AttackStableRawKeepIC631=0, AttackStableKeepIC631=0;
+    int32 AttackStableSavedIC631=0, AttackStableWindowIC631=0, AttackStableMarginIC631=0;
+    int32 AttackStableExtendedChecksIC631=0, AttackStableExtendedKeepIC631=0;
+    int32 AttackStableRevalidationFailIC631=0, AttackStableBypassIC631=0;
+    int32 AttackStablePathTestsIC631=0;
+    double AttackStableMsIC631=0.0, AttackStableMaxMsIC631=0.0;
     int32 Searches = 0, Candidates = 0, Pairs = 0, Changed = 0, Swapped = 0;
     int32 BelowGain = 0, NoBetter = 0, Insufficient = 0;
     int32 Protected = 0, LaneLoss = 0, WrongSide = 0, LegacyLoss = 0;
@@ -2081,6 +2092,8 @@ bool IsPenaltyMatchStateActive() const;
     ESoccerDefensiveTransition GetEffectiveDefensiveTransitionIC61(ESoccerTeam Team,
         const ASoccerAICharacter* Pressure = nullptr) const;
     bool HasControlledCounterPressCarrierIC61(ESoccerTeam Team) const;
+    bool IsCollectiveAttackStabilityEnabledIC631() const;
+    bool CanContinueCollectiveAttackIC631(ESoccerTeam Team, const FCollectiveCounterAttackSnapshotIC62& Snapshot) const;
     void UpdateCollectiveCounterAttackIC62(ESoccerTeam Team);
     ESoccerAttackingTransition GetEffectiveAttackingTransitionIC62(ESoccerTeam Team) const;
 
@@ -3247,6 +3260,16 @@ bool IsPenaltyMatchStateActive() const;
     // IC6.2.2: diagnostics only; requires bLogCollectiveAI5 and IC6.2.1.
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.2.2")
     bool bLogCollectiveAttackDetailIC622 = true;
+
+    // IC6.3.1: bounded exit hysteresis, never a forced movement/pass.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.1")
+    bool bEnableCollectiveAttackStabilityIC631 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.1", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float CollectiveAttackWindowGraceIC631 = 0.65f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.1", meta = (ClampMin = "0.0", ClampMax = "0.10"))
+    float CollectiveAttackExitMarginReliefIC631 = 0.05f;
 
     FCollectiveCounterAttackSnapshotIC62 PlayerCounterAttackIC62;
     FCollectiveCounterAttackSnapshotIC62 OpponentCounterAttackIC62;

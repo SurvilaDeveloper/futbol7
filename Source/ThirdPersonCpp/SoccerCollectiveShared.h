@@ -955,4 +955,29 @@ namespace SoccerCollectiveShared
         if (RivalETA<Required+FMath::Max(0.0f,Margin)) return E::Margin;
         return E::Invalid; // defensive accounting for unexpected inputs
     }
+    // IC6.3.1: a fixed grace deadline, not a sliding extension. The cap is
+    // unchanged; exit relief cannot erase the positive terminal advantage.
+    inline float CounterAttackStableBudgetIC631(float Remaining,float Cap,float Grace)
+    {
+        if (!FMath::IsFinite(Remaining) || !FMath::IsFinite(Cap) || !FMath::IsFinite(Grace)) return 0.0f;
+        return FMath::Max(0.0f,FMath::Min(Cap,Remaining+FMath::Clamp(Grace,0.0f,1.0f)));
+    }
+    inline float CounterAttackStableMarginIC631(float Margin,float Relief)
+    {
+        return FMath::Max(0.05f,Margin-FMath::Min(FMath::Clamp(Relief,0.0f,0.10f),0.5f*Margin));
+    }
+    inline bool ShouldRevalidateCounterAttackIC631(bool bSame,bool bOriginBlocked,bool bRawRaceSafe,
+        float ETA,float Required,float RivalETA,float Budget,float Margin)
+    {
+        return bSame && !bOriginBlocked && !bRawRaceSafe && IsCounterAttackRaceIC62(ETA,Required,RivalETA,Budget,Margin);
+    }
+    inline bool PreferCounterAttackStableCandidateIC631(bool bHasCandidate,bool bSame,bool bBestSame,float Slack,float BestSlack)
+    {
+        return !bHasCandidate || (bSame && !bBestSame) || (bSame==bBestSame && Slack>BestSlack);
+    }
+    inline bool IsCounterAttackFreshIC631(float Now,float Sample,float MaxAge)
+    {
+        return FMath::IsFinite(Now) && FMath::IsFinite(Sample) && FMath::IsFinite(MaxAge) && Now>=Sample && Now-Sample<=MaxAge;
+    }
+
 }
