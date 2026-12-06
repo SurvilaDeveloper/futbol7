@@ -924,6 +924,7 @@ void ASoccerMatchManager::EndPlay(
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("END_PLAY"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("END_PLAY"), true);
     FlushCollectiveShapeDiagnosticsIC71(TEXT("END_PLAY"), true);
+    FlushCollectiveLineBalanceIC72(TEXT("END_PLAY"),true);
     FinishBotPassTrace5(TEXT("END_PLAY"));
 	FinishHumanRequestedPassTrace(TEXT("END_PLAY"));
 	GetWorldTimerManager().ClearTimer(GoalReplayStartTimerHandle);
@@ -1047,10 +1048,400 @@ void ASoccerMatchManager::Tick(float DeltaTime)
     ObserveAllCollectiveAttackContinuityIC6311();
     ObserveAllCollectiveDefenseStabilityIC632();
     UpdateCollectiveShapeDiagnosticsIC71();
+    UpdateCollectiveLineBalanceIC72();
 
 	// Decide the final whistle only after the state machine has processed this
 	// frame (including an out-of-play detection or a completed restart).
 	TryEndMatchPeriodIfTimeElapsed();
+}
+
+int32 ASoccerMatchManager::ReadCollectiveBalanceRosterIC72(ESoccerTeam Team,FCollectiveBalanceRosterIC72& Roster) const
+{
+    Roster=FCollectiveBalanceRosterIC72();
+    const auto& Definition=SoccerFormationLibrary::GetDefinition(GetFormationSystemForTeam(Team));
+    const auto& Assignments=GetFormationAssignmentsForTeamInternal(Team);
+    if (!SoccerFormationLibrary::IsValidSevenASideDefinition(Definition) || Assignments.Num()!=Definition.Slots.Num())
+    { return 1; }
+    const FVector OwnGoal=GetOwnGoalReferenceLocation(Team);
+    FVector Forward=GetOpponentGoalReferenceLocation(Team)-OwnGoal;
+    Forward.Z=0.0f;
+    const float Length=Forward.Size(), Width=2.0f*SoccerFieldDimensions::HalfPitchWidthCm;
+    if (!FMath::IsFinite(Length) || !FMath::IsFinite(Width) || Length<=1.0f || Width<=1.0f)
+    { return 2; }
+    Forward/=Length;
+    const FVector Lateral=FVector::CrossProduct(FVector::UpVector,Forward);
+    TSet<FName> SeenSlots;
+    auto& Sample=Roster.Sample;
+    Roster.Goal=OwnGoal; Roster.Forward=Forward; Roster.Length=Length;
+    int32 Keepers=0;
+    for (const auto& Assignment : Assignments)
+    {
+        const ASoccerCharacterBase* Player=Assignment.Key;
+        const FSoccerFormationSlot* Slot=FindFormationSlotById(Definition,Assignment.Value);
+        if (!IsValid(Player) || Player->GetTeam()!=Team || Player->IsHidden() ||
+            Player->ActorHasTag(FName(TEXT("SubstitutionPresentation"))) || !Slot || SeenSlots.Contains(Assignment.Value))
+        { return 1; }
+        SeenSlots.Add(Assignment.Value);
+        const auto SlotRole=Slot->PlayerRole;
+        const auto ActualRole=Player->GetPlayerRole();
+        if (SlotRole==ESoccerPlayerRole::Goalkeeper)
+        {
+            if (ActualRole!=ESoccerPlayerRole::Goalkeeper) { return 1; }
+            ++Keepers; continue;
+        }
+        if (ActualRole==ESoccerPlayerRole::Goalkeeper) { return 1; }
+        const int32 Line=SlotRole==ESoccerPlayerRole::Defender?0:(SlotRole==ESoccerPlayerRole::Midfielder?1:
+            (SlotRole==ESoccerPlayerRole::Forward?2:-1));
+        if (Line<0) { return 1; }
+        const FVector Pos=Player->GetActorLocation()-OwnGoal;
+        const FVector Ref=GetFormationSlotWorldLocation(Team,*Slot)-OwnGoal;
+        const float X=100.0f*FVector::DotProduct(Pos,Forward)/Length;
+        const float Y=100.0f*FVector::DotProduct(Pos,Lateral)/Width;
+        const float RefX=100.0f*FVector::DotProduct(Ref,Forward)/Length;
+        const float RefY=100.0f*FVector::DotProduct(Ref,Lateral)/Width;
+        if (!FMath::IsFinite(X) || !FMath::IsFinite(Y) || !FMath::IsFinite(RefX) || !FMath::IsFinite(RefY))
+        { return 2; }
+        const int32 Index=Sample.Actual.Count;
+        if (Index>=6) return 1;
+        Roster.Players[Index]=Assignment.Key; Roster.Slots[Index]=Assignment.Value;
+        Roster.Lines[Index]=Line; Roster.X[Index]=X;
+        Sample.Add(Line,X,Y,RefX,RefY);
+        if (ActualRole!=SlotRole) ++Sample.RoleMismatch;
+        if (Cast<AThirdPersonCppCharacter>(Player)) ++Sample.Humans;
+    }
+    if (Keepers!=1 || Sample.Actual.Count!=6) { return 1; }
+    return 0;
+}
+
+namespace
+{
+    struct FScopedBalanceTimingIC72
+    {
+        double* Total; double* Maximum; double Start;
+        FScopedBalanceTimingIC72(bool bMeasure,double& InTotal,double& InMaximum)
+            : Total(bMeasure?&InTotal:nullptr), Maximum(bMeasure?&InMaximum:nullptr),
+              Start(bMeasure?FPlatformTime::Seconds():0.0) {}
+        ~FScopedBalanceTimingIC72()
+        {
+            if (!Total) return;
+            const double Ms=FMath::Max(0.0,(FPlatformTime::Seconds()-Start)*1000.0);
+            *Total+=Ms; *Maximum=FMath::Max(*Maximum,Ms);
+        }
+    };
+}
+
+// IC7.2 — bounded longitudinal correction of an ordinary target. IC7.1's
+// nominal shape is a reference; actual control and all higher priorities win.
+bool ASoccerMatchManager::CanObserveCollectiveLineBalanceIC72(ESoccerTeam Team,bool bAttack,int32* OutBlock) const
+{
+    const auto Block=[&](int32 Why) { if (OutBlock) *OutBlock=Why; return false; };
+    if (!bEnableCollectiveLineBalanceIC72 || bLineBalanceFinalIC72 || bMatchAborted5M || bSessionPaused5M ||
+        !FMath::IsFinite(CollectiveLineBalanceMaxShiftPercentIC72) || CollectiveLineBalanceMaxShiftPercentIC72<=0.0f ||
+        !FMath::IsFinite(CollectiveLineBalancePersistenceIC72) || !ActiveMatchState || !IsMatchPeriodGameplayActive() ||
+        VisualSubstitutionPhase!=ESoccerVisualSubstitutionPhase::None || !bUseFormationForOpenPlayStructure ||
+        !ShouldApplyCollectiveTacticsToOpenPlay(Team) || IsBallOutOfPlayDelayActive() ||
+        !IsValid(SoccerBall)) return Block(0);
+    if (bOpenPlayPassIntentActive || !IsValid(PossessingCharacter) || PossessingCharacter->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper ||
+        !HasControlledCounterPressCarrierIC61(bAttack?GetOppositeTeam(Team):Team)) return Block(1);
+    if (GetLiveTacticalShapeTransitionAlpha(Team)<1.0f ||
+        (bAttack?!IsTeamCurrentlyAttacking(Team):!IsTeamCurrentlyDefending(Team))) return Block(0);
+    const ESoccerTeam AttackingTeam=bAttack?Team:GetOppositeTeam(Team);
+    const ESoccerTeam DefendingTeam=GetOppositeTeam(AttackingTeam);
+    if (IsAttackRunReleaseActiveForTeam(AttackingTeam) || IsCollectiveAttackingTransitionActiveForTeam(AttackingTeam) ||
+        IsCollectiveDefensiveTransitionActiveForTeam(DefendingTeam) ||
+        PlayerReorganizationIC633.bArmed || OpponentReorganizationIC633.bArmed ||
+        PlayerReorganizationIC633.bPassSuspendedIC6332 || OpponentReorganizationIC633.bPassSuspendedIC6332) return Block(2);
+    const FVector BallLocationIC72=SoccerBall->GetActorLocation();
+    if (BallLocationIC72.ContainsNaN() || IsImmediateDefensiveDangerForTeam(DefendingTeam) ||
+        IsLocationInsidePenaltyAreaForTeam(BallLocationIC72,AttackingTeam) ||
+        IsLocationInsidePenaltyAreaForTeam(BallLocationIC72,DefendingTeam)) return Block(3);
+    return true;
+}
+
+bool ASoccerMatchManager::IsFreeCollectiveLineBalancePlayerIC72(const ASoccerAICharacter* Character,bool bAttack,int32 Line) const
+{
+    if (!IsValid(Character) || Character==PossessingCharacter || Character->IsAIPossessingBall() ||
+        Character->IsHidden() || Character->ActorHasTag(FName(TEXT("SubstitutionPresentation"))) ||
+        IsCharacterInVisualSubstitution(Character) || !CanCharacterTouchBallNow(Character) ||
+        PendingOffsideRestrictedPlayers.Contains(const_cast<ASoccerAICharacter*>(Character))) return false;
+    // Do not advance the rest defense or shorten a designated forward run.
+    const auto PlayerTacticalRole=Character->GetPlayerRole();
+    if (Line==1 ? PlayerTacticalRole!=ESoccerPlayerRole::Midfielder :
+        (Line!=2 || PlayerTacticalRole!=ESoccerPlayerRole::Forward || bAttack)) return false;
+    const bool bPlayerTeam=Character->GetTeam()==ESoccerTeam::PlayerTeam;
+    if (Character==(bPlayerTeam?PlayerTeamPressureAI:OpponentTeamPressureAI) ||
+        Character==(bPlayerTeam?PlayerTeamSupportAI:OpponentTeamSupportAI) ||
+        Character==(bPlayerTeam?PlayerTeamCoverAI:OpponentTeamCoverAI) ||
+        Character==(bPlayerTeam?PlayerTeamDefensiveMarkerAI:OpponentTeamDefensiveMarkerAI) ||
+        IsValid(GetExplicitIndividualMarkingTarget(Character)) || IsValid(GetCollectiveManMarkingTarget(Character))) return false;
+    FSoccerSlotTacticalInstruction Instruction;
+    if (TryGetOpenPlayIndividualInstructionForCharacter(Character,Instruction) &&
+        ((bAttack?Instruction.AttackInstruction!=ESoccerIndividualAttackInstruction::Balanced:
+            Instruction.DefensiveInstruction!=ESoccerIndividualDefensiveInstruction::Balanced) ||
+            !Instruction.MarkingTargetSlotId.IsNone())) return false;
+    return true;
+}
+
+bool ASoccerMatchManager::MatchesCollectiveLineBalanceIC72(ESoccerTeam Team,bool bAttack,
+    const FCollectiveBalanceStateIC72& State,float Now) const
+{
+    return State.Pair>=0 && State.Candidate.IsValid() && State.Carrier.Get()==PossessingCharacter &&
+        State.bAttack==bAttack && State.Generation==CollectiveDestinationGenerationIC2 &&
+        State.Formation==GetFormationSystemForTeam(Team) && AreTeamTacticalPlansEqual(State.Plan,GetTacticalPlanForTeamInternal(Team)) &&
+        FMath::IsFinite(Now) && Now>=State.Last && Now-State.Last<=0.40f;
+}
+
+void ASoccerMatchManager::ClearCollectiveLineBalanceIC72()
+{
+    for (int32 I=0;I<2;++I)
+        if (LineBalanceStateIC72[I].Pair>=0) LineBalanceStateIC72[I]=FCollectiveBalanceStateIC72();
+}
+
+void ASoccerMatchManager::SampleCollectiveLineBalanceIC72(ESoccerTeam Team,bool bAttack,float Now)
+{
+    using Math=FCollectiveLineBalanceMathIC72;
+    const int32 TeamIndex=Team==ESoccerTeam::PlayerTeam?0:1;
+    auto& State=LineBalanceStateIC72[TeamIndex];
+    auto& Stats=LineBalanceStatsIC72[TeamIndex];
+    const bool bLog=bLogCollectiveLineBalanceIC72;
+    FScopedBalanceTimingIC72 Timing(bLog,Stats.SampleMs,Stats.SampleMaxMs);
+    if (bLog) ++Stats.Samples;
+    const auto Reset=[&]() { State=FCollectiveBalanceStateIC72(); };
+    int32 BlockReason=0;
+    if (!CanObserveCollectiveLineBalanceIC72(Team,bAttack,&BlockReason))
+    { if (bLog) { ++Stats.Context; ++Stats.BlockContext[BlockReason]; } Reset(); return; }
+    FCollectiveBalanceRosterIC72 Roster;
+    if (ReadCollectiveBalanceRosterIC72(Team,Roster)!=0 || Roster.Sample.Outside>0)
+    { if (bLog) ++Stats.BadRoster; Reset(); return; }
+    const auto& S=Roster.Sample;
+    const float Cap=FMath::Clamp(CollectiveLineBalanceMaxShiftPercentIC72,0.0f,3.0f);
+    const bool bSameContext=MatchesCollectiveLineBalanceIC72(Team,bAttack,State,Now) &&
+        State.Roster.SameAssignments(Roster) && State.Roster.Goal.Equals(Roster.Goal,0.01f) &&
+        State.Roster.Forward.Equals(Roster.Forward,0.0001f) && FMath::Abs(State.Roster.Length-Roster.Length)<=0.01f;
+    bool bExcess=false,bKeep=false;
+    int32 BestIndex=-1,BestPair=-1;
+    float BestShift=0.0f;
+    double BestBenefit=0.0;
+    for (int32 Pair=0;Pair<3;++Pair)
+    {
+        if (!Math::HasPair(S,Pair) || Math::Excess(S,Pair,Math::Gap(S,Pair,-1,0.0))<=0.0) continue;
+        bExcess=true;
+        for (int32 I=0;I<6;++I)
+        {
+            const int32 Line=Roster.Lines[I];
+            if (Line!=Math::Rear(Pair) && Line!=Math::Front(Pair)) continue;
+            const auto* Candidate=Cast<ASoccerAICharacter>(Roster.Players[I].Get());
+            if (!IsFreeCollectiveLineBalancePlayerIC72(Candidate,bAttack,Line)) continue;
+            double Benefit=0.0;
+            const float Shift=Math::FindShift(S,Pair,Line,0.0,Cap,bAttack,Benefit);
+            if (Shift==0.0f) continue;
+            const bool bPrevious=bSameContext && State.Candidate.Get()==Candidate && State.Pair==Pair &&
+                State.Line==Line && State.Shift*Shift>0.0f;
+            // Keep a still-valid candidate rather than switch on tiny score differences.
+            if (bPrevious || (!bKeep && Benefit>BestBenefit))
+            {
+                BestIndex=I; BestPair=Pair; BestShift=Shift; BestBenefit=Benefit; bKeep=bPrevious;
+            }
+        }
+    }
+    if (!bExcess) { if (bLog) ++Stats.NoExcess; Reset(); return; }
+    if (BestIndex<0) { if (bLog) ++Stats.NoCandidate; Reset(); return; }
+    const float First=bKeep?State.First:Now;
+    State.Roster=Roster; State.Candidate=Roster.Players[BestIndex]; State.Carrier=PossessingCharacter;
+    State.Plan=GetTacticalPlanForTeamInternal(Team); State.Formation=GetFormationSystemForTeam(Team);
+    State.Generation=CollectiveDestinationGenerationIC2; State.Pair=BestPair; State.Line=Roster.Lines[BestIndex];
+    State.bAttack=bAttack; State.First=First; State.Last=Now; State.Shift=BestShift;
+    if (bLog)
+    {
+        if (Now-First>=FMath::Clamp(CollectiveLineBalancePersistenceIC72,0.5f,2.0f)) ++Stats.Ready;
+        else ++Stats.Pending;
+    }
+}
+
+void ASoccerMatchManager::UpdateCollectiveLineBalanceIC72()
+{
+    if (bLineBalanceFinalIC72) return;
+    const UWorld* World=GetWorld();
+    if (!World) return;
+    const float Now=World->GetTimeSeconds();
+    if (!FMath::IsFinite(Now)) { ClearCollectiveLineBalanceIC72(); return; }
+    if (!bEnableCollectiveLineBalanceIC72) ClearCollectiveLineBalanceIC72();
+    else
+    {
+        for (int32 I=0;I<2;++I)
+        {
+            auto& State=LineBalanceStateIC72[I];
+            const ESoccerTeam Team=I==0?ESoccerTeam::PlayerTeam:ESoccerTeam::OpponentTeam;
+            if (State.Pair>=0 && (!MatchesCollectiveLineBalanceIC72(Team,State.bAttack,State,Now) ||
+                !CanObserveCollectiveLineBalanceIC72(Team,State.bAttack))) State=FCollectiveBalanceStateIC72();
+        }
+        if (Now>=NextLineBalanceSampleIC72)
+        {
+            NextLineBalanceSampleIC72=Now+0.25f;
+            const bool bPlayerAttack=IsValid(PossessingCharacter) && PossessingCharacter->GetTeam()==ESoccerTeam::PlayerTeam;
+            SampleCollectiveLineBalanceIC72(ESoccerTeam::PlayerTeam,bPlayerAttack,Now);
+            SampleCollectiveLineBalanceIC72(ESoccerTeam::OpponentTeam,!bPlayerAttack,Now);
+        }
+    }
+    if (Now>=NextLineBalanceReportIC72)
+    {
+        NextLineBalanceReportIC72=Now+30.0f;
+        FlushCollectiveLineBalanceIC72(TEXT("PERIODIC"),false);
+    }
+}
+
+FVector ASoccerMatchManager::ApplyCollectiveLineBalanceIC72(const ASoccerAICharacter* Character,ESoccerAIOrder Order,
+    const FVector& Ordinary,bool bAttack,bool bProtectedSpace) const
+{
+    using Math=FCollectiveLineBalanceMathIC72;
+    if (!bEnableCollectiveLineBalanceIC72 || bLineBalanceFinalIC72 || !IsValid(Character)) return Ordinary;
+    const ESoccerTeam Team=Character->GetTeam();
+    const int32 TeamIndex=Team==ESoccerTeam::PlayerTeam?0:1;
+    const auto& State=LineBalanceStateIC72[TeamIndex];
+    if (State.Candidate.Get()!=Character || State.Pair<0) return Ordinary;
+    auto& Stats=LineBalanceStatsIC72[TeamIndex];
+    const bool bLog=bLogCollectiveLineBalanceIC72;
+    FScopedBalanceTimingIC72 Timing(bLog,Stats.QueryMs,Stats.QueryMaxMs);
+    if (bLog) ++Stats.Queries;
+    const UWorld* World=GetWorld();
+    const float Now=World?World->GetTimeSeconds():-1000.0f;
+    if (!World || !MatchesCollectiveLineBalanceIC72(Team,bAttack,State,Now) || !CanObserveCollectiveLineBalanceIC72(Team,bAttack) ||
+        State.Last-State.First<FMath::Clamp(CollectiveLineBalancePersistenceIC72,0.5f,2.0f))
+    { if (bLog) ++Stats.Stale; return Ordinary; }
+    const bool bOrderAllowed=bAttack?(Order==ESoccerAIOrder::AttackSupportForward || Order==ESoccerAIOrder::AttackWideSupport):
+        (Order==ESoccerAIOrder::DefendCompactShape || Order==ESoccerAIOrder::MaintainTeamShape);
+    if (bProtectedSpace || !bOrderAllowed || !IsFreeCollectiveLineBalancePlayerIC72(Character,bAttack,State.Line) ||
+        (Order==ESoccerAIOrder::MaintainTeamShape && GetAIOrderForCharacter(Character)!=Order) ||
+        (!bAttack && IsGoalAreaDefenderCoordinationActiveForCharacter(Character)))
+    { if (bLog) ++Stats.Priority; return Ordinary; }
+    FCollectiveBalanceRosterIC72 Roster;
+    if (Ordinary.ContainsNaN() || Ordinary.IsNearlyZero() || ReadCollectiveBalanceRosterIC72(Team,Roster)!=0 ||
+        Roster.Sample.Outside>0 || !State.Roster.SameAssignments(Roster) ||
+        !State.Roster.Goal.Equals(Roster.Goal,0.01f) || !State.Roster.Forward.Equals(Roster.Forward,0.0001f) ||
+        FMath::Abs(State.Roster.Length-Roster.Length)>0.01f)
+    { if (bLog) ++Stats.Geometry; return Ordinary; }
+    int32 Index=-1;
+    for (int32 I=0;I<6;++I) if (Roster.Players[I].Get()==Character) { Index=I; break; }
+    if (Index<0 || Roster.Lines[Index]!=State.Line) { if (bLog) ++Stats.Geometry; return Ordinary; }
+    const float Length=Roster.Length;
+    const FVector Goal=Roster.Goal,Forward=Roster.Forward;
+    const double OrdinaryX=100.0*FVector::DotProduct(Ordinary-Goal,Forward)/Length;
+    const double BaseOffset=OrdinaryX-Roster.X[Index];
+    const float Cap=FMath::Min(FMath::Abs(State.Shift),FMath::Clamp(CollectiveLineBalanceMaxShiftPercentIC72,0.0f,3.0f));
+    double Benefit=0.0;
+    const float Shift=Math::FindShift(Roster.Sample,State.Pair,State.Line,BaseOffset,Cap,bAttack,Benefit);
+    if (Shift==0.0f || Shift*State.Shift<=0.0f) { if (bLog) ++Stats.NoBenefit; return Ordinary; }
+    const FVector Requested=Ordinary+Forward*(Shift*Length/100.0f);
+    const auto Inside=[&](const FVector& Location)
+    {
+        const FVector Clamped=IsValid(SoccerField)?SoccerField->ClampWorldLocationInsidePitch(Location,0.0f):
+            SoccerFieldDimensions::ClampLocationInsidePitch(Location,0.0f);
+        return !Location.ContainsNaN() && FVector::Dist2D(Location,Clamped)<=0.01f;
+    };
+    const ESoccerTeam OtherTeam=GetOppositeTeam(Team);
+    const auto SafeArea=[&](const FVector& Location)
+    { return !IsLocationInsidePenaltyAreaForTeam(Location,Team) && !IsLocationInsidePenaltyAreaForTeam(Location,OtherTeam); };
+    if (!Inside(Ordinary) || !Inside(Requested) || !SafeArea(Ordinary) || !SafeArea(Requested))
+    { if (bLog) ++Stats.Geometry; return Ordinary; }
+    UNavigationSystemV1* Nav=FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+    FNavLocation Projected;
+    if (!Nav || !Nav->ProjectPointToNavigation(Requested,Projected,FVector(NavigationProjectionExtent,NavigationProjectionExtent,NavigationProjectionExtent)))
+    { if (bLog) ++Stats.Nav; return Ordinary; }
+    // Accept only an essentially unchanged XY projection, preserving ordinary lateral coordinate and height.
+    if (Projected.Location.ContainsNaN() || FVector::Dist2D(Requested,Projected.Location)>0.01f)
+    { if (bLog) ++Stats.Nav; return Ordinary; }
+    // Requested itself is within 0.01 cm of the projected nav point in XY.
+    // Use exactly the longitudinal delta so IC7.3 remains a separate change.
+    const FVector Target=Requested;
+    if (bAttack)
+    {
+        if (!ApplyOffsideSafetyToAttackMoveLocation(Character,Target,Order).Equals(Target,0.01f) ||
+            !AdjustAttackMoveLocationForGoalAreaRespect(Character,Target).Equals(Target,0.01f))
+        { if (bLog) ++Stats.Geometry; return Ordinary; }
+        const FVector CarrierLocation=PossessingCharacter->GetActorLocation();
+        const float OldRange=FVector::Dist2D(CarrierLocation,Ordinary), NewRange=FVector::Dist2D(CarrierLocation,Target);
+        const float MinRange=FMath::Max(0.0f,AttackDecisionMinPassDistance);
+        const float MaxRange=FMath::Max(MinRange,AttackDecisionMaxPassDistance);
+        if ((OldRange>=MinRange && OldRange<=MaxRange && (NewRange<MinRange || NewRange>MaxRange)) ||
+            (!IsOpponentBlockingLaneBetweenLocations(Team,CarrierLocation,Ordinary,AttackDecisionPassLaneHalfWidth) &&
+             IsOpponentBlockingLaneBetweenLocations(Team,CarrierLocation,Target,AttackDecisionPassLaneHalfWidth)))
+        { if (bLog) ++Stats.Geometry; return Ordinary; }
+        if (Shift>0.0f && (bEnableOffsideRule || bEnableOffsideAwareAttackPositioning))
+        {
+            float SafeProgress=0.0f; FVector SafeGoal,SafeForward;
+            if (!TryGetOffsideSafeProgressForTeam(Team,SafeProgress,SafeGoal,SafeForward) ||
+                FVector::DotProduct(Target-SafeGoal,SafeForward)>SafeProgress)
+            { if (bLog) ++Stats.Geometry; return Ordinary; }
+        }
+    }
+    else if (Shift>=0.0f || FVector::DotProduct(Target-Goal,Forward)>
+        FVector::DotProduct(PossessingCharacter->GetActorLocation()-Goal,Forward) ||
+        !AdjustDefensiveMoveLocationForGoalAreaCoordination(Character,Order,Target).Equals(Target,0.01f))
+    { if (bLog) ++Stats.Geometry; return Ordinary; }
+    // Do not introduce a closer nearby player conflict than the original destination.
+    const float Near=SoccerFieldDimensions::ScaleAuthoredLateralDistance(180.0f);
+    for (int32 I=0;I<2;++I)
+    {
+        const auto& Assignments=GetFormationAssignmentsForTeamInternal(I==0?Team:OtherTeam);
+        for (const auto& Assignment : Assignments)
+        {
+            const auto* Player=Assignment.Key;
+            if (!IsValid(Player) || Player==Character || Player->IsHidden()) continue;
+            const FVector Position=Player->GetActorLocation();
+            const float NewDistance=FVector::Dist2D(Target,Position);
+            if (Position.ContainsNaN() || (NewDistance<Near && NewDistance+0.01f<FVector::Dist2D(Ordinary,Position)))
+            { if (bLog) ++Stats.Geometry; return Ordinary; }
+        }
+    }
+    const double Applied=100.0*FVector::DotProduct(Target-Ordinary,Forward)/Length;
+    double Before=0.0,After=0.0;
+    if (Applied*Shift<=0.0 || FMath::Abs(Applied)>static_cast<double>(Cap)+0.0001 ||
+        !Math::Improves(Roster.Sample,State.Pair,State.Line,BaseOffset,Applied,Before,After))
+    { if (bLog) ++Stats.NoBenefit; return Ordinary; }
+    if (bLog)
+    {
+        ++Stats.Used; if (bAttack) ++Stats.AttackUses; else ++Stats.DefenseUses;
+        ++Stats.Pairs[State.Pair]; Stats.BeforeSum+=Before; Stats.AfterSum+=After;
+        const float ShiftCm=FVector::Dist2D(Target,Ordinary);
+        Stats.ShiftSum+=ShiftCm; Stats.MaxShift=FMath::Max(Stats.MaxShift,ShiftCm);
+    }
+    return Target;
+}
+
+void ASoccerMatchManager::FlushCollectiveLineBalanceIC72(const TCHAR* Reason,bool bFinal)
+{
+    if (bLineBalanceFinalIC72) return;
+    if (bFinal) { ClearCollectiveLineBalanceIC72(); bLineBalanceFinalIC72=true; }
+    if (!bLogCollectiveLineBalanceIC72) return;
+    const float Now=GetWorld()?GetWorld()->GetTimeSeconds():0.0f;
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] CFG %s t=%.2f on=%d"),Reason,Now,bEnableCollectiveLineBalanceIC72?1:0);
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] LIMIT cap=%.2f hold=%.2f"),CollectiveLineBalanceMaxShiftPercentIC72,CollectiveLineBalancePersistenceIC72);
+    for (int32 I=0;I<2;++I)
+    {
+        const auto& D=LineBalanceStatsIC72[I];
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] SAMPLE t=%d n=%d ctx=%d"),I,D.Samples,D.Context);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] CTX t=%d ctrl=%d trans=%d"),I,D.BlockContext[1],D.BlockContext[2]);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] CTX2 t=%d danger=%d other=%d"),I,D.BlockContext[3],D.BlockContext[0]);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] SKIP t=%d roster=%d excess=%d"),I,D.BadRoster,D.NoExcess);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] SELECT t=%d none=%d pending=%d"),I,D.NoCandidate,D.Pending);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] READY t=%d n=%d"),I,D.Ready);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] QUERY t=%d n=%d wait=%d"),I,D.Queries,D.Stale);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] BLOCK t=%d prior=%d benefit=%d"),I,D.Priority,D.NoBenefit);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] SAFE t=%d geom=%d nav=%d"),I,D.Geometry,D.Nav);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] USE t=%d atk=%d def=%d"),I,D.AttackUses,D.DefenseUses);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] PAIR t=%d dm=%d mf=%d"),I,D.Pairs[0],D.Pairs[1]);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] PAIR2 t=%d df=%d"),I,D.Pairs[2]);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] SHIFT t=%d avg=%.1f max=%.1f"),I,D.Used?D.ShiftSum/D.Used:0.0,D.MaxShift);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] GAP t=%d before=%.3f after=%.3f"),I,D.Used?D.BeforeSum/D.Used:0.0,D.Used?D.AfterSum/D.Used:0.0);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] COSTS t=%d ms=%.3f max=%.4f"),I,D.SampleMs,D.SampleMaxMs);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] COSTQ t=%d ms=%.3f max=%.4f"),I,D.QueryMs,D.QueryMaxMs);
+        const int32 Mask=(D.Samples!=D.Context+D.BadRoster+D.NoExcess+D.NoCandidate+D.Pending+D.Ready?1:0) |
+            (D.Queries!=D.Stale+D.Priority+D.NoBenefit+D.Geometry+D.Nav+D.Used?2:0) |
+            (D.Used!=D.AttackUses+D.DefenseUses || D.Used!=D.Pairs[0]+D.Pairs[1]+D.Pairs[2]?4:0) |
+            (D.AfterSum>D.BeforeSum || (bFinal && LineBalanceStateIC72[I].Pair>=0)?8:0) |
+            (D.Context!=D.BlockContext[0]+D.BlockContext[1]+D.BlockContext[2]+D.BlockContext[3]?16:0);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.2] AUDIT t=%d mask=%d"),I,Mask);
+    }
 }
 
 // IC7.1 deliberately observes actual locations and nominal formation slots only.
@@ -1059,53 +1450,11 @@ void ASoccerMatchManager::SampleCollectiveShapeIC71(ESoccerTeam Team,bool bContr
     FCollectiveShapeDiagnosticsIC71& Stats) const
 {
     ++Stats.Attempts;
-    const auto& Definition=SoccerFormationLibrary::GetDefinition(GetFormationSystemForTeam(Team));
-    const auto& Assignments=GetFormationAssignmentsForTeamInternal(Team);
-    if (!SoccerFormationLibrary::IsValidSevenASideDefinition(Definition) || Assignments.Num()!=Definition.Slots.Num())
-    { ++Stats.BadRoster; return; }
-    const FVector OwnGoal=GetOwnGoalReferenceLocation(Team);
-    FVector Forward=GetOpponentGoalReferenceLocation(Team)-OwnGoal;
-    Forward.Z=0.0f;
-    const float Length=Forward.Size(), Width=2.0f*SoccerFieldDimensions::HalfPitchWidthCm;
-    if (!FMath::IsFinite(Length) || !FMath::IsFinite(Width) || Length<=1.0f || Width<=1.0f)
-    { ++Stats.BadGeometry; return; }
-    Forward/=Length;
-    const FVector Lateral=FVector::CrossProduct(FVector::UpVector,Forward);
-    TSet<FName> SeenSlots;
-    FCollectiveShapeSampleIC71 Sample;
-    int32 Keepers=0;
-    for (const auto& Assignment : Assignments)
-    {
-        const ASoccerCharacterBase* Player=Assignment.Key;
-        const FSoccerFormationSlot* Slot=FindFormationSlotById(Definition,Assignment.Value);
-        if (!IsValid(Player) || Player->GetTeam()!=Team || Player->IsHidden() ||
-            Player->ActorHasTag(FName(TEXT("SubstitutionPresentation"))) || !Slot || SeenSlots.Contains(Assignment.Value))
-        { ++Stats.BadRoster; return; }
-        SeenSlots.Add(Assignment.Value);
-        const auto SlotRole=Slot->PlayerRole;
-        const auto ActualRole=Player->GetPlayerRole();
-        if (SlotRole==ESoccerPlayerRole::Goalkeeper)
-        {
-            if (ActualRole!=ESoccerPlayerRole::Goalkeeper) { ++Stats.BadRoster; return; }
-            ++Keepers; continue;
-        }
-        if (ActualRole==ESoccerPlayerRole::Goalkeeper) { ++Stats.BadRoster; return; }
-        const int32 Line=SlotRole==ESoccerPlayerRole::Defender?0:(SlotRole==ESoccerPlayerRole::Midfielder?1:
-            (SlotRole==ESoccerPlayerRole::Forward?2:-1));
-        if (Line<0) { ++Stats.BadRoster; return; }
-        const FVector Pos=Player->GetActorLocation()-OwnGoal;
-        const FVector Ref=GetFormationSlotWorldLocation(Team,*Slot)-OwnGoal;
-        const float X=100.0f*FVector::DotProduct(Pos,Forward)/Length;
-        const float Y=100.0f*FVector::DotProduct(Pos,Lateral)/Width;
-        const float RefX=100.0f*FVector::DotProduct(Ref,Forward)/Length;
-        const float RefY=100.0f*FVector::DotProduct(Ref,Lateral)/Width;
-        if (!FMath::IsFinite(X) || !FMath::IsFinite(Y) || !FMath::IsFinite(RefX) || !FMath::IsFinite(RefY))
-        { ++Stats.BadGeometry; return; }
-        Sample.Add(Line,X,Y,RefX,RefY);
-        if (ActualRole!=SlotRole) ++Sample.RoleMismatch;
-        if (Cast<AThirdPersonCppCharacter>(Player)) ++Sample.Humans;
-    }
-    if (Keepers!=1 || Sample.Actual.Count!=6) { ++Stats.BadRoster; return; }
+    FCollectiveBalanceRosterIC72 Roster;
+    const int32 Result=ReadCollectiveBalanceRosterIC72(Team,Roster);
+    if (Result==1) { ++Stats.BadRoster; return; }
+    if (Result==2) { ++Stats.BadGeometry; return; }
+    const auto& Sample=Roster.Sample;
     int32 Bucket=4;
     if (bControlled)
     {
@@ -2363,6 +2712,13 @@ void ASoccerMatchManager::UpdateGroundBodyContests(float DeltaTime)
 
 void ASoccerMatchManager::InitializeMatchClock()
 {
+    ClearCollectiveLineBalanceIC72();
+    LineBalanceStatsIC72[0]=FCollectiveBalanceDiagnosticsIC72();
+    LineBalanceStatsIC72[1]=FCollectiveBalanceDiagnosticsIC72();
+    bLineBalanceFinalIC72=false;
+    const float BalanceNowIC72=GetWorld()?GetWorld()->GetTimeSeconds():0.0f;
+    NextLineBalanceSampleIC72=BalanceNowIC72;
+    NextLineBalanceReportIC72=BalanceNowIC72+30.0f;
     PlayerShapeIC71=FCollectiveShapeDiagnosticsIC71();
     OpponentShapeIC71=FCollectiveShapeDiagnosticsIC71();
     bShapeFinalIC71=false;
@@ -2763,6 +3119,7 @@ void ASoccerMatchManager::AbortMatch5M()
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("ABORT"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("ABORT"), true);
     FlushCollectiveShapeDiagnosticsIC71(TEXT("ABORT"), true);
+    FlushCollectiveLineBalanceIC72(TEXT("ABORT"),true);
     bMatchAborted5M = true;
     bSessionPaused5M = true;
     bCurrentHalfClockStarted = false;
@@ -2792,6 +3149,7 @@ void ASoccerMatchManager::BeginFullTime()
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("FULL_TIME"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("FULL_TIME"), true);
     FlushCollectiveShapeDiagnosticsIC71(TEXT("FULL_TIME"), true);
+    FlushCollectiveLineBalanceIC72(TEXT("FULL_TIME"),true);
     AppendMatchTimeline5I(TEXT("FINAL DEL PARTIDO"),
         FString::Printf(TEXT("RESULTADO: %d - %d"),
             PlayerTeamScore, OpponentTeamScore));
@@ -7158,12 +7516,14 @@ FVector ASoccerMatchManager::GetAttackShapeMoveLocation(
 	const ESoccerAIOrder AttackOrder =
 		GetAIOrderForCharacter(SoccerAICharacter);
 
+    bool bProtectedAttackSpaceIC72=false;
 	const FVector DesiredLocation =
 		BuildAttackShapeLocation(
 			SoccerAICharacter,
 			AttackOrder,
             true,
-            GetCollectiveReorganizationResidualIC633(SoccerAICharacter,AttackOrder,true)
+            GetCollectiveReorganizationResidualIC633(SoccerAICharacter,AttackOrder,true),
+            bEnableCollectiveLineBalanceIC72?&bProtectedAttackSpaceIC72:nullptr
 		);
 
 	const FVector OffsideSafeLocation =
@@ -7181,11 +7541,12 @@ FVector ASoccerMatchManager::GetAttackShapeMoveLocation(
 
 	// El ajuste lateral para respetar al arquero no puede crear una
 	// posicion adelantada. Aplicamos nuevamente la seguridad de offside.
-	return ApplyOffsideSafetyToAttackMoveLocation(
+	const FVector Ordinary=ApplyOffsideSafetyToAttackMoveLocation(
 		SoccerAICharacter,
 		GoalAreaRespectLocation,
 		AttackOrder
 	);
+    return ApplyCollectiveLineBalanceIC72(SoccerAICharacter,AttackOrder,Ordinary,true,bProtectedAttackSpaceIC72);
 }
 
 FVector ASoccerMatchManager::GetAttackReferenceLocation(
@@ -7232,9 +7593,10 @@ FVector ASoccerMatchManager::GetAttackReferenceLocation(
 FVector ASoccerMatchManager::BuildAttackShapeLocation(
 	const ASoccerAICharacter* SoccerAICharacter,
 	ESoccerAIOrder AttackOrder,
-    bool bUseFutureDestinationsIC2, float ResidualProgressIC633
+    bool bUseFutureDestinationsIC2, float ResidualProgressIC633, bool* OutProtectedAttackSpaceIC72
 ) const
 {
+    if (OutProtectedAttackSpaceIC72) *OutProtectedAttackSpaceIC72=true; // fail closed on early return
 	if (SoccerAICharacter == nullptr)
 	{
 		return FVector::ZeroVector;
@@ -7916,7 +8278,7 @@ FVector ASoccerMatchManager::BuildAttackShapeLocation(
 		SoccerAICharacter,
 		DesiredLocation,
 		AttackOrder,
-        bUseFutureDestinationsIC2
+        bUseFutureDestinationsIC2, OutProtectedAttackSpaceIC72
 	);
 }
 
@@ -7933,7 +8295,8 @@ FVector ASoccerMatchManager::GetMaintainTeamShapeMoveLocation(
 		SoccerAICharacter->GetTeam(),
 		SoccerAICharacter
 	);
-    return ApplyCollectiveDefenseReorganizationIC633(SoccerAICharacter,ESoccerAIOrder::MaintainTeamShape,Ordinary);
+    const FVector Reorganized=ApplyCollectiveDefenseReorganizationIC633(SoccerAICharacter,ESoccerAIOrder::MaintainTeamShape,Ordinary);
+    return ApplyCollectiveLineBalanceIC72(SoccerAICharacter,ESoccerAIOrder::MaintainTeamShape,Reorganized,false);
 }
 
 float ASoccerMatchManager::ScoreAttackingSupportCandidate(
@@ -9367,6 +9730,7 @@ FVector ASoccerMatchManager::GetDefensiveMoveLocation(
         ObserveReorganizationDefenseBypassIC6331(SoccerAICharacter,Order,false);
 
 	FVector BaseDesiredLocation = FVector::ZeroVector;
+    bool bOrdinaryCompactIC72=false;
 
 	if (Order == ESoccerAIOrder::DefendProtectGoalLane)
 	{
@@ -9392,7 +9756,10 @@ FVector ASoccerMatchManager::GetDefensiveMoveLocation(
         BaseDesiredLocation = AdjustCollectiveVacatedSpaceIC54(SoccerAICharacter, BaseDesiredLocation);
         // An elected vacancy compensation is authoritative. No fade over it.
         if (BaseDesiredLocation.Equals(OrdinaryCompact,0.01f))
+        {
+            bOrdinaryCompactIC72=true;
             BaseDesiredLocation=ApplyCollectiveDefenseReorganizationIC633(SoccerAICharacter,Order,BaseDesiredLocation);
+        }
         else
             ObserveReorganizationDefenseBypassIC6331(SoccerAICharacter,Order,true);
 	}
@@ -9404,11 +9771,12 @@ FVector ASoccerMatchManager::GetDefensiveMoveLocation(
 		);
 	}
 
-	return AdjustDefensiveMoveLocationForGoalAreaCoordination(
+	const FVector Ordinary=AdjustDefensiveMoveLocationForGoalAreaCoordination(
 		SoccerAICharacter,
 		Order,
 		BaseDesiredLocation
 	);
+    return bOrdinaryCompactIC72?ApplyCollectiveLineBalanceIC72(SoccerAICharacter,Order,Ordinary,false):Ordinary;
 }
 
 bool ASoccerMatchManager::IsGoalAreaDefenderCoordinationActiveForCharacter(
@@ -23766,6 +24134,7 @@ void ASoccerMatchManager::CloseCollectiveReorganizationIC633(ESoccerTeam Team,bo
 
 void ASoccerMatchManager::ClearCollectiveReorganizationIC633(ECollectiveReorganizationCloseIC6331 Why)
 {
+    if (Why!=ECollectiveReorganizationCloseIC6331::Other) ClearCollectiveLineBalanceIC72();
     using E = ECollectiveReorganizationCloseIC6331;
     ObserveReorganizationFollowIC6331(Why==E::Final || Why==E::Phase || Why==E::Substitution);
     const bool bSoftClear=Why==E::Control || Why==E::ResetAI || Why==E::PassIntent;
@@ -30186,9 +30555,10 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
 	const ASoccerAICharacter* SoccerAICharacter,
 	const FVector& BaseLocation,
 	ESoccerAIOrder AttackOrder,
-    bool bUseFutureDestinationsIC2
+    bool bUseFutureDestinationsIC2, bool* OutProtectedAttackSpaceIC72
 ) const
 {
+    if (OutProtectedAttackSpaceIC72) *OutProtectedAttackSpaceIC72=true;
 	if (!IsValid(SoccerAICharacter))
 	{
 		return BaseLocation;
@@ -31676,6 +32046,11 @@ FVector ASoccerMatchManager::AdjustAttackMoveLocationUsingSpace(
         StatsIC4->ReleaseSumMsIC4 += ReleaseMsIC4;
         StatsIC4->ReleaseMaxMsIC4 = FMath::Max(StatsIC4->ReleaseMaxMsIC4, ReleaseMsIC4);
     }
+    // IC7.2 may only refine an ordinary target. Preserve actual IC2/3/4
+    // changes and useful triangle support, regardless of diagnostic flags.
+    if (OutProtectedAttackSpaceIC72)
+        *OutProtectedAttackSpaceIC72=!BestLocation.Equals(LegacyBestLocationIC2,0.01f) ||
+            !SelectedLocationIC3.Equals(BestLocation,0.01f) || BaseTriangleIC3.Bonus>0.0f;
     return SelectedLocationIC3;
 }
 

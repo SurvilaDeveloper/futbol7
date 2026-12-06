@@ -440,6 +440,127 @@ struct FCollectiveShapeDiagnosticsIC71
     FCollectiveShapeBucketIC71 Buckets[5]; // attack, attack transition, defense, defense transition, free
 };
 
+
+// IC7.2: read-only geometry shared with IC7.1. Positions are percent of pitch length.
+struct FCollectiveBalanceRosterIC72
+{
+    FCollectiveShapeSampleIC71 Sample;
+    TWeakObjectPtr<ASoccerCharacterBase> Players[6];
+    FName Slots[6];
+    int32 Lines[6]={0,0,0,0,0,0};
+    float X[6]={0,0,0,0,0,0};
+    FVector Goal=FVector::ZeroVector, Forward=FVector::ZeroVector;
+    float Length=0.0f;
+    bool SameAssignments(const FCollectiveBalanceRosterIC72& Other) const
+    {
+        if (Sample.Actual.Count!=6 || Other.Sample.Actual.Count!=6) return false;
+        for (int32 I=0;I<6;++I)
+        {
+            bool bFound=false;
+            for (int32 J=0;J<6;++J)
+                if (Players[I]==Other.Players[J] && Slots[I]==Other.Slots[J] && Lines[I]==Other.Lines[J]) { bFound=true; break; }
+            if (!bFound) return false;
+        }
+        return true;
+    }
+};
+
+// Pure scalar policy. Only excessive positive gaps are triggers; the lower
+// band is a safety constraint, not an instruction to expand a compact team.
+struct FCollectiveLineBalanceMathIC72
+{
+    static int32 Rear(int32 Pair) { return Pair==1?1:0; }
+    static int32 Front(int32 Pair) { return Pair==0?1:2; }
+    static bool HasPair(const FCollectiveShapeSampleIC71& S,int32 Pair)
+    {
+        if (Pair<0 || Pair>2 || (Pair==2 && S.ActualLines[1].Count)) return false;
+        const int32 R=Rear(Pair), F=Front(Pair);
+        return S.ActualLines[R].Count>0 && S.ActualLines[F].Count>0 &&
+            S.NominalLines[R].Count>0 && S.NominalLines[F].Count>0 && Reference(S,Pair)>1.0;
+    }
+    static double Reference(const FCollectiveShapeSampleIC71& S,int32 Pair)
+    { return S.NominalLines[Front(Pair)].Center()-S.NominalLines[Rear(Pair)].Center(); }
+    static double Gap(const FCollectiveShapeSampleIC71& S,int32 Pair,int32 Line,double Offset)
+    {
+        const int32 R=Rear(Pair), F=Front(Pair);
+        double Value=S.ActualLines[F].Center()-S.ActualLines[R].Center();
+        if (Line==F) Value+=Offset/S.ActualLines[F].Count;
+        else if (Line==R) Value-=Offset/S.ActualLines[R].Count;
+        return Value;
+    }
+    static double Excess(const FCollectiveShapeSampleIC71& S,int32 Pair,double Value)
+    { return FMath::Max(0.0,Value-(1.10*Reference(S,Pair)+2.0)); }
+    static double Violation(const FCollectiveShapeSampleIC71& S,int32 Pair,double Value)
+    { return Excess(S,Pair,Value)+FMath::Max(0.0,0.65*Reference(S,Pair)-Value); }
+    static bool Improves(const FCollectiveShapeSampleIC71& S,int32 Pair,int32 Line,double BaseOffset,
+        double Shift,double& Before,double& After)
+    {
+        Before=After=0.0;
+        if (!HasPair(S,Pair) || Line<0 || Line>2 || !S.ActualLines[Line].Count ||
+            (Line!=Rear(Pair) && Line!=Front(Pair)) || !FMath::IsFinite(BaseOffset) || !FMath::IsFinite(Shift)) return false;
+        // Both the observed structure and the ordinary destination must have
+        // an excessive gap. Do not fight an ordinary destination closing it.
+        if (Excess(S,Pair,Gap(S,Pair,Line,0.0))<=0.0) return false;
+        Before=Excess(S,Pair,Gap(S,Pair,Line,BaseOffset));
+        After=Excess(S,Pair,Gap(S,Pair,Line,BaseOffset+Shift));
+        if (Before<=0.0 || After>=Before-0.0001) return false;
+        for (int32 P=0;P<3;++P)
+        {
+            if (!HasPair(S,P)) continue;
+            const double Old=Gap(S,P,Line,BaseOffset), New=Gap(S,P,Line,BaseOffset+Shift);
+            const double Actual=Gap(S,P,Line,0.0);
+            if (Violation(S,P,New)>Violation(S,P,Old)+0.0001 ||
+                (New<FMath::Min(0.0,Old)-0.0001)) return false;
+            // The correction itself must not aggravate a second gap in the
+            // current structure, even if the ordinary destination is distant.
+            if (Violation(S,P,Actual+New-Old)>Violation(S,P,Actual)+0.0001) return false;
+        }
+        return true;
+    }
+    static float FindShift(const FCollectiveShapeSampleIC71& S,int32 Pair,int32 Line,double BaseOffset,
+        float Cap,bool bAttack,double& Benefit)
+    {
+        Benefit=0.0;
+        if (!HasPair(S,Pair) || Line<0 || Line>2 || !S.ActualLines[Line].Count ||
+            !FMath::IsFinite(Cap) || Cap<=0.0f || !FMath::IsFinite(BaseOffset)) return 0.0f;
+        const int32 Sign=Line==Rear(Pair)?1:(Line==Front(Pair)?-1:0);
+        if (!Sign || (!bAttack && Sign>0)) return 0.0f; // never advance the defensive block in IC7.2
+        const double ExcessNow=Excess(S,Pair,Gap(S,Pair,Line,0.0));
+        const double ExcessBase=Excess(S,Pair,Gap(S,Pair,Line,BaseOffset));
+        float Magnitude=static_cast<float>(FMath::Min(static_cast<double>(Cap),
+            0.5*FMath::Min(ExcessNow,ExcessBase)*S.ActualLines[Line].Count));
+        for (int32 Attempt=0;Attempt<5 && Magnitude>=0.10f;++Attempt,Magnitude*=0.5f)
+        {
+            const float Shift=Sign*Magnitude;
+            double Before=0.0,After=0.0;
+            if (Improves(S,Pair,Line,BaseOffset,Shift,Before,After)) { Benefit=Before-After; return Shift; }
+        }
+        return 0.0f;
+    }
+};
+
+struct FCollectiveBalanceStateIC72
+{
+    FCollectiveBalanceRosterIC72 Roster;
+    TWeakObjectPtr<ASoccerCharacterBase> Candidate, Carrier;
+    FSoccerTeamTacticalPlan Plan;
+    ESoccerFormationSystem Formation=ESoccerFormationSystem::OneThreeTwoOne;
+    uint32 Generation=0;
+    int32 Pair=-1, Line=-1;
+    bool bAttack=false;
+    float First=-1000.0f, Last=-1000.0f, Shift=0.0f;
+};
+struct FCollectiveBalanceDiagnosticsIC72
+{
+    int32 Samples=0, Context=0, BadRoster=0, NoExcess=0, NoCandidate=0, Pending=0, Ready=0;
+    int32 BlockContext[4]={0,0,0,0}; // other, control, transition, danger
+    int32 Queries=0, Stale=0, Priority=0, NoBenefit=0, Geometry=0, Nav=0, Used=0;
+    int32 AttackUses=0, DefenseUses=0, Pairs[3]={0,0,0};
+    double ShiftSum=0.0, BeforeSum=0.0, AfterSum=0.0;
+    double SampleMs=0.0, SampleMaxMs=0.0, QueryMs=0.0, QueryMaxMs=0.0;
+    float MaxShift=0.0f;
+};
+
 // IC6.4: observed coach requests at actual controlled-team switches.
 struct FCollectiveTransitionRequestsIC64
 {
@@ -2482,6 +2603,16 @@ bool IsPenaltyMatchStateActive() const;
     // IC6.4 diagnostics only: no policy may depend on this switch.
     bool ShouldCollectTransitionDiagnosticsIC64() const;
     void ReportCollectiveTransitionDiagnosticsIC64(const TCHAR* Reason,float Now,bool bFinal) const;
+    int32 ReadCollectiveBalanceRosterIC72(ESoccerTeam Team,FCollectiveBalanceRosterIC72& Roster) const;
+    bool CanObserveCollectiveLineBalanceIC72(ESoccerTeam Team,bool bAttack,int32* OutBlock=nullptr) const;
+    bool IsFreeCollectiveLineBalancePlayerIC72(const ASoccerAICharacter* Character,bool bAttack,int32 Line) const;
+    bool MatchesCollectiveLineBalanceIC72(ESoccerTeam Team,bool bAttack,const FCollectiveBalanceStateIC72& State,float Now) const;
+    void UpdateCollectiveLineBalanceIC72();
+    void SampleCollectiveLineBalanceIC72(ESoccerTeam Team,bool bAttack,float Now);
+    void ClearCollectiveLineBalanceIC72();
+    FVector ApplyCollectiveLineBalanceIC72(const ASoccerAICharacter* Character,ESoccerAIOrder Order,
+        const FVector& Ordinary,bool bAttack,bool bProtectedSpace=false) const;
+    void FlushCollectiveLineBalanceIC72(const TCHAR* Reason,bool bFinal);
     void UpdateCollectiveShapeDiagnosticsIC71();
     void FlushCollectiveShapeDiagnosticsIC71(const TCHAR* Reason,bool bFinal);
     void SampleCollectiveShapeIC71(ESoccerTeam Team,bool bControlled,ESoccerTeam ControlTeam,
@@ -2704,7 +2835,8 @@ bool IsPenaltyMatchStateActive() const;
 	FVector BuildAttackShapeLocation(
 		const ASoccerAICharacter* SoccerAICharacter,
 		ESoccerAIOrder AttackOrder,
-        bool bUseFutureDestinationsIC2 = false, float ResidualProgressIC633 = 0.0f
+        bool bUseFutureDestinationsIC2 = false, float ResidualProgressIC633 = 0.0f,
+        bool* OutProtectedAttackSpaceIC72 = nullptr
 	) const;
 
 	float GetAttackDepthAlphaForLocation(
@@ -2754,7 +2886,7 @@ bool IsPenaltyMatchStateActive() const;
 		const ASoccerAICharacter* SoccerAICharacter,
 		const FVector& BaseLocation,
 		ESoccerAIOrder AttackOrder,
-        bool bUseFutureDestinationsIC2 = false
+        bool bUseFutureDestinationsIC2 = false, bool* OutProtectedAttackSpaceIC72 = nullptr
 	) const;
 
     bool ShouldUseCollectiveSupportRolesIC2(ESoccerTeam Team) const;
@@ -3710,6 +3842,24 @@ bool IsPenaltyMatchStateActive() const;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC7.1", meta = (ClampMin = "10.0", ClampMax = "120.0"))
     float CollectiveShapeReportIntervalIC71 = 30.0f;
+
+    // Independent IC7.2 control, no dependence on either diagnostic switch.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC7.2")
+    bool bEnableCollectiveLineBalanceIC72 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC7.2", meta = (ClampMin = "0.0", ClampMax = "3.0", UIMin = "0.0", UIMax = "3.0"))
+    float CollectiveLineBalanceMaxShiftPercentIC72 = 2.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC7.2", meta = (ClampMin = "0.5", ClampMax = "2.0"))
+    float CollectiveLineBalancePersistenceIC72 = 0.5f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC7.2")
+    bool bLogCollectiveLineBalanceIC72 = true;
+
+    FCollectiveBalanceStateIC72 LineBalanceStateIC72[2];
+    mutable FCollectiveBalanceDiagnosticsIC72 LineBalanceStatsIC72[2];
+    float NextLineBalanceSampleIC72=0.0f, NextLineBalanceReportIC72=0.0f;
+    bool bLineBalanceFinalIC72=false;
 
     FCollectiveShapeDiagnosticsIC71 PlayerShapeIC71, OpponentShapeIC71;
     float NextShapeSampleIC71=0.0f, NextShapeReportIC71=0.0f;
