@@ -30,6 +30,9 @@ class AThirdPersonCppCharacter;
 class ASoccerOffsideLineActor;
 class ASoccerRestartRadiusActor;
 class ASoccerInstantReplayManager;
+class ACameraActor;
+class ATargetPoint;
+class APawn;
 class USoundBase;
 class UCurveTable;
 class USkeletalMesh;
@@ -1124,6 +1127,11 @@ public:
 
 	virtual void Tick(float DeltaTime) override;
 
+    // SIM1 is selected before Play, never switched during a running match.
+    UFUNCTION(BlueprintPure, Category = "Soccer|Simulation|SIM1")
+    bool IsSimulationModeSIM1() const { return bSimulationModeCapturedSIM1 ? bSimulationModeSelectedSIM1 : bEnableBotMatchSimulationSIM1; }
+
+
 	UFUNCTION(BlueprintPure, Category = "Soccer|Match")
 		ASoccerBall* GetSoccerBall() const;
 
@@ -1899,6 +1907,50 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+    // SIM1: runtime-only replacement before formation assignment and kickoff.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1")
+    bool bEnableBotMatchSimulationSIM1 = false;
+
+    // Empty: reuse an existing same-team field player's Blueprint class.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1")
+    TSubclassOf<ASoccerAICharacter> SimulationFieldPlayerClassSIM1;
+
+    // Empty: reuse session opponent, map opponent, or first available rival.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1")
+    FName SimulationOpponentClubIdSIM1 = NAME_None;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1", meta = (ClampMin = "20.0", ClampMax = "70.0"))
+    float SimulationCameraElevationSIM1 = 35.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1", meta = (ClampMin = "40.0", ClampMax = "90.0"))
+    float SimulationCameraFOVSIM1 = 65.0f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1")
+    bool bSimulationCameraOppositeSideSIM1 = false;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1")
+    bool bSimulationArchiveMatchSIM1 = false;
+
+    bool bSimulationModeCapturedSIM1 = false;
+    bool bSimulationModeSelectedSIM1 = false;
+    bool bSimulationClubsConfiguredSIM1 = false;
+    bool bSimulationStartedSIM1 = false;
+    bool bSimulationStartupFailedSIM1 = false;
+    double SimulationStartupDeadlineSIM1 = 0.0;
+    UPROPERTY(Transient)
+    ACameraActor* SimulationCameraSIM1 = nullptr;
+    UPROPERTY(Transient)
+    ATargetPoint* SimulationHomeSIM1 = nullptr;
+    UPROPERTY(Transient)
+    APawn* SimulationViewerPawnSIM1 = nullptr;
+
+    void InitializeMatchSIM1();
+    void TryStartSimulationSIM1();
+    void FailSimulationSIM1(const TCHAR* Reason);
+    bool ConfigureSimulationClubsSIM1();
+    bool BuildSimulationCameraTransformSIM1(FTransform& OutTransform, float& OutFOV) const;
+    bool LogSimulationRosterSIM1(const TCHAR* Event) const;
+
 	// Ground contacts are resolved centrally so each opposing pair is evaluated
 	// exactly once. Strength supplies force/resistance, WeightKg supplies moderate
 	// momentum/inertia, Balance supplies stability, and the response is swept.

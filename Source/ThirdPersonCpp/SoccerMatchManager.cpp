@@ -61,6 +61,13 @@
 #include "Curves/RealCurve.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/SpectatorPawn.h"
+#include "GameFramework/PawnMovementComponent.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Engine/TargetPoint.h"
+#include "UObject/UnrealType.h"
 #include "Components/CapsuleComponent.h"
 #include "DrawDebugHelpers.h"
 
@@ -874,6 +881,21 @@ void ASoccerMatchManager::BeginPlay()
 {
 	Super::BeginPlay();
 
+    bSimulationModeSelectedSIM1 = bEnableBotMatchSimulationSIM1;
+    bSimulationModeCapturedSIM1 = true;
+    if (IsSimulationModeSIM1())
+    {
+        // A local PlayerController/default pawn may be spawned AFTER level actors
+        // begin play. Do not capture rosters or start a kickoff before conversion.
+        SimulationStartupDeadlineSIM1 = FPlatformTime::Seconds() + 5.0;
+        UE_LOG(LogTemp, Display, TEXT("[SIM1] WAITING for local pawn and roster"));
+        return;
+    }
+    InitializeMatchSIM1();
+}
+
+void ASoccerMatchManager::InitializeMatchSIM1()
+{
 	UE_LOG(
 		LogTemp,
 		Display,
@@ -912,15 +934,335 @@ void ASoccerMatchManager::BeginPlay()
 	EnsureSlotTacticalInstructionsForTeam(ESoccerTeam::PlayerTeam);
 	EnsureSlotTacticalInstructionsForTeam(ESoccerTeam::OpponentTeam);
 
+    if (IsSimulationModeSIM1())
+    {
+        // The usual pre-match club menu calls this same materialization path.
+        // With no valid catalogs, keep the level's defaults and report it.
+        if (bSimulationClubsConfiguredSIM1)
+        {
+            const bool bMaterialized = MaterializeConfiguredMatchTeams();
+            UE_LOG(LogTemp, Display, TEXT("[SIM1] CLUBS materialized=%d"), bMaterialized ? 1 : 0);
+        }
+        else
+        {
+            UE_LOG(LogTemp, Warning, TEXT("[SIM1] CLUBS using map defaults (no valid setup)"));
+        }
+    }
 	InitializeOpponentCoachAI();
 	InitializeMatchClock();
+    if (IsSimulationModeSIM1() && !LogSimulationRosterSIM1(TEXT("READY")))
+    {
+        bSimulationStartedSIM1 = false;
+        FailSimulationSIM1(TEXT("final roster or formation invalid"));
+        return;
+    }
 	StartKickoff(FirstHalfKickoffTeam);
+    if (IsSimulationModeSIM1()) UE_LOG(LogTemp, Display, TEXT("[SIM1] START kickoff"));
+}
+
+
+// SIM1: select a real configured rival without changing the persistent lineup.
+bool ASoccerMatchManager::ConfigureSimulationClubsSIM1()
+{
+    UWorld* World = GetWorld();
+    USoccerGameInstance* GI = World ? Cast<USoccerGameInstance>(World->GetGameInstance()) : nullptr;
+    if (!IsValid(GI)) return false;
+    const FName OwnId = GI->GetDefaultHumanClubId();
+    if (OwnId.IsNone()) return false;
+    auto IsRival = [GI, OwnId](FName Id)
+    {
+        return !Id.IsNone() && Id != OwnId && IsValid(GI->FindSquadCatalogByClubId(Id));
+    };
+    FName RivalId = SimulationOpponentClubIdSIM1;
+    if (RivalId.IsNone())
+    {
+        RivalId = GI->GetSelectedOpponentClubId();
+        if (!IsRival(RivalId)) RivalId = GetClubIdForTeam(ESoccerTeam::OpponentTeam);
+        if (!IsRival(RivalId))
+        {
+            RivalId = NAME_None;
+            for (FName Id : GI->GetAvailableClubIds())
+            {
+                if (IsRival(Id)) { RivalId = Id; break; }
+            }
+        }
+    }
+    if (!IsRival(RivalId) || !GI->ConfigureStandaloneMatch(OwnId, RivalId)) return false;
+    USoccerSquadCatalog* OwnSquad = GI->FindSquadCatalogByClubId(OwnId);
+    USoccerSquadCatalog* RivalSquad = GI->FindSquadCatalogByClubId(RivalId);
+    if (!IsValid(OwnSquad) || !IsValid(RivalSquad)) return false;
+    SetClubProfileForTeam(ESoccerTeam::PlayerTeam, OwnSquad->ClubProfile);
+    SetClubProfileForTeam(ESoccerTeam::OpponentTeam, RivalSquad->ClubProfile);
+    UE_LOG(LogTemp, Display, TEXT("[SIM1] CLUBS %s vs %s"), *OwnId.ToString(), *RivalId.ToString());
+    return true;
+}
+
+bool ASoccerMatchManager::BuildSimulationCameraTransformSIM1(FTransform& OutTransform, float& OutFOV) const
+{
+    if (!IsValid(SoccerField)) return false;
+    // Fit the perspective frustum to the pitch, goals and player height using
+    // the authoritative field transform. FOV is horizontal; constrain aspect
+    // ratio so a narrow window cannot crop the goal lines.
+    const float Elevation = FMath::DegreesToRadians(FMath::Clamp(
+        FMath::IsFinite(SimulationCameraElevationSIM1) ? SimulationCameraElevationSIM1 : 35.0f, 20.0f, 70.0f));
+    OutFOV = FMath::Clamp(FMath::IsFinite(SimulationCameraFOVSIM1) ? SimulationCameraFOVSIM1 : 65.0f, 40.0f, 90.0f);
+    const float Side = bSimulationCameraOppositeSideSIM1 ? -1.0f : 1.0f;
+    const FVector Center = SoccerField->GetPitchCenterWorldLocation();
+    FVector WidthDirection = SoccerField->GetPitchWidthWorldDirection();
+    WidthDirection.Z = 0.0f;
+    WidthDirection = WidthDirection.GetSafeNormal();
+    if (Center.ContainsNaN() || WidthDirection.IsNearlyZero()) return false;
+    const FVector Forward = (-Side * FMath::Cos(Elevation) * WidthDirection -
+        FMath::Sin(Elevation) * FVector::UpVector).GetSafeNormal();
+    const FRotator Rotation = Forward.Rotation();
+    const FRotationMatrix Axes(Rotation);
+    const FVector Right = Axes.GetUnitAxis(EAxis::Y);
+    const FVector Up = Axes.GetUnitAxis(EAxis::Z);
+    const float TanH = 0.90f * FMath::Tan(FMath::DegreesToRadians(OutFOV * 0.5f));
+    const float TanV = TanH / (16.0f / 9.0f);
+    const float HalfLength = SoccerFieldDimensions::HalfPitchLengthCm + SoccerFieldDimensions::GoalDepthCm + 100.0f;
+    const float HalfWidth = SoccerFieldDimensions::HalfPitchWidthCm + 100.0f;
+    float Distance = 1000.0f;
+    float WidthExtent = 0.0f;
+    for (int32 XSign : {-1, 1})
+    for (int32 YSign : {-1, 1})
+    for (float Z : {0.0f, 300.0f})
+    {
+        const FVector Delta = SoccerField->PitchLocalToWorld(FVector(XSign * HalfLength, YSign * HalfWidth, Z)) - Center;
+        if (Delta.ContainsNaN()) return false;
+        const float Along = FVector::DotProduct(Delta, Forward);
+        Distance = FMath::Max(Distance, FMath::Abs(FVector::DotProduct(Delta, Right)) / TanH - Along);
+        Distance = FMath::Max(Distance, FMath::Abs(FVector::DotProduct(Delta, Up)) / TanV - Along);
+        Distance = FMath::Max(Distance, 100.0f - Along);
+        WidthExtent = FMath::Max(WidthExtent, FMath::Abs(FVector::DotProduct(Delta, WidthDirection)));
+    }
+    // Stay outside the touchline even at very steep camera angles.
+    Distance = FMath::Max(Distance, (WidthExtent + 500.0f) / FMath::Cos(Elevation));
+    Distance *= 1.05f;
+    const FVector Location = Center - Forward * Distance;
+    if (!FMath::IsFinite(Distance) || Location.ContainsNaN()) return false;
+    OutTransform = FTransform(Rotation, Location);
+    return true;
+}
+
+void ASoccerMatchManager::FailSimulationSIM1(const TCHAR* Reason)
+{
+    bSimulationStartupFailedSIM1 = true;
+    bMatchAborted5M = true;
+    bSessionPaused5M = true;
+    UE_LOG(LogTemp, Error, TEXT("[SIM1] FAILED %s; stop PIE and check setup"), Reason);
+    if (GEngine)
+        GEngine->AddOnScreenDebugMessage(-1, 15.0f, FColor::Red,
+            FString::Printf(TEXT("SIM1: %s"), Reason));
+}
+
+bool ASoccerMatchManager::LogSimulationRosterSIM1(const TCHAR* Event) const
+{
+    UWorld* World = GetWorld();
+    if (!World) return false;
+    int32 Bots[2] = {0, 0}, Keepers[2] = {0, 0}, Humans[2] = {0, 0}, Controlled[2] = {0, 0};
+    for (TActorIterator<ASoccerCharacterBase> It(World); It; ++It)
+    {
+        const ASoccerCharacterBase* Character = *It;
+        if (!IsValid(Character) || Character->ActorHasTag(FName(TEXT("SubstitutionPresentation")))) continue;
+        const int32 Index = Character->GetTeam() == ESoccerTeam::PlayerTeam ? 0 : 1;
+        if (Cast<AThirdPersonCppCharacter>(Character)) ++Humans[Index];
+        if (Cast<ASoccerAICharacter>(Character))
+        {
+            ++Bots[Index];
+            if (Character->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper) ++Keepers[Index];
+            if (Cast<ASoccerAIController>(Character->GetController())) ++Controlled[Index];
+        }
+    }
+    bool bValid = true;
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        const ESoccerTeam Team = Index == 0 ? ESoccerTeam::PlayerTeam : ESoccerTeam::OpponentTeam;
+        const auto& Assignments = GetFormationAssignmentsForTeamInternal(Team);
+        const auto& Definition = SoccerFormationLibrary::GetDefinition(GetFormationSystemForTeam(Team));
+        TSet<FName> Seen;
+        bool bAssignmentsValid = SoccerFormationLibrary::IsValidSevenASideDefinition(Definition) && Assignments.Num() == 7;
+        for (const auto& Entry : Assignments)
+        {
+            const FSoccerFormationSlot* Slot = FindFormationSlotById(Definition, Entry.Value);
+            if (!IsValid(Entry.Key) || !Cast<ASoccerAICharacter>(Entry.Key) || Entry.Key->GetTeam() != Team ||
+                !Slot || Seen.Contains(Entry.Value) ||
+                (Entry.Key->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper) != (Slot->PlayerRole == ESoccerPlayerRole::Goalkeeper))
+            { bAssignmentsValid = false; break; }
+            Seen.Add(Entry.Value);
+        }
+        UE_LOG(LogTemp, Display, TEXT("[SIM1] %s team=%d bots=%d human=%d"), Event, Index, Bots[Index], Humans[Index]);
+        UE_LOG(LogTemp, Display, TEXT("[SIM1] ROSTER team=%d gk=%d ai=%d"), Index, Keepers[Index], Controlled[Index]);
+        UE_LOG(LogTemp, Display, TEXT("[SIM1] ASSIGN team=%d slots=%d ok=%d"), Index, Assignments.Num(), bAssignmentsValid ? 1 : 0);
+        bValid = bValid && Bots[Index] == 7 && Humans[Index] == 0 && Keepers[Index] == 1 && Controlled[Index] == 7 && bAssignmentsValid;
+    }
+    return bValid;
+}
+
+void ASoccerMatchManager::TryStartSimulationSIM1()
+{
+    UWorld* World = GetWorld();
+    if (!World || !HasAuthority()) { FailSimulationSIM1(TEXT("local authority required")); return; }
+    auto WaitFor = [this](const TCHAR* Reason)
+    {
+        if (FPlatformTime::Seconds() >= SimulationStartupDeadlineSIM1) FailSimulationSIM1(Reason);
+    };
+    APlayerController* PC = UGameplayStatics::GetPlayerController(World, 0);
+    AThirdPersonCppCharacter* Human = PC ? Cast<AThirdPersonCppCharacter>(PC->GetPawn()) : nullptr;
+    if (!IsValid(PC) || !IsValid(Human) || !Human->HasActorBegunPlay())
+    { WaitFor(TEXT("local human pawn not ready")); return; }
+    FindSoccerBall();
+    FindSoccerField();
+    if (!IsValid(SoccerBall) || !IsValid(SoccerField))
+    { WaitFor(TEXT("ball or field not ready")); return; }
+    if (!bEnableMatchClock) { FailSimulationSIM1(TEXT("enable match clock")); return; }
+    if (Human->GetTeam() != ESoccerTeam::PlayerTeam || Human->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper)
+    { FailSimulationSIM1(TEXT("expected PlayerTeam field human")); return; }
+
+    int32 Bots[2] = {0, 0}, Keepers[2] = {0, 0}, HumanCount = 0;
+    ASoccerAICharacter* TemplateBot = nullptr;
+    for (TActorIterator<ASoccerCharacterBase> It(World); It; ++It)
+    {
+        ASoccerCharacterBase* Character = *It;
+        if (!IsValid(Character) || Character->ActorHasTag(FName(TEXT("SubstitutionPresentation")))) continue;
+        if (!Character->HasActorBegunPlay()) { WaitFor(TEXT("roster not ready")); return; }
+        if (Cast<AThirdPersonCppCharacter>(Character)) { ++HumanCount; continue; }
+        ASoccerAICharacter* AIPlayer = Cast<ASoccerAICharacter>(Character);
+        if (!IsValid(AIPlayer)) { FailSimulationSIM1(TEXT("unknown soccer pawn type")); return; }
+        if (!Cast<ASoccerAIController>(AIPlayer->GetController()))
+        { WaitFor(TEXT("existing bot has no soccer AI controller")); return; }
+        const int32 Index = AIPlayer->GetTeam() == ESoccerTeam::PlayerTeam ? 0 : 1;
+        ++Bots[Index];
+        if (AIPlayer->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper) ++Keepers[Index];
+        else if (Index == 0 && (!TemplateBot ||
+            (TemplateBot->GetPlayerRole() != Human->GetPlayerRole() && AIPlayer->GetPlayerRole() == Human->GetPlayerRole())))
+            TemplateBot = AIPlayer;
+    }
+    if (HumanCount != 1 || Bots[0] != 6 || Bots[1] != 7 || Keepers[0] != 1 || Keepers[1] != 1)
+    { WaitFor(TEXT("expected 1 human + 6/7 bots, one GK per team")); return; }
+
+    UClass* BotClass = SimulationFieldPlayerClassSIM1.Get();
+    if (!BotClass && IsValid(TemplateBot)) BotClass = TemplateBot->GetClass();
+    if (!BotClass || BotClass->HasAnyClassFlags(CLASS_Abstract))
+    { FailSimulationSIM1(TEXT("select Simulation Field Player Class")); return; }
+    const ASoccerAICharacter* Defaults = Cast<ASoccerAICharacter>(BotClass->GetDefaultObject());
+    if (!IsValid(Defaults) || Defaults->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper ||
+        Defaults->AutoPossessPlayer != EAutoReceiveInput::Disabled)
+    { FailSimulationSIM1(TEXT("invalid field bot Blueprint")); return; }
+    // The existing private HomePositionActor is an editable, reflected AActor
+    // property. Resolve that exact typed field once; never write by offset.
+    // The base class already grants MatchManager access to Team and PlayerRole.
+    FObjectProperty* HomeProperty = FindFProperty<FObjectProperty>(BotClass, FName(TEXT("HomePositionActor")));
+    if (!HomeProperty || HomeProperty->PropertyClass != AActor::StaticClass())
+    { FailSimulationSIM1(TEXT("AI HomePositionActor property unavailable")); return; }
+    FTransform CameraTransform;
+    float FOV = 65.0f;
+    if (!BuildSimulationCameraTransformSIM1(CameraTransform, FOV))
+    { FailSimulationSIM1(TEXT("camera geometry invalid")); return; }
+
+    bSimulationClubsConfiguredSIM1 = ConfigureSimulationClubsSIM1();
+    if (!bSimulationClubsConfiguredSIM1 && !SimulationOpponentClubIdSIM1.IsNone())
+    { FailSimulationSIM1(TEXT("configured opponent club unavailable")); return; }
+
+    FActorSpawnParameters Params;
+    Params.Owner = this;
+    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    const FTransform HumanTransform = Human->GetActorTransform();
+    ATargetPoint* Home = World->SpawnActor<ATargetPoint>(HumanTransform.GetLocation(), HumanTransform.Rotator(), Params);
+    ACameraActor* Camera = World->SpawnActor<ACameraActor>(CameraTransform.GetLocation(), CameraTransform.Rotator(), Params);
+    // A non-soccer spectator keeps the PlayerController possessed. It is
+    // invisible, collision-free and immobile; the external camera is the view.
+    ASpectatorPawn* Viewer = World->SpawnActor<ASpectatorPawn>(CameraTransform.GetLocation(), CameraTransform.Rotator(), Params);
+    ASoccerAICharacter* Replacement = nullptr;
+    const bool bHumanCollision = Human->GetActorEnableCollision();
+    auto Rollback = [&]()
+    {
+        if (IsValid(Replacement))
+        {
+            AController* ReplacementController = Replacement->GetController();
+            if (IsValid(ReplacementController) && ReplacementController != PC)
+            { ReplacementController->UnPossess(); ReplacementController->Destroy(); }
+            Replacement->Destroy();
+        }
+        if (IsValid(Human))
+        {
+            Human->SetActorEnableCollision(bHumanCollision);
+            if (PC->GetPawn() != Human) PC->Possess(Human);
+            PC->SetViewTarget(Human);
+        }
+        if (IsValid(Viewer)) Viewer->Destroy();
+        if (IsValid(Camera)) Camera->Destroy();
+        if (IsValid(Home)) Home->Destroy();
+    };
+    if (!IsValid(Home) || !IsValid(Camera) || !IsValid(Viewer) || !Camera->GetCameraComponent())
+    { Rollback(); FailSimulationSIM1(TEXT("camera/viewer/home spawn failed")); return; }
+    Camera->GetCameraComponent()->SetFieldOfView(FOV);
+    Camera->GetCameraComponent()->AspectRatio = 16.0f / 9.0f;
+    Camera->GetCameraComponent()->bConstrainAspectRatio = true;
+    Human->SetActorEnableCollision(false);
+    Replacement = World->SpawnActorDeferred<ASoccerAICharacter>(BotClass, HumanTransform, this, nullptr,
+        ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+    if (!IsValid(Replacement)) { Rollback(); FailSimulationSIM1(TEXT("bot spawn failed")); return; }
+    Replacement->Team = Human->GetTeam();
+    Replacement->PlayerRole = Human->GetPlayerRole();
+    HomeProperty->SetObjectPropertyValue_InContainer(Replacement, Home);
+    UGameplayStatics::FinishSpawningActor(Replacement, HumanTransform);
+    if (!IsValid(Replacement) || Replacement->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper)
+    { Rollback(); FailSimulationSIM1(TEXT("bot construction failed")); return; }
+    Replacement->SetTeamForTraining(Human->GetTeam());
+    Replacement->PlayerRole = Human->GetPlayerRole();
+    HomeProperty->SetObjectPropertyValue_InContainer(Replacement, Home);
+    if (Human->HasPlayerProfile()) Replacement->SetPlayerProfileForMatch(Human->GetPlayerProfile());
+    if (!Replacement->GetController()) Replacement->SpawnDefaultController();
+    if (!Cast<ASoccerAIController>(Replacement->GetController()) || Replacement->GetHomePositionActor() != Home)
+    { Rollback(); FailSimulationSIM1(TEXT("bot controller or home assignment failed")); return; }
+
+    // Commit only once the replacement is a usable soccer bot and the viewer
+    // can be possessed. Destroy is runtime-only (PIE never edits the level).
+    PC->Possess(Viewer);
+    if (PC->GetPawn() != Viewer)
+    { Rollback(); FailSimulationSIM1(TEXT("viewer possession failed")); return; }
+    Viewer->SetActorEnableCollision(false);
+    Viewer->SetActorHiddenInGame(true);
+    if (UPawnMovementComponent* ViewerMovement = Viewer->GetMovementComponent())
+    {
+        ViewerMovement->StopMovementImmediately();
+        ViewerMovement->Deactivate();
+        ViewerMovement->SetComponentTickEnabled(false);
+    }
+    if (!Human->Destroy())
+    { Rollback(); FailSimulationSIM1(TEXT("could not remove human pawn")); return; }
+    PC->SetViewTarget(Camera);
+    PC->bShowMouseCursor = false;
+    PC->SetInputMode(FInputModeGameOnly());
+    SimulationCameraSIM1 = Camera;
+    SimulationHomeSIM1 = Home;
+    SimulationViewerPawnSIM1 = Viewer;
+    // A replay actor can also be manually placed in a level. Disable any
+    // existing recorder, so its independent tick/input cannot change the view.
+    for (TActorIterator<ASoccerInstantReplayManager> It(World); It; ++It)
+    {
+        ASoccerInstantReplayManager* Recorder = *It;
+        if (!IsValid(Recorder)) continue;
+        Recorder->SetRecordingEnabled(false);
+        Recorder->DisableInput(PC);
+        Recorder->SetActorTickEnabled(false);
+    }
+    UE_LOG(LogTemp, Display, TEXT("[SIM1] BOT %s role=%d"), *Replacement->GetName(), static_cast<int32>(Replacement->GetPlayerRole()));
+    UE_LOG(LogTemp, Display, TEXT("[SIM1] CAMERA fov=%.1f"), FOV);
+    bSimulationStartedSIM1 = true;
+    InitializeMatchSIM1();
 }
 
 void ASoccerMatchManager::EndPlay(
 	const EEndPlayReason::Type EndPlayReason
 )
 {
+    if (IsSimulationModeSIM1() && !bSimulationStartedSIM1)
+    {
+        Super::EndPlay(EndPlayReason);
+        return;
+    }
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("END_PLAY"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("END_PLAY"), true);
     FlushCollectiveShapeDiagnosticsIC71(TEXT("END_PLAY"), true);
@@ -958,6 +1300,12 @@ void ASoccerMatchManager::EndPlay(
 void ASoccerMatchManager::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
+    if (IsSimulationModeSIM1() && !bSimulationStartedSIM1)
+    {
+        if (!bSimulationStartupFailedSIM1) TryStartSimulationSIM1();
+        // Even on successful startup, the normal Tick starts on the next frame.
+        return;
+    }
     ObserveReorganizationFollowIC6331();
     // 5M: the controller intentionally freezes gameplay during session pause/abort.
     // Do NOT change the existing referee/formation pauses.
@@ -2846,7 +3194,7 @@ void ASoccerMatchManager::UpdateMatchClock(float DeltaTime)
 		if (
 			bMinimumHalfTimeElapsed &&
 			(bTransitionComplete || bTransitionTimedOut) &&
-			(!bRequireHalfTimeContinue5F || bHalfTimeContinueRequested5F)
+			(IsSimulationModeSIM1() || !bRequireHalfTimeContinue5F || bHalfTimeContinueRequested5F)
 		)
 		{
 			CompleteHalfTime();
@@ -3069,6 +3417,7 @@ void ASoccerMatchManager::BeginHalfTime()
 	HalfTimeElapsedSeconds = 0.0f;
 	bCurrentHalfClockStarted = false;
     CurrentMatchPeriod = ESoccerMatchPeriod::HalfTime;
+    if (IsSimulationModeSIM1()) LogSimulationRosterSIM1(TEXT("HALF_TIME"));
     AppendMatchTimeline5I(TEXT("ENTRETIEMPO"), TEXT("FINAL DEL PRIMER TIEMPO"));
     PublishMatchAnnouncement(TEXT("ENTRETIEMPO"), TEXT("FINAL DEL PRIMER TIEMPO"),
         FLinearColor(0.98f, 0.80f, 0.28f, 1.0f), 4.0f);
@@ -3146,6 +3495,11 @@ void ASoccerMatchManager::BeginFullTime()
 		CurrentHalfElapsedSeconds;
 	bCurrentHalfClockStarted = false;
     CurrentMatchPeriod = ESoccerMatchPeriod::FullTime;
+    if (IsSimulationModeSIM1())
+    {
+        LogSimulationRosterSIM1(TEXT("FULL_TIME"));
+        UE_LOG(LogTemp, Display, TEXT("[SIM1] RESULT %d-%d t=%.2f"), PlayerTeamScore, OpponentTeamScore, TotalMatchElapsedSeconds);
+    }
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("FULL_TIME"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("FULL_TIME"), true);
     FlushCollectiveShapeDiagnosticsIC71(TEXT("FULL_TIME"), true);
@@ -3163,7 +3517,8 @@ void ASoccerMatchManager::BeginFullTime()
 
     // Save once at the genuine full-time transition, after appending the
     // final event. Never save on opening/closing the summary widget.
-    if (!bFinalMatchArchived5L && !bMatchAborted5M)
+    if (!bFinalMatchArchived5L && !bMatchAborted5M &&
+        (!IsSimulationModeSIM1() || bSimulationArchiveMatchSIM1))
     {
         FSoccerFinalMatchReport5K FinalReport5L;
         if (BuildFinalMatchReport5K(FinalReport5L))
@@ -3408,6 +3763,7 @@ float ASoccerMatchManager::GetHalfTimeRemainingSeconds() const
 
 bool ASoccerMatchManager::IsMatchPeriodGameplayActive() const
 {
+    if (IsSimulationModeSIM1() && !bSimulationStartedSIM1) return false;
 	return
 		CurrentMatchPeriod == ESoccerMatchPeriod::FirstHalf ||
 		CurrentMatchPeriod == ESoccerMatchPeriod::SecondHalf;
@@ -5163,7 +5519,7 @@ void ASoccerMatchManager::SetClubProfileForTeam(
 
 bool ASoccerMatchManager::ShouldShowClubSelectionAtMatchStart() const
 {
-	return bShowClubSelectionAtMatchStart;
+	return !IsSimulationModeSIM1() && bShowClubSelectionAtMatchStart;
 }
 
 FSoccerCoachMatchPlan ASoccerMatchManager::GetOpponentTeamCoachPlan() const
@@ -17320,7 +17676,7 @@ void ASoccerMatchManager::InitializeInstantReplayRecorder()
 	InstantReplayManager = nullptr;
 	bOwnsInstantReplayManager = false;
 
-	if (!bEnableInstantReplayRecording)
+	if (IsSimulationModeSIM1() || !bEnableInstantReplayRecording)
 	{
 		return;
 	}
@@ -17435,6 +17791,7 @@ void ASoccerMatchManager::ShutdownInstantReplayRecorder()
 
 void ASoccerMatchManager::TryStartGoalInstantReplay(ESoccerTeam ScoringTeam)
 {
+    if (IsSimulationModeSIM1()) return;
     if (
         !bEnableInstantReplayAfterGoal ||
         !IsValid(InstantReplayManager)
@@ -25878,7 +26235,7 @@ bool ASoccerMatchManager::ApplyPersistentDirectorTechnicalSetupToPlayerTeam(
 
 bool ASoccerMatchManager::ShouldShowFormationMenuAtMatchStart() const
 {
-	return bShowFormationMenuAtMatchStart;
+	return !IsSimulationModeSIM1() && bShowFormationMenuAtMatchStart;
 }
 
 bool ASoccerMatchManager::ShouldPauseGameWhileFormationMenuOpen() const
