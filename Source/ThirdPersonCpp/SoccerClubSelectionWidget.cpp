@@ -117,6 +117,15 @@ bool USoccerClubSelectionWidget::HasSelectableOpponent() const
 
 void USoccerClubSelectionWidget::ActivateMenu(bool bPauseGame)
 {
+    if (IsValid(ConfirmButton))
+    {
+        if (USizeBox* ContentSize = Cast<USizeBox>(ConfirmButton->GetContent()))
+        {
+            if (UTextBlock* ConfirmLabel = Cast<UTextBlock>(ContentSize->GetContent()))
+                ConfirmLabel->SetText(FText::FromString(IsValid(MatchManager) && MatchManager->IsSimulationChoosingOpponentSIM11()
+                    ? TEXT("CONFIGURAR PARTIDO") : TEXT("JUGAR PARTIDO")));
+        }
+    }
     APlayerController* PlayerController = GetOwningPlayer();
     if (PlayerController == nullptr)
     {
@@ -576,9 +585,17 @@ void USoccerClubSelectionWidget::HandleConfirmClicked()
         IsValid(OpponentSquad) ? OpponentSquad->ClubProfile : nullptr
     );
 
-	MatchManager->MaterializeConfiguredMatchTeams();
-
+    const bool bConfirmSimulationSIM11 = IsInViewport() && MatchManager->IsSimulationChoosingOpponentSIM11();
+    const bool bMaterialized = MatchManager->MaterializeConfiguredMatchTeams();
+    if (bConfirmSimulationSIM11 && !bMaterialized)
+    {
+        // Keep the paused selector open. Do not start with an invalid rival.
+        UE_LOG(LogTemp, Error, TEXT("[SIM1.1] CLUB materialization failed; choose another rival or stop PIE"));
+        return;
+    }
     CloseMenu();
+    if (bConfirmSimulationSIM11 && IsValid(MatchManager))
+        MatchManager->NotifySimulationClubConfirmedSIM11();
     OnSelectionConfirmed.Broadcast();
 }
 

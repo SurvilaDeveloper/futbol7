@@ -1,6 +1,7 @@
 //SoccerMatchManager.cpp
 
 #include "SoccerMatchManager.h"
+#include "GameHUD.h"
 #include "SoccerPassShared.h"
 #include "SoccerGoalkeeperPositioningShared6AA.h"
 #include "SoccerMatchHistory5L.h"
@@ -882,6 +883,7 @@ void ASoccerMatchManager::BeginPlay()
 	Super::BeginPlay();
 
     bSimulationModeSelectedSIM1 = bEnableBotMatchSimulationSIM1;
+    bSimulationShowPreMatchMenusSelectedSIM11 = bShowPreMatchMenusSIM1;
     bSimulationModeCapturedSIM1 = true;
     if (IsSimulationModeSIM1())
     {
@@ -936,6 +938,15 @@ void ASoccerMatchManager::InitializeMatchSIM1()
 
     if (IsSimulationModeSIM1())
     {
+        // In interactive mode the existing club widget materializes the chosen
+        // rival. Do not start a kickoff, a clock, or a second roster build.
+        if (bSimulationShowPreMatchMenusSelectedSIM11)
+        {
+            SimulationPreMatchStageSIM11 = ESimulationPreMatchStageSIM11::OpenClub;
+            SimulationStartupDeadlineSIM1 = FPlatformTime::Seconds() + 5.0;
+            UE_LOG(LogTemp, Display, TEXT("[SIM1.1] PREMATCH menus=1 clock=0"));
+            return;
+        }
         // The usual pre-match club menu calls this same materialization path.
         // With no valid catalogs, keep the level's defaults and report it.
         if (bSimulationClubsConfiguredSIM1)
@@ -947,17 +958,193 @@ void ASoccerMatchManager::InitializeMatchSIM1()
         {
             UE_LOG(LogTemp, Warning, TEXT("[SIM1] CLUBS using map defaults (no valid setup)"));
         }
+        CompleteSimulationStartupSIM11();
+        return;
     }
 	InitializeOpponentCoachAI();
 	InitializeMatchClock();
-    if (IsSimulationModeSIM1() && !LogSimulationRosterSIM1(TEXT("READY")))
+	StartKickoff(FirstHalfKickoffTeam);
+}
+
+bool ASoccerMatchManager::IsSimulationChoosingOpponentSIM11() const
+{
+    return IsSimulationModeSIM1() && !bSimulationStartedSIM1 && !bSimulationStartupFailedSIM1 &&
+        SimulationPreMatchStageSIM11 == ESimulationPreMatchStageSIM11::AwaitClub;
+}
+
+bool ASoccerMatchManager::IsSimulationChoosingFormationSIM11() const
+{
+    return IsSimulationModeSIM1() && !bSimulationStartedSIM1 && !bSimulationStartupFailedSIM1 &&
+        SimulationPreMatchStageSIM11 == ESimulationPreMatchStageSIM11::AwaitFormation;
+}
+
+void ASoccerMatchManager::NotifySimulationClubConfirmedSIM11()
+{
+    if (!IsSimulationChoosingOpponentSIM11()) return;
+    bSimulationClubsConfiguredSIM1 = true;
+    SimulationPreMatchStageSIM11 = ESimulationPreMatchStageSIM11::OpenFormation;
+    UE_LOG(LogTemp, Display, TEXT("[SIM1.1] CLUB confirmed=%s"),
+        *GetClubIdForTeam(ESoccerTeam::OpponentTeam).ToString());
+}
+
+void ASoccerMatchManager::NotifySimulationFormationConfirmedSIM11()
+{
+    if (!IsSimulationChoosingFormationSIM11()) return;
+    SimulationPreMatchStageSIM11 = ESimulationPreMatchStageSIM11::Confirmed;
+    UE_LOG(LogTemp, Display, TEXT("[SIM1.1] FORMATION confirmed clock=%.2f"), TotalMatchElapsedSeconds);
+}
+
+void ASoccerMatchManager::ProcessSimulationPreMatchSIM11()
+{
+    // The manager owns the sequence, not the HUD's normal BeginPlay timer.
+    // No timeout is imposed on a coach who is still editing a visible menu.
+    using EStage = ESimulationPreMatchStageSIM11;
+    UWorld* World = GetWorld();
+    APlayerController* PC = World ? UGameplayStatics::GetPlayerController(World, 0) : nullptr;
+    AGameHUD* HUD = IsValid(PC) ? Cast<AGameHUD>(PC->GetHUD()) : nullptr;
+    if (!IsValid(HUD))
     {
-        bSimulationStartedSIM1 = false;
+        if (SimulationPreMatchStageSIM11 != EStage::OpenClub ||
+            FPlatformTime::Seconds() >= SimulationStartupDeadlineSIM1)
+            FailSimulationSIM1(TEXT("SIM1.1 GameHUD unavailable"));
+        return;
+    }
+    if (PC->GetPawn() != SimulationViewerPawnSIM1 || !IsValid(SimulationCameraSIM1))
+    {
+        FailSimulationSIM1(TEXT("SIM1.1 spectator unavailable"));
+        return;
+    }
+    switch (SimulationPreMatchStageSIM11)
+    {
+    case EStage::OpenClub:
+        if (UGameplayStatics::IsGamePaused(World)) return;
+        SimulationPreMatchStageSIM11 = EStage::AwaitClub;
+        HUD->ShowClubSelectionMenu();
+        if (!HUD->IsClubSelectionMenuVisible() || !UGameplayStatics::IsGamePaused(World))
+            FailSimulationSIM1(TEXT("SIM1.1 club menu unavailable or not paused"));
+        else
+            UE_LOG(LogTemp, Display, TEXT("[SIM1.1] MENU club waiting"));
+        return;
+    case EStage::AwaitClub:
+        if (!HUD->IsClubSelectionMenuVisible() || !UGameplayStatics::IsGamePaused(World))
+            FailSimulationSIM1(TEXT("SIM1.1 club menu closed/unpaused without confirmation"));
+        return;
+    case EStage::OpenFormation:
+        if (HUD->IsClubSelectionMenuVisible() || UGameplayStatics::IsGamePaused(World)) return;
+        SimulationPreMatchStageSIM11 = EStage::AwaitFormation;
+        HUD->ShowFormationMenu();
+        if (!HUD->IsFormationMenuVisible() || !UGameplayStatics::IsGamePaused(World))
+            FailSimulationSIM1(TEXT("SIM1.1 formation menu unavailable or not paused"));
+        else
+            UE_LOG(LogTemp, Display, TEXT("[SIM1.1] MENU formation waiting"));
+        return;
+    case EStage::AwaitFormation:
+        if (!HUD->IsFormationMenuVisible() || !UGameplayStatics::IsGamePaused(World))
+            FailSimulationSIM1(TEXT("SIM1.1 formation menu closed/unpaused without confirmation"));
+        return;
+    case EStage::Confirmed:
+        if (HUD->IsClubSelectionMenuVisible() || HUD->IsFormationMenuVisible() ||
+            UGameplayStatics::IsGamePaused(World)) return;
+        CompleteSimulationStartupSIM11();
+        return;
+    default:
+        FailSimulationSIM1(TEXT("SIM1.1 invalid prematch stage"));
+        return;
+    }
+}
+
+void ASoccerMatchManager::CompleteSimulationStartupSIM11()
+{
+    if (!IsSimulationModeSIM1() || bSimulationStartedSIM1 || bSimulationStartupFailedSIM1) return;
+    if (bSimulationShowPreMatchMenusSelectedSIM11 &&
+        SimulationPreMatchStageSIM11 != ESimulationPreMatchStageSIM11::Confirmed) return;
+    UWorld* World = GetWorld();
+    APlayerController* PC = World ? UGameplayStatics::GetPlayerController(World, 0) : nullptr;
+    if (!IsValid(PC) || PC->GetPawn() != SimulationViewerPawnSIM1 || !IsValid(SimulationCameraSIM1))
+    {
+        FailSimulationSIM1(TEXT("SIM1.1 final spectator invalid"));
+        return;
+    }
+    // Use exactly the finalized roster/plan, without reloading the saved setup
+    // after the menus. The normal menu already applied its lineup on close.
+    ClearLiveTacticalShapeTransitionForTeam(ESoccerTeam::PlayerTeam);
+    ClearLiveTacticalShapeTransitionForTeam(ESoccerTeam::OpponentTeam);
+    InitializeOpponentCoachAI();
+    InitializeMatchClock();
+    if (!LogSimulationRosterSIM1(TEXT("READY")))
+    {
         FailSimulationSIM1(TEXT("final roster or formation invalid"));
         return;
     }
-	StartKickoff(FirstHalfKickoffTeam);
-    if (IsSimulationModeSIM1()) UE_LOG(LogTemp, Display, TEXT("[SIM1] START kickoff"));
+    CaptureSimulationConfigSIM11();
+    SimulationPreMatchStageSIM11 = ESimulationPreMatchStageSIM11::None;
+    PC->SetViewTarget(SimulationCameraSIM1);
+    PC->bShowMouseCursor = false;
+    PC->SetInputMode(FInputModeGameOnly());
+    bSimulationStartedSIM1 = true;
+    StartKickoff(FirstHalfKickoffTeam);
+    UE_LOG(LogTemp, Display, TEXT("[SIM1] START kickoff"));
+}
+
+void ASoccerMatchManager::CaptureSimulationConfigSIM11()
+{
+    InitialSimulationConfigSIM11 = FSoccerSimulationMatchConfigSIM11();
+    auto CaptureTeam = [this](ESoccerTeam Team, FSoccerSimulationTeamConfigSIM11& Config)
+    {
+        const int32 Index = static_cast<int32>(Team);
+        Config.ClubId = GetClubIdForTeam(Team);
+        Config.FormationSystem = GetFormationSystemForTeam(Team);
+        Config.TacticalPlan = GetTacticalPlanForTeam(Team);
+        Config.SlotInstructions = GetSlotTacticalInstructionsForTeam(Team);
+        const FSoccerMatchSquadState& Squad = GetMatchSquadStateRef(Team);
+        Config.BenchPlayerIds = Squad.AvailableBenchPlayerIds;
+        Config.bSquadInitialized = Squad.bInitialized;
+        Config.MaximumSubstitutions = Squad.MaximumSubstitutions;
+        const FSoccerFormationDefinition Definition = GetFormationDefinitionForTeam(Team);
+        for (const FSoccerFormationSlot& Slot : Definition.Slots)
+        {
+            const ASoccerCharacterBase* Character = GetFormationSlotAssignedCharacter(Team, Slot.SlotId);
+            const FName PlayerId = IsValid(Character) ? Character->GetPlayerProfileId() : NAME_None;
+            Config.StartingLineupBySlot.Add(Slot.SlotId, PlayerId);
+            if (PlayerId.IsNone()) ++Config.UnknownProfileSlots;
+            UE_LOG(LogTemp, Display, TEXT("[SIM1.1] SLOT t=%d %s=%s"), Index,
+                *Slot.SlotId.ToString(), *PlayerId.ToString());
+        }
+        const FSoccerTeamTacticalPlan& Plan = Config.TacticalPlan;
+        UE_LOG(LogTemp, Display, TEXT("[SIM1.1] TEAM t=%d club=%s form=%d"), Index,
+            *Config.ClubId.ToString(), static_cast<int32>(Config.FormationSystem));
+        UE_LOG(LogTemp, Display, TEXT("[SIM1.1] PLAN t=%d atk=%d def=%d"), Index,
+            static_cast<int32>(Plan.AttackingTransition), static_cast<int32>(Plan.DefensiveTransition));
+        UE_LOG(LogTemp, Display, TEXT("[SIM1.1] ATK t=%d build=%d ch=%d w=%d tempo=%d"), Index,
+            static_cast<int32>(Plan.BuildUpStyle), static_cast<int32>(Plan.AttackChannel),
+            static_cast<int32>(Plan.AttackingWidth), static_cast<int32>(Plan.AttackingTempo));
+        UE_LOG(LogTemp, Display, TEXT("[SIM1.1] DEF t=%d block=%d press=%d mark=%d"), Index,
+            static_cast<int32>(Plan.DefensiveBlock), static_cast<int32>(Plan.PressingIntensity),
+            static_cast<int32>(Plan.MarkingStyle));
+        UE_LOG(LogTemp, Display, TEXT("[SIM1.1] LINEUP t=%d profiles=%d bench=%d missing=%d"), Index,
+            Config.StartingLineupBySlot.Num() - Config.UnknownProfileSlots,
+            Config.BenchPlayerIds.Num(), Config.UnknownProfileSlots);
+    };
+    CaptureTeam(ESoccerTeam::PlayerTeam, InitialSimulationConfigSIM11.PlayerTeam);
+    CaptureTeam(ESoccerTeam::OpponentTeam, InitialSimulationConfigSIM11.OpponentTeam);
+    InitialSimulationConfigSIM11.FirstKickoffTeam = FirstHalfKickoffTeam;
+    InitialSimulationConfigSIM11.HalfDurationSeconds = FMath::Max(1.0f, HalfDurationSeconds);
+    InitialSimulationConfigSIM11.bOpponentCoachAdaptive = bEnableOpponentCoachAI;
+    InitialSimulationConfigSIM11.bOpponentCoachControlsFormation = bEnableOpponentCoachAI && bOpponentCoachControlsFormation;
+    InitialSimulationConfigSIM11.bOpponentCoachControlsCollectiveTactics = bEnableOpponentCoachAI && bOpponentCoachControlsCollectiveTactics;
+    InitialSimulationConfigSIM11.bOpponentCoachControlsIndividualInstructions = bEnableOpponentCoachAI && bOpponentCoachControlsIndividualInstructions;
+    InitialSimulationConfigSIM11.bOpponentCoachAutomaticSubstitutions =
+        bEnableOpponentCoachAI && bEnableOpponentCoachAutomaticSubstitutions;
+    InitialSimulationConfigSIM11.bPreMatchMenus = bSimulationShowPreMatchMenusSelectedSIM11;
+    bSimulationConfigCapturedSIM11 = true;
+    UE_LOG(LogTemp, Display, TEXT("[SIM1.1] CFG menus=%d half=%.1f coach=%d subs=%d"),
+        bSimulationShowPreMatchMenusSelectedSIM11 ? 1 : 0, InitialSimulationConfigSIM11.HalfDurationSeconds,
+        InitialSimulationConfigSIM11.bOpponentCoachAdaptive ? 1 : 0,
+        InitialSimulationConfigSIM11.bOpponentCoachAutomaticSubstitutions ? 1 : 0);
+    UE_LOG(LogTemp, Display, TEXT("[SIM1.1] COACH form=%d tactics=%d individual=%d"),
+        InitialSimulationConfigSIM11.bOpponentCoachControlsFormation ? 1 : 0,
+        InitialSimulationConfigSIM11.bOpponentCoachControlsCollectiveTactics ? 1 : 0,
+        InitialSimulationConfigSIM11.bOpponentCoachControlsIndividualInstructions ? 1 : 0);
 }
 
 
@@ -1000,9 +1187,6 @@ bool ASoccerMatchManager::ConfigureSimulationClubsSIM1()
 bool ASoccerMatchManager::BuildSimulationCameraTransformSIM1(FTransform& OutTransform, float& OutFOV) const
 {
     if (!IsValid(SoccerField)) return false;
-    // Fit the perspective frustum to the pitch, goals and player height using
-    // the authoritative field transform. FOV is horizontal; constrain aspect
-    // ratio so a narrow window cannot crop the goal lines.
     const float Elevation = FMath::DegreesToRadians(FMath::Clamp(
         FMath::IsFinite(SimulationCameraElevationSIM1) ? SimulationCameraElevationSIM1 : 35.0f, 20.0f, 70.0f));
     OutFOV = FMath::Clamp(FMath::IsFinite(SimulationCameraFOVSIM1) ? SimulationCameraFOVSIM1 : 65.0f, 40.0f, 90.0f);
@@ -1012,36 +1196,97 @@ bool ASoccerMatchManager::BuildSimulationCameraTransformSIM1(FTransform& OutTran
     WidthDirection.Z = 0.0f;
     WidthDirection = WidthDirection.GetSafeNormal();
     if (Center.ContainsNaN() || WidthDirection.IsNearlyZero()) return false;
-    const FVector Forward = (-Side * FMath::Cos(Elevation) * WidthDirection -
-        FMath::Sin(Elevation) * FVector::UpVector).GetSafeNormal();
+    const float CosElevation = FMath::Cos(Elevation);
+    const float SinElevation = FMath::Sin(Elevation);
+    const FVector Forward = (-Side * CosElevation * WidthDirection -
+        SinElevation * FVector::UpVector).GetSafeNormal();
     const FRotator Rotation = Forward.Rotation();
     const FRotationMatrix Axes(Rotation);
     const FVector Right = Axes.GetUnitAxis(EAxis::Y);
     const FVector Up = Axes.GetUnitAxis(EAxis::Z);
-    const float TanH = 0.90f * FMath::Tan(FMath::DegreesToRadians(OutFOV * 0.5f));
+    // Margin is a percentage of the rendered image on EACH edge, not a
+    // multiplier on the camera distance. Keep the SIM1 16:9 constrained view.
+    const float Margin = FMath::Clamp(FMath::IsFinite(SimulationCameraScreenMarginPercentSIM111) ?
+        SimulationCameraScreenMarginPercentSIM111 : 2.0f, 0.5f, 15.0f);
+    const float Fill = 1.0f - 0.02f * Margin;
+    const float TanH = Fill * FMath::Tan(FMath::DegreesToRadians(OutFOV * 0.5f));
     const float TanV = TanH / (16.0f / 9.0f);
-    const float HalfLength = SoccerFieldDimensions::HalfPitchLengthCm + SoccerFieldDimensions::GoalDepthCm + 100.0f;
-    const float HalfWidth = SoccerFieldDimensions::HalfPitchWidthCm + 100.0f;
-    float Distance = 1000.0f;
+    const float HalfLength = SoccerFieldDimensions::HalfPitchLengthCm;
+    const float HalfWidth = SoccerFieldDimensions::HalfPitchWidthCm;
+    const float GoalBack = HalfLength + SoccerFieldDimensions::GoalDepthCm + SoccerFieldDimensions::GoalPostThicknessCm;
+    const float GoalHalfWidth = SoccerFieldDimensions::GoalHalfWidthCm + SoccerFieldDimensions::GoalPostThicknessCm;
+    const float GoalTop = SoccerFieldDimensions::GoalHeightCm + SoccerFieldDimensions::GoalPostThicknessCm;
+    TArray<FVector> CameraPoints;
     float WidthExtent = 0.0f;
+    auto AddPoint = [&](const FVector& LocalPoint) -> bool
+    {
+        const FVector Delta = SoccerField->PitchLocalToWorld(LocalPoint) - Center;
+        if (Delta.ContainsNaN()) return false;
+        const FVector Projected(FVector::DotProduct(Delta, Right), FVector::DotProduct(Delta, Up), FVector::DotProduct(Delta, Forward));
+        if (Projected.ContainsNaN()) return false;
+        CameraPoints.Add(Projected);
+        WidthExtent = FMath::Max(WidthExtent, FMath::Abs(FVector::DotProduct(Delta, WidthDirection)));
+        return true;
+    };
+    // Include the full pitch plus a 3 m height envelope for players. The
+    // goal-depth extension applies only to the two narrow goal volumes.
     for (int32 XSign : {-1, 1})
     for (int32 YSign : {-1, 1})
     for (float Z : {0.0f, 300.0f})
+        if (!AddPoint(FVector(XSign * HalfLength, YSign * HalfWidth, Z))) return false;
+    for (int32 XSign : {-1, 1})
+    for (int32 YSign : {-1, 1})
+    for (float X : {HalfLength, GoalBack})
+    for (float Z : {0.0f, GoalTop})
+        if (!AddPoint(FVector(XSign * X, YSign * GoalHalfWidth, Z))) return false;
+
+    // With camera position Center - Forward * D + Up * Offset, every
+    // point must satisfy |X| <= TanH*(D+Z) and |Y-Offset| <= TanV*(D+Z).
+    // Solve the minimum D analytically, allowing a vertical camera shift
+    // to center the projected image instead of wasting asymmetric space.
+    float Distance = 1000.0f;
+    float LowerBase = -TNumericLimits<float>::Max();
+    float UpperBase = TNumericLimits<float>::Max();
+    for (const FVector& P : CameraPoints)
     {
-        const FVector Delta = SoccerField->PitchLocalToWorld(FVector(XSign * HalfLength, YSign * HalfWidth, Z)) - Center;
-        if (Delta.ContainsNaN()) return false;
-        const float Along = FVector::DotProduct(Delta, Forward);
-        Distance = FMath::Max(Distance, FMath::Abs(FVector::DotProduct(Delta, Right)) / TanH - Along);
-        Distance = FMath::Max(Distance, FMath::Abs(FVector::DotProduct(Delta, Up)) / TanV - Along);
-        Distance = FMath::Max(Distance, 100.0f - Along);
-        WidthExtent = FMath::Max(WidthExtent, FMath::Abs(FVector::DotProduct(Delta, WidthDirection)));
+        Distance = FMath::Max(Distance, FMath::Abs(P.X) / TanH - P.Z);
+        Distance = FMath::Max(Distance, 100.0f - P.Z);
+        LowerBase = FMath::Max(LowerBase, P.Y - TanV * P.Z);
+        UpperBase = FMath::Min(UpperBase, P.Y + TanV * P.Z);
     }
-    // Stay outside the touchline even at very steep camera angles.
-    Distance = FMath::Max(Distance, (WidthExtent + 500.0f) / FMath::Cos(Elevation));
-    Distance *= 1.05f;
-    const FVector Location = Center - Forward * Distance;
-    if (!FMath::IsFinite(Distance) || Location.ContainsNaN()) return false;
+    Distance = FMath::Max(Distance, (LowerBase - UpperBase) / (2.0f * TanV));
+    // Preserve the outside-touchline constraint from SIM1. Also keep the
+    // camera above the pitch center (at least 300 cm in world Z).
+    const float Outside = WidthExtent + 500.0f;
+    Distance = FMath::Max(Distance, (Outside + SinElevation * LowerBase) / (CosElevation + SinElevation * TanV));
+    Distance = FMath::Max(Distance, (300.0f - CosElevation * UpperBase) / (SinElevation + CosElevation * TanV));
+    Distance = FMath::Max(Distance, CosElevation * Outside + SinElevation * 300.0f);
+    if (!FMath::IsFinite(Distance)) return false;
+    // Numerical slack only (roughly one cm on the current pitch).
+    Distance += FMath::Max(1.0f, Distance * 0.0001f);
+    float Low = FMath::Max(LowerBase - TanV * Distance, (300.0f - SinElevation * Distance) / CosElevation);
+    float High = FMath::Min(UpperBase + TanV * Distance, (CosElevation * Distance - Outside) / SinElevation);
+    if (!FMath::IsFinite(Low) || !FMath::IsFinite(High) || Low > High) return false;
+    // Equalize the top/bottom projected extents within the feasible range.
+    for (int32 Iteration = 0; Iteration < 24; ++Iteration)
+    {
+        const float Offset = (Low + High) * 0.5f;
+        float Bottom = TNumericLimits<float>::Max();
+        float Top = -TNumericLimits<float>::Max();
+        for (const FVector& P : CameraPoints)
+        {
+            const float Y = (P.Y - Offset) / (Distance + P.Z);
+            Bottom = FMath::Min(Bottom, Y);
+            Top = FMath::Max(Top, Y);
+        }
+        if (Top + Bottom > 0.0f) Low = Offset;
+        else High = Offset;
+    }
+    const float VerticalOffset = (Low + High) * 0.5f;
+    const FVector Location = Center - Forward * Distance + Up * VerticalOffset;
+    if (Location.ContainsNaN()) return false;
     OutTransform = FTransform(Rotation, Location);
+    UE_LOG(LogTemp, Display, TEXT("[SIM1.1.1] CAMERA margin=%.1f dist=%.0f"), Margin, Distance);
     return true;
 }
 
@@ -1160,9 +1405,16 @@ void ASoccerMatchManager::TryStartSimulationSIM1()
     if (!BuildSimulationCameraTransformSIM1(CameraTransform, FOV))
     { FailSimulationSIM1(TEXT("camera geometry invalid")); return; }
 
-    bSimulationClubsConfiguredSIM1 = ConfigureSimulationClubsSIM1();
-    if (!bSimulationClubsConfiguredSIM1 && !SimulationOpponentClubIdSIM1.IsNone())
-    { FailSimulationSIM1(TEXT("configured opponent club unavailable")); return; }
+    if (!bSimulationShowPreMatchMenusSelectedSIM11)
+    {
+        bSimulationClubsConfiguredSIM1 = ConfigureSimulationClubsSIM1();
+        if (!bSimulationClubsConfiguredSIM1 && !SimulationOpponentClubIdSIM1.IsNone())
+        { FailSimulationSIM1(TEXT("configured opponent club unavailable")); return; }
+    }
+    else if (!SimulationOpponentClubIdSIM1.IsNone())
+    {
+        UE_LOG(LogTemp, Display, TEXT("[SIM1.1] Interactive rival selection overrides automatic club ID"));
+    }
 
     FActorSpawnParameters Params;
     Params.Owner = this;
@@ -1250,7 +1502,7 @@ void ASoccerMatchManager::TryStartSimulationSIM1()
     }
     UE_LOG(LogTemp, Display, TEXT("[SIM1] BOT %s role=%d"), *Replacement->GetName(), static_cast<int32>(Replacement->GetPlayerRole()));
     UE_LOG(LogTemp, Display, TEXT("[SIM1] CAMERA fov=%.1f"), FOV);
-    bSimulationStartedSIM1 = true;
+    // Do not mark the match started until setup/confirmation is complete.
     InitializeMatchSIM1();
 }
 
@@ -1302,7 +1554,13 @@ void ASoccerMatchManager::Tick(float DeltaTime)
     Super::Tick(DeltaTime);
     if (IsSimulationModeSIM1() && !bSimulationStartedSIM1)
     {
-        if (!bSimulationStartupFailedSIM1) TryStartSimulationSIM1();
+        if (!bSimulationStartupFailedSIM1)
+        {
+            if (SimulationPreMatchStageSIM11 == ESimulationPreMatchStageSIM11::None)
+                TryStartSimulationSIM1();
+            else
+                ProcessSimulationPreMatchSIM11();
+        }
         // Even on successful startup, the normal Tick starts on the next frame.
         return;
     }
@@ -26240,7 +26498,8 @@ bool ASoccerMatchManager::ShouldShowFormationMenuAtMatchStart() const
 
 bool ASoccerMatchManager::ShouldPauseGameWhileFormationMenuOpen() const
 {
-	return bPauseGameWhileFormationMenuOpen;
+    // Force a proper UI pause only for the initial interactive simulation.
+    return IsSimulationChoosingFormationSIM11() || bPauseGameWhileFormationMenuOpen;
 }
 
 FVector ASoccerMatchManager::GetFormationSlotWorldLocation(
@@ -27601,6 +27860,8 @@ bool ASoccerMatchManager::TryRegisterIntentionalBallTouch(
 	ASoccerCharacterBase* TouchingCharacter
 )
 {
+    if (IsSimulationModeSIM1() && !bSimulationStartedSIM1) return false;
+
 	if (!IsValid(TouchingCharacter))
 	{
 		return false;
@@ -27884,6 +28145,9 @@ bool ASoccerMatchManager::CanCharacterTouchBallNow(
 	const ASoccerCharacterBase* Character
 ) const
 {
+    // Simulation startup is not live play, even in a frame between menus.
+    if (IsSimulationModeSIM1() && !bSimulationStartedSIM1) return false;
+
 	if (IsBallOutOfPlayDelayActive())
 	{
 		return false;

@@ -41,6 +41,37 @@ class USoccerClubProfile;
 class USoccerSquadCatalog;
 class USoccerCoachProfile;
 
+// SIM1.1: values only, independent of widgets and runtime actor identity.
+// This is the initial configuration actually materialized for a simulation.
+// A future batch runner can use the same shape of data, but must still resolve
+// and validate the IDs before applying a new experiment to a fresh match.
+struct FSoccerSimulationTeamConfigSIM11
+{
+    FName ClubId = NAME_None;
+    ESoccerFormationSystem FormationSystem = ESoccerFormationSystem::OneThreeTwoOne;
+    FSoccerTeamTacticalPlan TacticalPlan;
+    TArray<FSoccerSlotTacticalInstruction> SlotInstructions;
+    TMap<FName, FName> StartingLineupBySlot;
+    TArray<FName> BenchPlayerIds;
+    int32 UnknownProfileSlots = 0;
+    int32 MaximumSubstitutions = 0;
+    bool bSquadInitialized = false;
+};
+
+struct FSoccerSimulationMatchConfigSIM11
+{
+    FSoccerSimulationTeamConfigSIM11 PlayerTeam;
+    FSoccerSimulationTeamConfigSIM11 OpponentTeam;
+    ESoccerTeam FirstKickoffTeam = ESoccerTeam::PlayerTeam;
+    float HalfDurationSeconds = 0.0f;
+    bool bOpponentCoachAdaptive = false;
+    bool bOpponentCoachControlsFormation = false;
+    bool bOpponentCoachControlsCollectiveTactics = false;
+    bool bOpponentCoachControlsIndividualInstructions = false;
+    bool bOpponentCoachAutomaticSubstitutions = false;
+    bool bPreMatchMenus = false;
+};
+
 // IC3.1: cumulative observational counters, reset only at match initialization.
 // Weak actor keys keep replacements separate, while names survive actor removal.
 struct FAttackSpaceBreakdownIC44
@@ -1131,6 +1162,18 @@ public:
     UFUNCTION(BlueprintPure, Category = "Soccer|Simulation|SIM1")
     bool IsSimulationModeSIM1() const { return bSimulationModeCapturedSIM1 ? bSimulationModeSelectedSIM1 : bEnableBotMatchSimulationSIM1; }
 
+    // Only the explicit confirmation callbacks may advance pre-match menus.
+    bool IsSimulationChoosingOpponentSIM11() const;
+    bool IsSimulationChoosingFormationSIM11() const;
+    void NotifySimulationClubConfirmedSIM11();
+    void NotifySimulationFormationConfirmedSIM11();
+
+    // Immutable initial configuration, available after a successful startup.
+    const FSoccerSimulationMatchConfigSIM11* GetInitialSimulationConfigSIM11() const
+    {
+        return bSimulationConfigCapturedSIM11 ? &InitialSimulationConfigSIM11 : nullptr;
+    }
+
 
 	UFUNCTION(BlueprintPure, Category = "Soccer|Match")
 		ASoccerBall* GetSoccerBall() const;
@@ -1925,11 +1968,31 @@ private:
     UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1", meta = (ClampMin = "40.0", ClampMax = "90.0"))
     float SimulationCameraFOVSIM1 = 65.0f;
 
+    // Percentage of the rendered 16:9 image reserved on each edge.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1.1.1", meta = (DisplayName = "Simulation Camera Screen Margin Percent SIM1.1.1", ClampMin = "0.5", ClampMax = "15.0"))
+    float SimulationCameraScreenMarginPercentSIM111 = 2.0f;
+
     UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1")
     bool bSimulationCameraOppositeSideSIM1 = false;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1")
     bool bSimulationArchiveMatchSIM1 = false;
+
+    // Interactive by default, with the original SIM1 unattended path retained.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM1.1", meta = (DisplayName = "Show Pre Match Menus SIM1"))
+    bool bShowPreMatchMenusSIM1 = true;
+
+    enum class ESimulationPreMatchStageSIM11 : uint8
+    {
+        None, OpenClub, AwaitClub, OpenFormation, AwaitFormation, Confirmed
+    };
+    ESimulationPreMatchStageSIM11 SimulationPreMatchStageSIM11 = ESimulationPreMatchStageSIM11::None;
+    bool bSimulationShowPreMatchMenusSelectedSIM11 = false;
+    bool bSimulationConfigCapturedSIM11 = false;
+    FSoccerSimulationMatchConfigSIM11 InitialSimulationConfigSIM11;
+    void ProcessSimulationPreMatchSIM11();
+    void CompleteSimulationStartupSIM11();
+    void CaptureSimulationConfigSIM11();
 
     bool bSimulationModeCapturedSIM1 = false;
     bool bSimulationModeSelectedSIM1 = false;

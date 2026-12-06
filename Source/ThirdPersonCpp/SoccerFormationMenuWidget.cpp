@@ -718,6 +718,14 @@ void USoccerFormationMenuWidget::InitializeForMatchManager(
 
 void USoccerFormationMenuWidget::ActivateMenu(bool bPauseGame)
 {
+    if (IsValid(CloseButton))
+    {
+        if (UTextBlock* CloseLabel = Cast<UTextBlock>(CloseButton->GetContent()))
+        {
+            CloseLabel->SetText(FText::FromString(IsValid(MatchManager) && MatchManager->IsSimulationChoosingFormationSIM11()
+                ? TEXT("INICIAR SIMULACIÓN") : TEXT("VOLVER AL PARTIDO")));
+        }
+    }
 	APlayerController* PlayerController = GetOwningPlayer();
 	if (PlayerController == nullptr)
 	{
@@ -778,6 +786,8 @@ void USoccerFormationMenuWidget::ActivateMenu(bool bPauseGame)
 
 void USoccerFormationMenuWidget::CloseMenu()
 {
+    const bool bConfirmSimulationSIM11 = IsInViewport() && IsValid(MatchManager) &&
+        MatchManager->IsSimulationChoosingFormationSIM11();
 	ClosePresetDeleteConfirmation();
 
 	// PLANTEL writes directly to the persistent coach setup. Before the first
@@ -815,6 +825,10 @@ void USoccerFormationMenuWidget::CloseMenu()
 	}
 
 	RemoveFromParent();
+    // Confirm after the existing lineup application, input restoration and UI
+    // removal. The manager starts on its next tick, never inside this callback.
+    if (bConfirmSimulationSIM11 && IsValid(MatchManager))
+        MatchManager->NotifySimulationFormationConfirmedSIM11();
 }
 
 void USoccerFormationMenuWidget::BuildWidgetTree()
@@ -3204,6 +3218,8 @@ void USoccerFormationMenuWidget::RefreshControlHints()
 			: TEXT("Flechas: navegar/cambiar   Enter: confirmar   PgUp/PgDn: pestaña   Esc/M: cerrar");
 	}
 
+    if (IsValid(MatchManager) && MatchManager->IsSimulationChoosingFormationSIM11())
+        Hint = Hint.Replace(TEXT("cerrar"), TEXT("iniciar simulación"));
 	ControlHintText->SetText(FText::FromString(Hint));
 }
 
