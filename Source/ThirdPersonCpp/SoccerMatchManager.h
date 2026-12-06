@@ -360,8 +360,36 @@ struct FCollectiveReorganizationDiagnosticsIC633
     float MaxAttackShift=0.0f, MaxDefenseShift=0.0f;
 };
 
+// IC6.4: observed coach requests at actual controlled-team switches.
+struct FCollectiveTransitionRequestsIC64
+{
+    int32 GainBalanced=0, GainRetain=0, GainCounter=0, GainOther=0;
+    int32 LossBalanced=0, LossRegroup=0, LossPress=0, LossOther=0;
+    void Gain(ESoccerAttackingTransition Requested)
+    {
+        if (Requested==ESoccerAttackingTransition::Balanced) ++GainBalanced;
+        else if (Requested==ESoccerAttackingTransition::RetainPossession) ++GainRetain;
+        else if (Requested==ESoccerAttackingTransition::CounterAttack) ++GainCounter;
+        else ++GainOther;
+    }
+    void Loss(ESoccerDefensiveTransition Requested)
+    {
+        if (Requested==ESoccerDefensiveTransition::Balanced) ++LossBalanced;
+        else if (Requested==ESoccerDefensiveTransition::Regroup) ++LossRegroup;
+        else if (Requested==ESoccerDefensiveTransition::CounterPress) ++LossPress;
+        else ++LossOther;
+    }
+};
+
+struct FCollectiveReorganizationTimingIC64
+{
+    int32 Calls=0;
+    double TotalMs=0.0, MaxMs=0.0;
+};
+
 struct FCollectiveDefenseDiagnosticsIC5
 {
+    FCollectiveTransitionRequestsIC64 RequestsIC64;
     FCollectiveReorganizationDiagnosticsIC633 ReorganizationIC633;
     // IC6.1 counts observed possession switches and normal role rebuilds.
     int32 TransitionLossesIC61 = 0, TransitionCounterPressLossesIC61 = 0;
@@ -2371,6 +2399,9 @@ bool IsPenaltyMatchStateActive() const;
         ESoccerAIOrder Order,bool bAttack) const;
     FVector ApplyCollectiveDefenseReorganizationIC633(const ASoccerAICharacter* Character,
         ESoccerAIOrder Order,const FVector& Ordinary) const;
+    // IC6.4 diagnostics only: no policy may depend on this switch.
+    bool ShouldCollectTransitionDiagnosticsIC64() const;
+    void ReportCollectiveTransitionDiagnosticsIC64(const TCHAR* Reason,float Now,bool bFinal) const;
     bool ShouldLogCollectiveReorganizationIC633() const;
     void RecordCollectiveReorganizationShiftIC633(ESoccerTeam Team,bool bAttack,float Shift) const;
 
@@ -3581,6 +3612,12 @@ bool IsPenaltyMatchStateActive() const;
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.3.3.2")
     bool bLogCollectiveReorganizationPassContinuityIC6332 = true;
 
+    // 0: no IC6 diagnostics; 1: compact summary; 2: summary + historical detail.
+    // Configure before the match. IC5 master and individual log flags still apply.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.4", meta = (ClampMin = "0", ClampMax = "2", UIMin = "0", UIMax = "2", ToolTip = "0 Off, 1 Compact, 2 Detailed. Diagnostics only; set before kickoff."))
+    int32 CollectiveTransitionLogModeIC64 = 1;
+
+    FCollectiveReorganizationTimingIC64 ReorganizationTimingIC64;
     FCollectiveReorganizationStateIC633 PlayerReorganizationIC633;
     FCollectiveReorganizationStateIC633 OpponentReorganizationIC633;
 

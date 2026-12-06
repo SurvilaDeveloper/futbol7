@@ -1362,7 +1362,7 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
             UE_LOG(LogTemp, Log, TEXT("[CollectiveAI5.4.1] SHADOW reason=%s time=%.2f team=%d part=5/5 shadowMaxMs=%.4f"),
                 Reason, Now, TeamIndex, S.VacancyDiagShadowMaxMs);
         }
-        if (S.TransitionLossesIC61 || S.TransitionChecksIC61)
+        if (CollectiveTransitionLogModeIC64>=2 && (S.TransitionLossesIC61 || S.TransitionChecksIC61))
         {
             const double Count=static_cast<double>(FMath::Max(1,S.TransitionKeepIC61+S.TransitionRegroupIC61));
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] LOSS reason=%s time=%.2f team=%d losses=%d cp=%d"),Reason,Now,TeamIndex,S.TransitionLossesIC61,S.TransitionCounterPressLossesIC61);
@@ -1375,7 +1375,7 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] QUALITY reason=%s time=%.2f team=%d part=2/2 ms=%.3f maxMs=%.4f"),Reason,Now,TeamIndex,S.TransitionMsIC61,S.TransitionMaxMsIC61);
         }
         const auto& DS=S.DefenseStabilityIC632;
-        if (DS.Checks || DS.RawEpisodes.Started)
+        if (CollectiveTransitionLogModeIC64>=2 && (DS.Checks || DS.RawEpisodes.Started))
         {
             using E=ECollectiveAttackStopIC6311;
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.2] CMP %s t=%.2f team=%d n=%d"),Reason,Now,TeamIndex,DS.Checks);
@@ -1405,7 +1405,7 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.2] EFFECT %s t=%.2f team=%d raw=%d stable=%d"),Reason,Now,TeamIndex,DS.RawSuppressed,DS.Suppressed);
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.2] PERF %s t=%.2f team=%d ms=%.3f max=%.4f"),Reason,Now,TeamIndex,DS.ExtraMs,DS.MaxExtraMs);
         }
-        if (S.AttackTransitionGainsIC62 || S.AttackTransitionChecksIC62)
+        if (CollectiveTransitionLogModeIC64>=2 && (S.AttackTransitionGainsIC62 || S.AttackTransitionChecksIC62))
         {
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] GAIN %s t=%.2f team=%d gains=%d requested=%d"),Reason,Now,TeamIndex,S.AttackTransitionGainsIC62,S.AttackTransitionRequestedIC62);
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.2] CHECK %s t=%.2f team=%d checks=%d bypass=%d"),Reason,Now,TeamIndex,S.AttackTransitionChecksIC62,S.AttackTransitionBypassIC62);
@@ -1490,7 +1490,7 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
     };
     Report(0, PlayerCollectiveDefenseIC5);
     Report(1, OpponentCollectiveDefenseIC5);
-    if (bLogCollectiveReorganizationIC633)
+    if (CollectiveTransitionLogModeIC64>=2 && bLogCollectiveReorganizationIC633)
     {
         const auto ReportReorganization=[&](int32 TeamIndex,const FCollectiveReorganizationDiagnosticsIC633& R,
             const FCollectiveReorganizationStateIC633& State)
@@ -1563,7 +1563,116 @@ void ASoccerMatchManager::FlushCollectiveDefenseDiagnosticsIC5(const TCHAR* Reas
         ReportReorganization(0,PlayerCollectiveDefenseIC5.ReorganizationIC633,PlayerReorganizationIC633);
         ReportReorganization(1,OpponentCollectiveDefenseIC5.ReorganizationIC633,OpponentReorganizationIC633);
     }
+    if (CollectiveTransitionLogModeIC64>0) ReportCollectiveTransitionDiagnosticsIC64(Reason,Now,bFinal);
     bCollectiveDefenseDirtyIC5 = false;
+}
+
+bool ASoccerMatchManager::ShouldCollectTransitionDiagnosticsIC64() const
+{
+    return bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5 && CollectiveTransitionLogModeIC64>0;
+}
+
+// Read-only report. Counters are compared on the same observations, never on
+// different matches. Flags must be constant for the entire measurement.
+void ASoccerMatchManager::ReportCollectiveTransitionDiagnosticsIC64(const TCHAR* Reason,float Now,bool bFinal) const
+{
+    const bool bDefenseDetail=bEnableCollectiveCounterPressIC61 && bEnableCollectiveDefenseStabilityIC632 && bLogCollectiveDefenseStabilityIC632;
+    const bool bAttackStable=IsCollectiveAttackStabilityEnabledIC631();
+    const bool bAttackRuns=bAttackStable && bLogCollectiveAttackContinuityIC6311;
+    const auto ReportTeamIC64=[&](ESoccerTeam Team,const FCollectiveDefenseDiagnosticsIC5& S,const FCollectiveReorganizationStateIC633& State)
+    {
+        const int32 T=static_cast<int32>(Team);
+        const auto& Q=S.RequestsIC64;
+        const auto& D=S.DefenseStabilityIC632;
+        const auto& C=S.AttackContinuityIC6311;
+        const auto& R=S.ReorganizationIC633;
+        const auto& P=R.PassIC6332;
+        const auto& Detail=R.Detail;
+        const auto& Plan=GetTacticalPlanForTeamInternal(Team);
+        const int32 AttackValid=S.AttackTransitionKeepIC62+S.AttackTransitionRetainIC62;
+        const int32 DefenseValid=S.TransitionKeepIC61+S.TransitionRegroupIC61;
+        const int32 Starts=R.AttackStarts+R.DefenseStarts;
+        const int32 Wait=State.bArmed&&!State.bFading?1:0, Fade=State.bFading?1:0;
+        const int32 Suspended=State.bPassSuspendedIC6332?1:0;
+        const int32 PassEnds=P.Deadline+P.RivalControl+P.RivalTouch+P.Broken+P.Context;
+        const int32 AttackRequested=Q.GainCounter;
+        const int32 DefenseRequested=Q.LossPress;
+        const int32 AttackMode=Plan.AttackingTransition==ESoccerAttackingTransition::Balanced?0:
+            (Plan.AttackingTransition==ESoccerAttackingTransition::RetainPossession?1:(Plan.AttackingTransition==ESoccerAttackingTransition::CounterAttack?2:-1));
+        const int32 DefenseMode=Plan.DefensiveTransition==ESoccerDefensiveTransition::Balanced?0:
+            (Plan.DefensiveTransition==ESoccerDefensiveTransition::Regroup?1:(Plan.DefensiveTransition==ESoccerDefensiveTransition::CounterPress?2:-1));
+        const int32 Gains=Q.GainBalanced+Q.GainRetain+Q.GainCounter+Q.GainOther;
+        const int32 Losses=Q.LossBalanced+Q.LossRegroup+Q.LossPress+Q.LossOther;
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] PLAN %s t=%.2f team=%d atk=%d def=%d"),Reason,Now,T,AttackMode,DefenseMode);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] GAIN %s t=%.2f team=%d bal=%d ret=%d"),Reason,Now,T,Q.GainBalanced,Q.GainRetain);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] GAIN2 %s t=%.2f team=%d ca=%d other=%d"),Reason,Now,T,AttackRequested,Q.GainOther);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] LOSS %s t=%.2f team=%d bal=%d reg=%d"),Reason,Now,T,Q.LossBalanced,Q.LossRegroup);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] LOSS2 %s t=%.2f team=%d cp=%d other=%d"),Reason,Now,T,DefenseRequested,Q.LossOther);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] ATK %s t=%.2f team=%d valid=%d raw=%d"),Reason,Now,T,AttackValid,S.AttackTransitionKeepIC62);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] ATKS %s t=%.2f team=%d n=%d keep=%d"),Reason,Now,T,S.AttackStableChecksIC631,S.AttackStableKeepIC631);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] EXT %s t=%.2f team=%d n=%d keep=%d"),Reason,Now,T,S.AttackStableExtendedChecksIC631,S.AttackStableExtendedKeepIC631);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] ASECS %s t=%.2f team=%d raw=%.3f stable=%.3f"),Reason,Now,T,C.Raw.Total+C.Raw.OpenSeconds(Now),C.Stable.Total+C.Stable.OpenSeconds(Now));
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] DEF %s t=%.2f team=%d valid=%d raw=%d"),Reason,Now,T,DefenseValid,S.TransitionKeepIC61);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] DEFS %s t=%.2f team=%d n=%d keep=%d"),Reason,Now,T,D.Checks,D.StableKeep);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] HOLD %s t=%.2f team=%d late=%d saved=%d"),Reason,Now,T,D.Late,D.Held);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] DSECS %s t=%.2f team=%d raw=%.3f stable=%.3f"),Reason,Now,T,D.RawRun.Total+D.RawRun.OpenSeconds(Now),D.StableRun.Total+D.StableRun.OpenSeconds(Now));
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] REORG %s t=%.2f team=%d arm=%d before=%d"),Reason,Now,T,R.Armed,R.BeforeStart);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] START %s t=%.2f team=%d atk=%d def=%d"),Reason,Now,T,R.AttackStarts,R.DefenseStarts);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] END %s t=%.2f team=%d done=%d cancel=%d"),Reason,Now,T,R.Complete,R.Cancel);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] USE %s t=%.2f team=%d atk=%d def=%d"),Reason,Now,T,R.AttackSamples,R.DefenseSamples);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] PASS %s t=%.2f team=%d try=%d susp=%d"),Reason,Now,T,P.Attempts,P.Suspended);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] PASS2 %s t=%.2f team=%d resume=%d end=%d"),Reason,Now,T,P.Resumed,PassEnds);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] PASS3 %s t=%.2f team=%d used=%d open=%d"),Reason,Now,T,P.UsedContexts,Suspended);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] OPEN %s t=%.2f team=%d wait=%d fade=%d"),Reason,Now,T,Wait,Fade);
+        // Choose the inclusive offensive evaluator; do not add nested timers.
+        const double AttackMs=bAttackStable?S.AttackStableMsIC631:S.AttackTransitionMsIC62;
+        const double AttackMax=bAttackStable?S.AttackStableMaxMsIC631:S.AttackTransitionMaxMsIC62;
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] COSTA %s t=%.2f team=%d ms=%.3f max=%.4f"),Reason,Now,T,AttackMs,AttackMax);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] COSTD %s t=%.2f team=%d ms=%.3f max=%.4f"),Reason,Now,T,S.TransitionMsIC61,S.TransitionMaxMsIC61);
+        // These checks are observational only. No ensure, no reset, no policy override.
+        int32 Mask=0;
+        if (Q.GainOther || Q.LossOther ||
+            (bEnableCollectiveCounterAttackIC62 && (S.AttackTransitionGainsIC62!=Gains || S.AttackTransitionRequestedIC62!=AttackRequested)) ||
+            (bEnableCollectiveCounterPressIC61 && (S.TransitionLossesIC61!=Losses || S.TransitionCounterPressLossesIC61!=DefenseRequested))) Mask|=1;
+        if (S.AttackTransitionChecksIC62!=S.AttackTransitionBypassIC62+AttackValid ||
+            S.AttackTransitionProbesIC62!=S.AttackTransitionSafeIC62+S.AttackTransitionLaneRejectIC62+S.AttackTransitionRaceRejectIC62 ||
+            (bAttackStable && (S.AttackStableChecksIC631!=AttackValid || S.AttackStableRawKeepIC631!=S.AttackTransitionKeepIC62 ||
+                S.AttackStableKeepIC631!=S.AttackStableRawKeepIC631+S.AttackStableSavedIC631 || S.AttackStableKeepIC631>S.AttackStableChecksIC631 ||
+                S.AttackStableExtendedKeepIC631>S.AttackStableExtendedChecksIC631))) Mask|=2;
+        if (S.TransitionChecksIC61!=S.TransitionBypassIC61+DefenseValid || S.TransitionRegroupIC61!=S.TransitionLateIC61+S.TransitionNoCoverIC61 ||
+            (bDefenseDetail && (D.Checks!=DefenseValid || D.RawKeep!=S.TransitionKeepIC61 || D.StableKeep!=D.RawKeep+D.Held || D.StableKeep>D.Checks ||
+                D.Late!=D.Held+D.NoHistory+D.NoCover+D.OverBudget))) Mask|=4;
+        const auto ValidRun=[&](const FCollectiveAttackRunIC6311& Run)
+        { return Run.Started==Run.Closed+(Run.bActive?1:0) && (!bFinal || !Run.bActive) && Run.Total>=Run.Max; };
+        if ((bAttackRuns && (!ValidRun(C.Raw) || !ValidRun(C.Stable) || C.Reached!=C.Ready+C.Never+C.Lost || C.Pending()<0 || (bFinal && C.Pending()!=0))) ||
+            (bDefenseDetail && (!ValidRun(D.RawRun) || !ValidRun(D.StableRun)))) Mask|=8;
+        if (bLogCollectiveReorganizationIC633 && (R.Armed!=R.BeforeStart+Starts+Wait || Starts!=R.Complete+R.Cancel+Fade ||
+            R.AttackStarts!=R.AttackRetain+R.AttackCounter || R.DefenseStarts!=R.DefenseRegroup+R.DefensePress || (bFinal && (Wait||Fade)))) Mask|=16;
+        if (bLogCollectiveReorganizationIC633 && bLogCollectiveReorganizationPassContinuityIC6332 &&
+            (P.Attempts!=P.BlockSource+P.BlockContext+P.BlockTime+P.Suspended || P.Suspended!=P.SuspendWait+P.SuspendFade ||
+                P.Resumed!=P.ResumeWait+P.ResumeFade || P.Resumed!=P.Intended+P.OtherMate || P.Suspended!=P.Resumed+PassEnds+Suspended ||
+                P.UsedContexts>P.Resumed || (bFinal && Suspended))) Mask|=32;
+        if (bLogCollectiveReorganizationIC633 && bLogCollectiveReorganizationDetailIC6331)
+        {
+            int32 Before=0, During=0;
+            for (int32 CauseIndex=0;CauseIndex<static_cast<int32>(ECollectiveReorganizationCloseIC6331::Count);++CauseIndex)
+            { Before+=Detail.Before[CauseIndex]; During+=Detail.During[CauseIndex]; }
+            if (Before!=R.BeforeStart || During!=R.Cancel ||
+                Detail.FollowStart!=Detail.FollowSame+Detail.FollowMate+Detail.FollowRival+Detail.FollowTimeout+Detail.FollowStop+(Detail.bFollowPending?1:0) ||
+                (bFinal && Detail.bFollowPending)) Mask|=64;
+        }
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] AUDIT %s t=%.2f team=%d mask=%d"),Reason,Now,T,Mask);
+    };
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] CFG %s t=%.2f mode=%d window=%.2f"),Reason,Now,CollectiveTransitionLogModeIC64,CollectiveTransitionDuration);
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] CFGA %s ca=%d dyn=%d stable=%d"),Reason,bEnableCollectiveCounterAttackIC62?1:0,bEnableCollectiveDynamicCounterAttackIC621?1:0,bAttackStable?1:0);
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] CFGD %s cp=%d stable=%d"),Reason,bEnableCollectiveCounterPressIC61?1:0,bEnableCollectiveDefenseStabilityIC632?1:0);
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] CFGR %s reorg=%d pass=%d sec=%.2f"),Reason,bEnableCollectiveReorganizationIC633?1:0,bEnableCollectiveReorganizationPassContinuityIC6332?1:0,CollectiveReorganizationDurationIC633);
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] LOG %s attack=%d defense=%d reorg=%d"),Reason,bAttackRuns?1:0,bDefenseDetail?1:0,bLogCollectiveReorganizationIC633?1:0);
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] LOG2 %s detail=%d pass=%d"),Reason,bLogCollectiveReorganizationDetailIC6331?1:0,bLogCollectiveReorganizationPassContinuityIC6332?1:0);
+    ReportTeamIC64(ESoccerTeam::PlayerTeam,PlayerCollectiveDefenseIC5,PlayerReorganizationIC633);
+    ReportTeamIC64(ESoccerTeam::OpponentTeam,OpponentCollectiveDefenseIC5,OpponentReorganizationIC633);
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] COSTR %s t=%.2f calls=%d"),Reason,Now,ReorganizationTimingIC64.Calls);
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.4] COSTR2 %s ms=%.3f max=%.4f"),Reason,ReorganizationTimingIC64.TotalMs,ReorganizationTimingIC64.MaxMs);
 }
 
 void ASoccerMatchManager::UpdateGroundBodyContests(float DeltaTime)
@@ -2091,6 +2200,7 @@ void ASoccerMatchManager::InitializeMatchClock()
     OpponentCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
     PlayerCounterAttackIC62 = FCollectiveCounterAttackSnapshotIC62();
     OpponentCounterAttackIC62 = FCollectiveCounterAttackSnapshotIC62();
+    ReorganizationTimingIC64 = FCollectiveReorganizationTimingIC64();
     PlayerCollectiveDefenseIC5 = FCollectiveDefenseDiagnosticsIC5();
     OpponentCollectiveDefenseIC5 = FCollectiveDefenseDiagnosticsIC5();
     bCollectiveDefenseDirtyIC5 = false;
@@ -22089,8 +22199,16 @@ void ASoccerMatchManager::UpdateCollectiveTacticalTransitionTracking()
 	const float CurrentTime = World->GetTimeSeconds();
 	const ESoccerTeam LosingTeam = CollectiveLastControlledPossessionTeam;
     ClearCollectiveReorganizationIC633(ECollectiveReorganizationCloseIC6331::Turnover); // new controlled possession epoch
+    if (ShouldCollectTransitionDiagnosticsIC64())
+    {
+        auto& GainStatsIC64=ControlledTeam==ESoccerTeam::PlayerTeam?PlayerCollectiveDefenseIC5:OpponentCollectiveDefenseIC5;
+        auto& LossStatsIC64=LosingTeam==ESoccerTeam::PlayerTeam?PlayerCollectiveDefenseIC5:OpponentCollectiveDefenseIC5;
+        GainStatsIC64.RequestsIC64.Gain(GetTacticalPlanForTeamInternal(ControlledTeam).AttackingTransition);
+        LossStatsIC64.RequestsIC64.Loss(GetTacticalPlanForTeamInternal(LosingTeam).DefensiveTransition);
+        bCollectiveDefenseDirtyIC5=true;
+    }
 
-    if (bEnableCollectiveCounterPressIC61 && bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5)
+    if (bEnableCollectiveCounterPressIC61 && ShouldCollectTransitionDiagnosticsIC64())
     {
         auto& Stats = LosingTeam == ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
         ++Stats.TransitionLossesIC61;
@@ -22102,7 +22220,7 @@ void ASoccerMatchManager::UpdateCollectiveTacticalTransitionTracking()
     ObserveAllCollectiveAttackContinuityIC6311(ECollectiveAttackStopIC6311::Turnover,true);
     ObserveAllCollectiveDefenseStabilityIC632(ECollectiveAttackStopIC6311::Turnover,true);
     if (bEnableCollectiveCounterPressIC61 && bEnableCollectiveDefenseStabilityIC632 && bLogCollectiveDefenseStabilityIC632 &&
-        bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5 &&
+        ShouldCollectTransitionDiagnosticsIC64() &&
         GetTacticalPlanForTeamInternal(LosingTeam).DefensiveTransition==ESoccerDefensiveTransition::CounterPress)
     {
         auto& D=(LosingTeam==ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5).DefenseStabilityIC632;
@@ -22116,7 +22234,7 @@ void ASoccerMatchManager::UpdateCollectiveTacticalTransitionTracking()
     OpponentCollectiveDefenseIC5.AttackEpisodesIC622.End();
     PlayerCollectiveDefenseIC5.AttackStableEpisodesIC631.End();
     OpponentCollectiveDefenseIC5.AttackStableEpisodesIC631.End();
-    if (bEnableCollectiveCounterAttackIC62 && bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5)
+    if (bEnableCollectiveCounterAttackIC62 && ShouldCollectTransitionDiagnosticsIC64())
     {
         auto& Stats = ControlledTeam == ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
         ++Stats.AttackTransitionGainsIC62;
@@ -22281,7 +22399,7 @@ void ASoccerMatchManager::ObserveCollectiveAttackContinuityIC6311(ESoccerTeam Te
 {
     using E=ECollectiveAttackStopIC6311;
     using namespace SoccerCollectiveShared;
-    if (!bLogCollectiveAI5 || bCollectiveDefenseFinalIC5 || !bLogCollectiveAttackContinuityIC6311) return;
+    if (!ShouldCollectTransitionDiagnosticsIC64() || !bLogCollectiveAttackContinuityIC6311) return;
     auto& Stats=Team==ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
     auto& C=Stats.AttackContinuityIC6311;
     if (!C.bEpisode && !C.Raw.bActive && !C.Stable.bActive) return;
@@ -22320,11 +22438,11 @@ void ASoccerMatchManager::ObserveCollectiveAttackContinuityIC6311(ESoccerTeam Te
     // ineligible if the boundary has already been reached at that sample.
     C.Boundary(Now,CollectiveTransitionDuration,bStable,Stats.AttackStableEpisodesIC631.bEvaluated);
     const int32 T=static_cast<int32>(Team);
-    if (RawClosed!=C.Raw.Closed)
+    if (CollectiveTransitionLogModeIC64>=2 && RawClosed!=C.Raw.Closed)
         UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.1.1] RUN t=%.3f team=%d raw=%.3f"),Now,T,FMath::Max(0.0f,Now-C.Raw.StartTime));
-    if (Closed!=C.Stable.Closed)
+    if (CollectiveTransitionLogModeIC64>=2 && Closed!=C.Stable.Closed)
         UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.1.1] RUN t=%.3f team=%d stable=%.3f why=%d"),Now,T,FMath::Max(0.0f,Now-C.Stable.StartTime),static_cast<int32>(C.LastStop));
-    if (Reached!=C.Reached)
+    if (CollectiveTransitionLogModeIC64>=2 && Reached!=C.Reached)
         UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.3.1.1] BOUND t=%.3f team=%d ready=%d last=%d"),Now,T,bStable?1:0,static_cast<int32>(C.LastStop));
     if (bEndEpisode) C.EndEpisode();
     if (Closed!=C.Stable.Closed || RawClosed!=C.Raw.Closed || Started!=C.Stable.Started ||
@@ -22361,9 +22479,9 @@ void ASoccerMatchManager::UpdateCollectiveCounterAttackIC62(ESoccerTeam Team)
         return;
     }
     auto& Stats = Team == ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
-    const bool bLogStable=bStableMode && bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5;
+    const bool bLogStable=bStableMode && ShouldCollectTransitionDiagnosticsIC64();
     // Existing counters remain a comparison on the original window only.
-    const bool bLogBase=bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5;
+    const bool bLogBase=ShouldCollectTransitionDiagnosticsIC64();
     const bool bLog=bBaseWindow && (!bContinuation || bOriginalWindow) && bLogBase;
     // Exact boundary: the original policy would count a bypass, not a probe.
     if (bBaseWindow && !bOriginalWindow && bContinuation && bLogBase)
@@ -22781,7 +22899,7 @@ void ASoccerMatchManager::UpdateCollectiveCounterAttackIC62(ESoccerTeam Team)
         if (Balance<0) ++Stats.AttackTransitionInferiorIC62;
         if (Snapshot.bRetain && Probes==0) ++Stats.AttackTransitionNoProbeIC62;
         Finish();
-        if (Now-Stats.LastAttackTransitionLogIC62>=0.75f)
+        if (CollectiveTransitionLogModeIC64>=2 && Now-Stats.LastAttackTransitionLogIC62>=0.75f)
         {
             Stats.LastAttackTransitionLogIC62=Now;
             const int32 T=static_cast<int32>(Team);
@@ -22873,7 +22991,7 @@ void ASoccerMatchManager::ObserveCollectiveDefenseStabilityIC632(ESoccerTeam Tea
         // all emergency and invalid-context fallbacks.
         if (S.bValid && S.bRawRegroupIC632 && !S.bRegroup) S.bRegroup=true;
     }
-    if (!bLogCollectiveAI5 || bCollectiveDefenseFinalIC5 || !bLogCollectiveDefenseStabilityIC632) return;
+    if (!ShouldCollectTransitionDiagnosticsIC64() || !bLogCollectiveDefenseStabilityIC632) return;
     const int32 R=D.RawRun.Closed, T=D.StableRun.Closed, RS=D.RawRun.Started, TS=D.StableRun.Started;
     const bool bValid=Stop==E::None;
     D.ObserveRuns(Now,bValid && D.RawRun.bActive && !S.bRawRegroupIC632,bValid && D.StableRun.bActive && !S.bRegroup,Stop);
@@ -22902,7 +23020,7 @@ void ASoccerMatchManager::UpdateCollectiveCounterPressIC61(ESoccerTeam Team, ASo
         ObserveCollectiveDefenseStabilityIC632(Team,ECollectiveAttackStopIC6311::Context);
         return;
     }
-    const bool bLog = bLogCollectiveAI5 && !bCollectiveDefenseFinalIC5;
+    const bool bLog = ShouldCollectTransitionDiagnosticsIC64();
     auto& Stats = Team == ESoccerTeam::PlayerTeam ? PlayerCollectiveDefenseIC5 : OpponentCollectiveDefenseIC5;
     const double Start = bLog ? FPlatformTime::Seconds() : 0.0;
     const auto Finish = [&]()
@@ -23057,7 +23175,7 @@ void ASoccerMatchManager::UpdateCollectiveCounterPressIC61(ESoccerTeam Team, ASo
         }
         Stats.TransitionArrivalIC61+=Arrival; Stats.TransitionBudgetIC61+=Budget;
         Finish();
-        if (Now-Stats.LastTransitionLogIC61>=0.75f)
+        if (CollectiveTransitionLogModeIC64>=2 && Now-Stats.LastTransitionLogIC61>=0.75f)
         {
             Stats.LastTransitionLogIC61=Now;
             UE_LOG(LogTemp,Log,TEXT("[CollectiveAI6.1] POLICY time=%.3f team=%d part=1/4 press=%s"),Now,static_cast<int32>(Team),*GetNameSafe(Pressure));
@@ -23098,7 +23216,7 @@ ESoccerDefensiveTransition ASoccerMatchManager::GetEffectiveDefensiveTransitionI
 // snapshots are untouched. Sampling never stores an old world-space target.
 bool ASoccerMatchManager::ShouldLogCollectiveReorganizationIC633() const
 {
-    return bLogCollectiveAI5 && bLogCollectiveReorganizationIC633 && !bCollectiveDefenseFinalIC5;
+    return ShouldCollectTransitionDiagnosticsIC64() && bLogCollectiveReorganizationIC633;
 }
 
 bool ASoccerMatchManager::CanObserveCollectiveReorganizationIC633(ESoccerTeam Team,bool bAttack) const
@@ -23483,6 +23601,24 @@ void ASoccerMatchManager::ClearCollectiveReorganizationIC633(ECollectiveReorgani
 
 void ASoccerMatchManager::UpdateCollectiveReorganizationIC633()
 {
+    // Inclusive duration of this routine (both teams), including early returns.
+    // Not the whole transition pipeline; target getters and other callbacks are excluded.
+    struct FScopedReorganizationTimingIC64
+    {
+        FCollectiveReorganizationTimingIC64* Timing;
+        double Started;
+        explicit FScopedReorganizationTimingIC64(FCollectiveReorganizationTimingIC64* InTiming)
+            : Timing(InTiming), Started(InTiming?FPlatformTime::Seconds():0.0) {}
+        ~FScopedReorganizationTimingIC64()
+        {
+            if (!Timing) return;
+            const double ElapsedMs=FMath::Max(0.0,(FPlatformTime::Seconds()-Started)*1000.0);
+            ++Timing->Calls;
+            Timing->TotalMs+=ElapsedMs;
+            Timing->MaxMs=FMath::Max(Timing->MaxMs,ElapsedMs);
+        }
+    };
+    FScopedReorganizationTimingIC64 TimingIC64(ShouldCollectTransitionDiagnosticsIC64() && bLogCollectiveReorganizationIC633 ? &ReorganizationTimingIC64 : nullptr);
     using namespace SoccerCollectiveShared;
     ObserveReorganizationFollowIC6331();
     const UWorld* World=GetWorld();
