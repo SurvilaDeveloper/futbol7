@@ -923,6 +923,7 @@ void ASoccerMatchManager::EndPlay(
 {
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("END_PLAY"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("END_PLAY"), true);
+    FlushCollectiveShapeDiagnosticsIC71(TEXT("END_PLAY"), true);
     FinishBotPassTrace5(TEXT("END_PLAY"));
 	FinishHumanRequestedPassTrace(TEXT("END_PLAY"));
 	GetWorldTimerManager().ClearTimer(GoalReplayStartTimerHandle);
@@ -1045,10 +1046,178 @@ void ASoccerMatchManager::Tick(float DeltaTime)
     UpdateCollectiveReorganizationIC633();
     ObserveAllCollectiveAttackContinuityIC6311();
     ObserveAllCollectiveDefenseStabilityIC632();
+    UpdateCollectiveShapeDiagnosticsIC71();
 
 	// Decide the final whistle only after the state machine has processed this
 	// frame (including an out-of-play detection or a completed restart).
 	TryEndMatchPeriodIfTimeElapsed();
+}
+
+// IC7.1 deliberately observes actual locations and nominal formation slots only.
+// It never calls target selectors (which can emit diagnostics or reserve roles).
+void ASoccerMatchManager::SampleCollectiveShapeIC71(ESoccerTeam Team,bool bControlled,ESoccerTeam ControlTeam,
+    FCollectiveShapeDiagnosticsIC71& Stats) const
+{
+    ++Stats.Attempts;
+    const auto& Definition=SoccerFormationLibrary::GetDefinition(GetFormationSystemForTeam(Team));
+    const auto& Assignments=GetFormationAssignmentsForTeamInternal(Team);
+    if (!SoccerFormationLibrary::IsValidSevenASideDefinition(Definition) || Assignments.Num()!=Definition.Slots.Num())
+    { ++Stats.BadRoster; return; }
+    const FVector OwnGoal=GetOwnGoalReferenceLocation(Team);
+    FVector Forward=GetOpponentGoalReferenceLocation(Team)-OwnGoal;
+    Forward.Z=0.0f;
+    const float Length=Forward.Size(), Width=2.0f*SoccerFieldDimensions::HalfPitchWidthCm;
+    if (!FMath::IsFinite(Length) || !FMath::IsFinite(Width) || Length<=1.0f || Width<=1.0f)
+    { ++Stats.BadGeometry; return; }
+    Forward/=Length;
+    const FVector Lateral=FVector::CrossProduct(FVector::UpVector,Forward);
+    TSet<FName> SeenSlots;
+    FCollectiveShapeSampleIC71 Sample;
+    int32 Keepers=0;
+    for (const auto& Assignment : Assignments)
+    {
+        const ASoccerCharacterBase* Player=Assignment.Key;
+        const FSoccerFormationSlot* Slot=FindFormationSlotById(Definition,Assignment.Value);
+        if (!IsValid(Player) || Player->GetTeam()!=Team || Player->IsHidden() ||
+            Player->ActorHasTag(FName(TEXT("SubstitutionPresentation"))) || !Slot || SeenSlots.Contains(Assignment.Value))
+        { ++Stats.BadRoster; return; }
+        SeenSlots.Add(Assignment.Value);
+        const auto SlotRole=Slot->PlayerRole;
+        const auto ActualRole=Player->GetPlayerRole();
+        if (SlotRole==ESoccerPlayerRole::Goalkeeper)
+        {
+            if (ActualRole!=ESoccerPlayerRole::Goalkeeper) { ++Stats.BadRoster; return; }
+            ++Keepers; continue;
+        }
+        if (ActualRole==ESoccerPlayerRole::Goalkeeper) { ++Stats.BadRoster; return; }
+        const int32 Line=SlotRole==ESoccerPlayerRole::Defender?0:(SlotRole==ESoccerPlayerRole::Midfielder?1:
+            (SlotRole==ESoccerPlayerRole::Forward?2:-1));
+        if (Line<0) { ++Stats.BadRoster; return; }
+        const FVector Pos=Player->GetActorLocation()-OwnGoal;
+        const FVector Ref=GetFormationSlotWorldLocation(Team,*Slot)-OwnGoal;
+        const float X=100.0f*FVector::DotProduct(Pos,Forward)/Length;
+        const float Y=100.0f*FVector::DotProduct(Pos,Lateral)/Width;
+        const float RefX=100.0f*FVector::DotProduct(Ref,Forward)/Length;
+        const float RefY=100.0f*FVector::DotProduct(Ref,Lateral)/Width;
+        if (!FMath::IsFinite(X) || !FMath::IsFinite(Y) || !FMath::IsFinite(RefX) || !FMath::IsFinite(RefY))
+        { ++Stats.BadGeometry; return; }
+        Sample.Add(Line,X,Y,RefX,RefY);
+        if (ActualRole!=SlotRole) ++Sample.RoleMismatch;
+        if (Cast<AThirdPersonCppCharacter>(Player)) ++Sample.Humans;
+    }
+    if (Keepers!=1 || Sample.Actual.Count!=6) { ++Stats.BadRoster; return; }
+    int32 Bucket=4;
+    if (bControlled)
+    {
+        if (ControlTeam==Team) Bucket=IsCollectiveAttackingTransitionActiveForTeam(Team)?1:0;
+        else Bucket=IsCollectiveDefensiveTransitionActiveForTeam(Team)?3:2;
+    }
+    const auto& State=Team==ESoccerTeam::PlayerTeam?PlayerReorganizationIC633:OpponentReorganizationIC633;
+    const bool bFade=bControlled && State.bArmed && State.bFading && !State.bPassSuspendedIC6332;
+    int32 PlanIndex=-1;
+    if (bControlled)
+    {
+        const auto& Plan=GetTacticalPlanForTeamInternal(Team);
+        if (ControlTeam==Team)
+            PlanIndex=Plan.AttackingTransition==ESoccerAttackingTransition::Balanced?0:
+                (Plan.AttackingTransition==ESoccerAttackingTransition::RetainPossession?1:
+                (Plan.AttackingTransition==ESoccerAttackingTransition::CounterAttack?2:3));
+        else
+            PlanIndex=Plan.DefensiveTransition==ESoccerDefensiveTransition::Balanced?0:
+                (Plan.DefensiveTransition==ESoccerDefensiveTransition::Regroup?1:
+                (Plan.DefensiveTransition==ESoccerDefensiveTransition::CounterPress?2:3));
+    }
+    Stats.Buckets[Bucket].Observe(Sample,bFade,PlanIndex);
+}
+
+void ASoccerMatchManager::UpdateCollectiveShapeDiagnosticsIC71()
+{
+    if (!bLogCollectiveShapeIC71 || bShapeFinalIC71) return;
+    const UWorld* World=GetWorld();
+    if (!World) return;
+    const float Now=World->GetTimeSeconds();
+    if (!FMath::IsFinite(Now)) return;
+    if (Now>=NextShapeSampleIC71)
+    {
+        NextShapeSampleIC71=Now+(FMath::IsFinite(CollectiveShapeSampleIntervalIC71)?FMath::Clamp(CollectiveShapeSampleIntervalIC71,0.1f,1.0f):0.25f);
+        ++ShapeTicksIC71;
+        if (bMatchAborted5M || bSessionPaused5M || !ActiveMatchState || !IsMatchPeriodGameplayActive() ||
+            VisualSubstitutionPhase!=ESoccerVisualSubstitutionPhase::None || !bUseFormationForOpenPlayStructure ||
+            MatchPlayState!=ESoccerMatchPlayState::Playing || IsRestartContextActive() || !IsValid(SoccerBall))
+            ++ShapeSkipContextIC71;
+        else if (IsBallSecuredByGoalkeeperHands()) ++ShapeSkipHandsIC71;
+        else
+        {
+            const double Started=FPlatformTime::Seconds();
+            const ESoccerTeam ControlTeam=IsValid(PossessingCharacter)?PossessingCharacter->GetTeam():ESoccerTeam::PlayerTeam;
+            const bool bControlled=IsValid(PossessingCharacter) && HasControlledCounterPressCarrierIC61(GetOppositeTeam(ControlTeam));
+            SampleCollectiveShapeIC71(ESoccerTeam::PlayerTeam,bControlled,ControlTeam,PlayerShapeIC71);
+            SampleCollectiveShapeIC71(ESoccerTeam::OpponentTeam,bControlled,ControlTeam,OpponentShapeIC71);
+            const double Elapsed=FMath::Max(0.0,(FPlatformTime::Seconds()-Started)*1000.0);
+            ++ShapeCallsIC71; ShapeTotalMsIC71+=Elapsed; ShapeMaxMsIC71=FMath::Max(ShapeMaxMsIC71,Elapsed);
+        }
+    }
+    if (Now>=NextShapeReportIC71)
+    {
+        FlushCollectiveShapeDiagnosticsIC71(TEXT("PERIODIC"),false);
+        NextShapeReportIC71=Now+(FMath::IsFinite(CollectiveShapeReportIntervalIC71)?FMath::Clamp(CollectiveShapeReportIntervalIC71,10.0f,120.0f):30.0f);
+    }
+}
+
+void ASoccerMatchManager::FlushCollectiveShapeDiagnosticsIC71(const TCHAR* Reason,bool bFinal)
+{
+    if (bShapeFinalIC71) return;
+    if (bFinal) bShapeFinalIC71=true;
+    if (!bLogCollectiveShapeIC71) return;
+    const float Now=GetWorld()?GetWorld()->GetTimeSeconds():0.0f;
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] CFG %s t=%.2f dt=%.2f"),Reason,Now,(FMath::IsFinite(CollectiveShapeSampleIntervalIC71)?FMath::Clamp(CollectiveShapeSampleIntervalIC71,0.1f,1.0f):0.25f));
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] TICK n=%d ctx=%d hands=%d"),ShapeTicksIC71,ShapeSkipContextIC71,ShapeSkipHandsIC71);
+    UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] COST n=%d ms=%.3f max=%.4f"),ShapeCallsIC71,ShapeTotalMsIC71,ShapeMaxMsIC71);
+    const auto ReportTeam=[&](int32 TeamIndex,const FCollectiveShapeDiagnosticsIC71& Stats)
+    {
+        int32 Valid=0;
+        bool bPlanMismatch=false;
+        for (int32 Phase=0; Phase<5; ++Phase)
+        {
+            const auto& B=Stats.Buckets[Phase];
+            Valid+=B.Samples;
+            if (B.Plans[0]+B.Plans[1]+B.Plans[2]+B.Plans[3]!=(Phase==4?0:B.Samples)) bPlanMismatch=true;
+        }
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] TEAM t=%d n=%d valid=%d"),TeamIndex,Stats.Attempts,Valid);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] REJECT t=%d roster=%d geom=%d"),TeamIndex,Stats.BadRoster,Stats.BadGeometry);
+        for (int32 Phase=0; Phase<5; ++Phase)
+        {
+            const auto& B=Stats.Buckets[Phase];
+            if (!B.Samples) continue;
+            const double N=static_cast<double>(B.Samples);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] SAMPLE t=%d p=%d n=%d fade=%d"),TeamIndex,Phase,B.Samples,B.Fade);
+            if (Phase!=4)
+            {
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] PLAN t=%d p=%d bal=%d ret=%d"),TeamIndex,Phase,B.Plans[0],B.Plans[1]);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] PLAN2 t=%d p=%d ct=%d other=%d"),TeamIndex,Phase,B.Plans[2],B.Plans[3]);
+            }
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] ROSTER t=%d p=%d human=%d"),TeamIndex,Phase,B.HumanSamples);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] OUT t=%d p=%d out=%d role=%d"),TeamIndex,Phase,B.OutsidePlayers,B.RoleMismatch);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] SIZE t=%d p=%d d=%.2f w=%.2f"),TeamIndex,Phase,B.DepthSum/N,B.WidthSum/N);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] REF t=%d p=%d d=%.2f w=%.2f"),TeamIndex,Phase,B.RefDepthSum/N,B.RefWidthSum/N);
+            UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] MAX t=%d p=%d d=%.2f w=%.2f"),TeamIndex,Phase,B.DepthMax,B.WidthMax);
+            for (int32 Pair=0; Pair<3; ++Pair)
+            {
+                const auto& G=B.Gaps[Pair];
+                if (!G.Count) continue;
+                const double K=static_cast<double>(G.Count);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] GAP t=%d p=%d l=%d n=%d"),TeamIndex,Phase,Pair,G.Count);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] CENT t=%d p=%d l=%d a=%.2f r=%.2f"),TeamIndex,Phase,Pair,G.Sum/K,G.RefSum/K);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] EDGE t=%d p=%d l=%d a=%.2f max=%.2f"),TeamIndex,Phase,Pair,G.EdgeSum/K,G.EdgeMax);
+                UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] INV t=%d p=%d l=%d n=%d"),TeamIndex,Phase,Pair,G.Inverted);
+            }
+        }
+        const int32 Mask=(Stats.Attempts!=Valid+Stats.BadRoster+Stats.BadGeometry?1:0) |
+            (Stats.Attempts!=ShapeCallsIC71?2:0) |
+            (ShapeTicksIC71!=ShapeCallsIC71+ShapeSkipContextIC71+ShapeSkipHandsIC71?4:0) | (bPlanMismatch?8:0);
+        UE_LOG(LogTemp,Log,TEXT("[CollectiveAI7.1] AUDIT t=%d mask=%d"),TeamIndex,Mask);
+    };
+    ReportTeam(0,PlayerShapeIC71); ReportTeam(1,OpponentShapeIC71);
 }
 
 void ASoccerMatchManager::UpdateCollectiveTriangleDiagnosticsIC31()
@@ -2194,6 +2363,14 @@ void ASoccerMatchManager::UpdateGroundBodyContests(float DeltaTime)
 
 void ASoccerMatchManager::InitializeMatchClock()
 {
+    PlayerShapeIC71=FCollectiveShapeDiagnosticsIC71();
+    OpponentShapeIC71=FCollectiveShapeDiagnosticsIC71();
+    bShapeFinalIC71=false;
+    ShapeTicksIC71=ShapeSkipContextIC71=ShapeSkipHandsIC71=ShapeCallsIC71=0;
+    ShapeTotalMsIC71=ShapeMaxMsIC71=0.0;
+    const float ShapeNowIC71=GetWorld()?GetWorld()->GetTimeSeconds():0.0f;
+    NextShapeSampleIC71=ShapeNowIC71;
+    NextShapeReportIC71=ShapeNowIC71+(FMath::IsFinite(CollectiveShapeReportIntervalIC71)?FMath::Clamp(CollectiveShapeReportIntervalIC71,10.0f,120.0f):30.0f);
     PlayerReorganizationIC633=FCollectiveReorganizationStateIC633();
     OpponentReorganizationIC633=FCollectiveReorganizationStateIC633();
     PlayerCounterPressIC61 = FCollectiveCounterPressSnapshotIC61();
@@ -2585,6 +2762,7 @@ void ASoccerMatchManager::AbortMatch5M()
     if (bMatchAborted5M || CurrentMatchPeriod == ESoccerMatchPeriod::FullTime) return;
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("ABORT"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("ABORT"), true);
+    FlushCollectiveShapeDiagnosticsIC71(TEXT("ABORT"), true);
     bMatchAborted5M = true;
     bSessionPaused5M = true;
     bCurrentHalfClockStarted = false;
@@ -2613,6 +2791,7 @@ void ASoccerMatchManager::BeginFullTime()
     CurrentMatchPeriod = ESoccerMatchPeriod::FullTime;
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("FULL_TIME"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("FULL_TIME"), true);
+    FlushCollectiveShapeDiagnosticsIC71(TEXT("FULL_TIME"), true);
     AppendMatchTimeline5I(TEXT("FINAL DEL PARTIDO"),
         FString::Printf(TEXT("RESULTADO: %d - %d"),
             PlayerTeamScore, OpponentTeamScore));

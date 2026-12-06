@@ -360,6 +360,86 @@ struct FCollectiveReorganizationDiagnosticsIC633
     float MaxAttackShift=0.0f, MaxDefenseShift=0.0f;
 };
 
+// IC7.1: observed formation geometry, in percent of pitch length/width.
+// The nominal formation is a reference, not a commanded destination.
+struct FCollectiveShapeExtentIC71
+{
+    int32 Count=0;
+    double SumX=0.0;
+    float MinX=0.0f, MaxX=0.0f, MinY=0.0f, MaxY=0.0f;
+    void Add(float X,float Y)
+    {
+        if (Count==0) { MinX=MaxX=X; MinY=MaxY=Y; }
+        else
+        {
+            MinX=FMath::Min(MinX,X); MaxX=FMath::Max(MaxX,X);
+            MinY=FMath::Min(MinY,Y); MaxY=FMath::Max(MaxY,Y);
+        }
+        ++Count; SumX+=X;
+    }
+    double Center() const { return Count>0?SumX/Count:0.0; }
+    float Depth() const { return MaxX-MinX; }
+    float Width() const { return MaxY-MinY; }
+};
+
+struct FCollectiveShapeSampleIC71
+{
+    FCollectiveShapeExtentIC71 Actual, Nominal, ActualLines[3], NominalLines[3];
+    int32 Humans=0, Outside=0, RoleMismatch=0;
+    void Add(int32 Line,float X,float Y,float RefX,float RefY)
+    {
+        Actual.Add(X,Y); Nominal.Add(RefX,RefY);
+        ActualLines[Line].Add(X,Y); NominalLines[Line].Add(RefX,RefY);
+        if (X<0.0f || X>100.0f || FMath::Abs(Y)>50.0f) ++Outside;
+    }
+};
+
+struct FCollectiveShapeGapIC71
+{
+    int32 Count=0, Inverted=0;
+    double Sum=0.0, RefSum=0.0, EdgeSum=0.0, EdgeMax=0.0;
+    void Observe(const FCollectiveShapeExtentIC71& Rear,const FCollectiveShapeExtentIC71& Front,
+        const FCollectiveShapeExtentIC71& RefRear,const FCollectiveShapeExtentIC71& RefFront)
+    {
+        if (!Rear.Count || !Front.Count || !RefRear.Count || !RefFront.Count) return;
+        const double Gap=Front.Center()-Rear.Center();
+        const double Edge=static_cast<double>(Front.MinX)-Rear.MaxX;
+        EdgeMax=Count==0?Edge:FMath::Max(EdgeMax,Edge);
+        ++Count; Sum+=Gap; RefSum+=RefFront.Center()-RefRear.Center(); EdgeSum+=Edge;
+        if (Gap<0.0) ++Inverted;
+    }
+};
+
+struct FCollectiveShapeBucketIC71
+{
+    int32 Samples=0, Fade=0, HumanSamples=0, OutsidePlayers=0, RoleMismatch=0;
+    double DepthSum=0.0, WidthSum=0.0, RefDepthSum=0.0, RefWidthSum=0.0;
+    float DepthMax=0.0f, WidthMax=0.0f;
+    int32 Plans[4]={0,0,0,0}; // balanced, retain/regroup, counter, other; controlled samples only
+    FCollectiveShapeGapIC71 Gaps[3]; // DM, MF, DF when midfield absent
+    void Observe(const FCollectiveShapeSampleIC71& Sample,bool bFade,int32 PlanIndex)
+    {
+        ++Samples; if (bFade) ++Fade;
+        if (PlanIndex>=0 && PlanIndex<4) ++Plans[PlanIndex];
+        if (Sample.Humans>0) ++HumanSamples;
+        OutsidePlayers+=Sample.Outside; RoleMismatch+=Sample.RoleMismatch;
+        DepthSum+=Sample.Actual.Depth(); WidthSum+=Sample.Actual.Width();
+        RefDepthSum+=Sample.Nominal.Depth(); RefWidthSum+=Sample.Nominal.Width();
+        DepthMax=FMath::Max(DepthMax,Sample.Actual.Depth());
+        WidthMax=FMath::Max(WidthMax,Sample.Actual.Width());
+        Gaps[0].Observe(Sample.ActualLines[0],Sample.ActualLines[1],Sample.NominalLines[0],Sample.NominalLines[1]);
+        Gaps[1].Observe(Sample.ActualLines[1],Sample.ActualLines[2],Sample.NominalLines[1],Sample.NominalLines[2]);
+        if (!Sample.ActualLines[1].Count)
+            Gaps[2].Observe(Sample.ActualLines[0],Sample.ActualLines[2],Sample.NominalLines[0],Sample.NominalLines[2]);
+    }
+};
+
+struct FCollectiveShapeDiagnosticsIC71
+{
+    int32 Attempts=0, BadRoster=0, BadGeometry=0;
+    FCollectiveShapeBucketIC71 Buckets[5]; // attack, attack transition, defense, defense transition, free
+};
+
 // IC6.4: observed coach requests at actual controlled-team switches.
 struct FCollectiveTransitionRequestsIC64
 {
@@ -2402,6 +2482,10 @@ bool IsPenaltyMatchStateActive() const;
     // IC6.4 diagnostics only: no policy may depend on this switch.
     bool ShouldCollectTransitionDiagnosticsIC64() const;
     void ReportCollectiveTransitionDiagnosticsIC64(const TCHAR* Reason,float Now,bool bFinal) const;
+    void UpdateCollectiveShapeDiagnosticsIC71();
+    void FlushCollectiveShapeDiagnosticsIC71(const TCHAR* Reason,bool bFinal);
+    void SampleCollectiveShapeIC71(ESoccerTeam Team,bool bControlled,ESoccerTeam ControlTeam,
+        FCollectiveShapeDiagnosticsIC71& Stats) const;
     bool ShouldLogCollectiveReorganizationIC633() const;
     void RecordCollectiveReorganizationShiftIC633(ESoccerTeam Team,bool bAttack,float Shift) const;
 
@@ -3616,6 +3700,22 @@ bool IsPenaltyMatchStateActive() const;
     // Configure before the match. IC5 master and individual log flags still apply.
     UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC6.4", meta = (ClampMin = "0", ClampMax = "2", UIMin = "0", UIMax = "2", ToolTip = "0 Off, 1 Compact, 2 Detailed. Diagnostics only; set before kickoff."))
     int32 CollectiveTransitionLogModeIC64 = 1;
+
+    // Independent, observational IC7 baseline; no changes to movement or orders.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC7.1")
+    bool bLogCollectiveShapeIC71 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC7.1", meta = (ClampMin = "0.1", ClampMax = "1.0"))
+    float CollectiveShapeSampleIntervalIC71 = 0.25f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Collective AI|IC7.1", meta = (ClampMin = "10.0", ClampMax = "120.0"))
+    float CollectiveShapeReportIntervalIC71 = 30.0f;
+
+    FCollectiveShapeDiagnosticsIC71 PlayerShapeIC71, OpponentShapeIC71;
+    float NextShapeSampleIC71=0.0f, NextShapeReportIC71=0.0f;
+    bool bShapeFinalIC71=false;
+    int32 ShapeTicksIC71=0, ShapeSkipContextIC71=0, ShapeSkipHandsIC71=0, ShapeCallsIC71=0;
+    double ShapeTotalMsIC71=0.0, ShapeMaxMsIC71=0.0;
 
     FCollectiveReorganizationTimingIC64 ReorganizationTimingIC64;
     FCollectiveReorganizationStateIC633 PlayerReorganizationIC633;
