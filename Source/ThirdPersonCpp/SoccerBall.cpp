@@ -20,6 +20,8 @@
 #include "Sound/SoundBase.h"
 #include "Sound/SoundAttenuation.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "CoreGlobals.h"
 
 
 namespace
@@ -316,9 +318,31 @@ namespace
     }
 }
 
+void FSoccerBallPostPhysicsTick24::ExecuteTick(float DeltaTime, ELevelTick TickType,
+    ENamedThreads::Type /*CurrentThread*/, const FGraphEventRef& /*MyCompletionGraphEvent*/)
+{
+    if (IsValid(Target) && TickType != LEVELTICK_ViewportsOnly)
+        Target->TickPassiveContactPostPhysics24(DeltaTime * Target->CustomTimeDilation);
+}
+
+FString FSoccerBallPostPhysicsTick24::DiagnosticMessage()
+{
+    return GetNameSafe(Target) + TEXT("[KickDiag24 PostPhysics]");
+}
+
+FName FSoccerBallPostPhysicsTick24::DiagnosticContext(bool /*bDetailed*/)
+{
+    return FName(TEXT("SoccerBallPostPhysics24"));
+}
+
 ASoccerBall::ASoccerBall()
 {
     PrimaryActorTick.bCanEverTick = true;
+    PostPhysicsContactTick24.bCanEverTick = true;
+    PostPhysicsContactTick24.bStartWithTickEnabled = true;
+    PostPhysicsContactTick24.bRunOnAnyThread = false;
+    PostPhysicsContactTick24.TickGroup = TG_PostPhysics;
+    PostPhysicsContactTick24.EndTickGroup = TG_PostPhysics;
 
     BallMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BallMesh"));
     RootComponent = BallMesh;
@@ -366,6 +390,26 @@ void ASoccerBall::BeginPlay()
 
     ResolveMatchManager();
     ResetPassiveCharacterBodyContactTracking(true);
+
+    // Do not move the primary actor tick (damping, ground probe and stopping).
+    // The dedicated tick has its own lifecycle and executes once after physics.
+    if (bUseKickDiag24PostPhysics && GetLevel() &&
+        PrimaryActorTick.TickGroup <= TG_PostPhysics && GetNetMode() != NM_Client)
+    {
+        PostPhysicsContactTick24.Target = this;
+        PostPhysicsContactTick24.AddPrerequisite(this, PrimaryActorTick);
+        PostPhysicsContactTick24.SetTickFunctionEnable(true);
+        PostPhysicsContactTick24.RegisterTickFunction(GetLevel());
+        bKickDiag24PostPhysicsActive = PostPhysicsContactTick24.IsTickFunctionRegistered();
+    }
+    if (bLogKickDiag1 && bLogKickDiag24)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag24] INIT post=%d all=%d ball=%d"),
+            bKickDiag24PostPhysicsActive ? 1 : 0, bUseKickDiag24AllFootKicks ? 1 : 0,
+            static_cast<int32>(PrimaryActorTick.TickGroup));
+        if (bUseKickDiag24PostPhysics && !bKickDiag24PostPhysicsActive && GetNetMode() != NM_Client)
+            UE_LOG(LogTemp, Warning, TEXT("[KickDiag24] FALLBACK primary tick"));
+    }
 
     // Spatialize the kick, but calculate loudness relative to the human
     // player's actual position (not the third-person camera position).
@@ -499,6 +543,7 @@ void ASoccerBall::ResetPassiveCharacterBodyContactTracking(
 )
 {
     KickDiag2Kicker.Reset();
+    bKickDiag24FirstSamplePending = false;
     LastPassiveCharacterBodyContact = nullptr;
     LastPassiveCharacterBodyContactWorldTime = -1000.0f;
 
@@ -516,8 +561,12 @@ void ASoccerBall::BeginKickDiag2RelativeSweep(ASoccerAICharacter* Kicker,
 {
     // A later launch always invalidates the previous owner's sweep history.
     KickDiag2Kicker.Reset();
+    bKickDiag24FirstSamplePending = false;
+    const bool bDribbleIntent = Intent == ESoccerKickIntentDiag1::Drib || Intent == ESoccerKickIntentDiag1::Auto;
+    const bool bOtherFootIntent = Intent == ESoccerKickIntentDiag1::Pass || Intent == ESoccerKickIntentDiag1::Shot ||
+        Intent == ESoccerKickIntentDiag1::Clear || Intent == ESoccerKickIntentDiag1::Restart;
     if (!bUseKickDiag2RelativeSweep || KickDiag2RelativeSweepSeconds <= 0.f ||
-        (Intent != ESoccerKickIntentDiag1::Drib && Intent != ESoccerKickIntentDiag1::Auto) ||
+        (!bDribbleIntent && !(bUseKickDiag24AllFootKicks && bOtherFootIntent)) ||
         !IsValid(Kicker) || !GetWorld() || !BallMesh || !BallMesh->IsSimulatingPhysics())
     {
         return;
@@ -529,6 +578,8 @@ void ASoccerBall::BeginKickDiag2RelativeSweep(ASoccerAICharacter* Kicker,
     }
     KickDiag2Kicker = Kicker;
     KickDiag2StartTime = GetWorld()->GetTimeSeconds();
+    KickDiag24LaunchFrame = GFrameCounter;
+    bKickDiag24FirstSamplePending = true;
     KickDiag2PreviousCapsuleLocation = Capsule->GetComponentLocation();
     // Seed the ball and capsule at the same instant, after actual launch.
     PreviousPassiveCharacterBodyBallLocation = GetActorLocation();
@@ -544,6 +595,24 @@ void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
     }
 
     const FVector CurrentBallLocation = GetActorLocation();
+
+    // A launch late in this frame may have set velocity after the physics step.
+    // Do not consume its matched seed with an unchanged ball and a moved capsule.
+    // Only defer this exact same-frame, zero-travel sample; later stationary
+    // frames keep the original passive-contact semantics.
+    if (bKickDiag24PostPhysicsActive && bKickDiag24FirstSamplePending &&
+        KickDiag2Kicker.IsValid() && bHasPreviousPassiveCharacterBodyBallLocation &&
+        GFrameCounter == KickDiag24LaunchFrame &&
+        FVector::DistSquared(CurrentBallLocation, PreviousPassiveCharacterBodyBallLocation) <= FMath::Square(KINDA_SMALL_NUMBER))
+    {
+        if (bLogKickDiag1 && bLogKickDiag24)
+            for (const auto& Sample : KickSamplesDiag1)
+                if (Sample.Kicker.Get() == KickDiag2Kicker.Get() && Sample.NextLaunch == 0)
+                    UE_LOG(LogTemp, Display, TEXT("[KickDiag24] SEED id=%u f=%llu keep=1"),
+                        Sample.Id, static_cast<unsigned long long>(GFrameCounter));
+        return;
+    }
+    bKickDiag24FirstSamplePending = false;
     UpdateKickDiag21History(CurrentBallLocation);
 
     // Sample capsule motion even when this frame exits the passive detector
@@ -575,7 +644,10 @@ void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
         RelativeKicker = nullptr;
     }
     if (!RelativeKicker)
+    {
         KickDiag2Kicker.Reset();
+        bKickDiag24FirstSamplePending = false;
+    }
 
     const auto AdvanceTrackingSample =
         [this]()
@@ -914,6 +986,7 @@ void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
     }
     NotifyKickContactDiag1(BestCharacter, true);
     KickDiag2Kicker.Reset();
+    bKickDiag24FirstSamplePending = false;
     LastPassiveCharacterBodyContact = BestCharacter;
     LastPassiveCharacterBodyContactWorldTime = CurrentWorldTime;
     PreviousPassiveCharacterBodyBallLocation = ContactBallLocation;
@@ -1629,10 +1702,31 @@ bool ASoccerBall::BuildPredictedTrajectoryInternal(
     return bCachedTrajectoryValid;
 }
 
+void ASoccerBall::TickPassiveContactPostPhysics24(float DeltaTime)
+{
+    if (!bKickDiag24PostPhysicsActive) return;
+    KickDiag24LastPostFrame = GFrameCounter;
+    if (!IsActorTickEnabled())
+    {
+        // If the owner is explicitly suspended, do not accumulate a stale chord.
+        ResetPassiveCharacterBodyContactTracking(false);
+        return;
+    }
+    if (!BallMesh || !BallMesh->IsSimulatingPhysics())
+        ResetPassiveCharacterBodyContactTracking(false);
+    else if (GetWorld())
+        UpdatePassiveCharacterBodyContact(DeltaTime);
+
+    // Both the contact counters and 0.2-s sample now see resolved physics.
+    UpdateKickSamplesDiag1();
+}
+
 void ASoccerBall::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
-    UpdateKickSamplesDiag1();
+    KickDiag24LastPrimaryFrame = GFrameCounter;
+    if (!bKickDiag24PostPhysicsActive)
+        UpdateKickSamplesDiag1();
 
     if (BallMesh == nullptr)
     {
@@ -1654,7 +1748,8 @@ void ASoccerBall::Tick(float DeltaTime)
         return;
     }
 
-    UpdatePassiveCharacterBodyContact(DeltaTime);
+    if (!bKickDiag24PostPhysicsActive)
+        UpdatePassiveCharacterBodyContact(DeltaTime);
 
     const FVector BallLocation =
         GetActorLocation();
@@ -2316,6 +2411,7 @@ void ASoccerBall::OnBallHit(
         if (auto* Character = Cast<ASoccerCharacterBase>(OtherActor))
         {
             KickDiag2Kicker.Reset();
+            bKickDiag24FirstSamplePending = false;
             ASoccerRondoGameMode::Report(Character, this, ERondoContact::Body, GetActorLocation());
         }
     }
@@ -2335,6 +2431,7 @@ void ASoccerBall::OnBallHit(
     if (SafeImpactNormal.Z < 0.55f)
     {
         KickDiag2Kicker.Reset();
+        bKickDiag24FirstSamplePending = false;
         PreviousPassiveCharacterBodyBallLocation = GetActorLocation();
         bHasPreviousPassiveCharacterBodyBallLocation = true;
     }
@@ -3529,8 +3626,9 @@ void ASoccerBall::RecordKickDiag1(ASoccerAICharacter* Kicker,
     Sample.StartTime = GetWorld()->GetTimeSeconds();
     Sample.BallStart = GetActorLocation();
     Sample.PlayerStart = PlayerLocation;
+    Sample.Diag24LaunchFrame = Sample.Diag24PreviousFrame = Sample.Diag24CurrentFrame = GFrameCounter;
     const FVector BallVelocity = GetBallPhysicsVelocity();
-    if (bLogKickDiag21)
+    if (bLogKickDiag21 || bLogKickDiag24)
     {
         if (const UCapsuleComponent* Capsule = Kicker->GetCapsuleComponent())
         {
@@ -3551,6 +3649,20 @@ void ASoccerBall::RecordKickDiag1(ASoccerAICharacter* Kicker,
         Sample.Id, PlayerVelocity.Size2D(), BallVelocity.Size2D(), BallVelocity.Z);
     UE_LOG(LogTemp, Display, TEXT("[KickDiag] REQ id=%u v=%.0f via=%s time=%.2f"),
         Sample.Id, RequestedSpeed, Method, Sample.StartTime);
+    if (bLogKickDiag24)
+    {
+        const UCharacterMovementComponent* Movement = Kicker->GetCharacterMovement();
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag24] FRAME id=%u f=%llu post=%d rel=%d"),
+            Sample.Id, static_cast<unsigned long long>(Sample.Diag24LaunchFrame),
+            bKickDiag24PostPhysicsActive ? 1 : 0, KickDiag2Kicker.Get() == Kicker ? 1 : 0);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag24] PHASE id=%u main=%d post=%d"),
+            Sample.Id, KickDiag24LastPrimaryFrame == GFrameCounter ? 1 : 0,
+            KickDiag24LastPostFrame == GFrameCounter ? 1 : 0);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag24] GROUP id=%u ball=%d bot=%d move=%d"),
+            Sample.Id, static_cast<int32>(PrimaryActorTick.TickGroup),
+            static_cast<int32>(Kicker->PrimaryActorTick.TickGroup),
+            Movement ? static_cast<int32>(Movement->PrimaryComponentTick.TickGroup) : -1);
+    }
     if (bLogKickDiag23 && (Intent == ESoccerKickIntentDiag1::Drib || Intent == ESoccerKickIntentDiag1::Auto))
     {
         // Post-launch audit using applied velocity and current capsule. It is
@@ -3607,7 +3719,7 @@ void ASoccerBall::NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool b
 // KickDiag2.1 ---------------------------------------------------------------
 void ASoccerBall::UpdateKickDiag21History(const FVector& BallLocation)
 {
-    if (!bLogKickDiag1 || !bLogKickDiag21 || !GetWorld()) return;
+    if (!bLogKickDiag1 || (!bLogKickDiag21 && !bLogKickDiag24) || !GetWorld()) return;
     const float Now = GetWorld()->GetTimeSeconds();
     for (auto& Sample : KickSamplesDiag1)
     {
@@ -3622,9 +3734,20 @@ void ASoccerBall::UpdateKickDiag21History(const FVector& BallLocation)
         Sample.Diag21PreviousCapsule = Sample.Diag21CurrentCapsule;
         Sample.Diag21PreviousBall = Sample.Diag21CurrentBall;
         Sample.Diag21PreviousTime = Sample.Diag21CurrentTime;
+        Sample.Diag24PreviousFrame = Sample.Diag24CurrentFrame;
         Sample.Diag21CurrentCapsule = Capsule->GetComponentLocation();
         Sample.Diag21CurrentBall = BallLocation;
         Sample.Diag21CurrentTime = Now;
+        Sample.Diag24CurrentFrame = GFrameCounter;
+        if (bLogKickDiag24 && !Sample.bDiag24FirstSampleLogged)
+        {
+            Sample.bDiag24FirstSampleLogged = true;
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag24] FIRST id=%u f=%llu ms=%.1f"),
+                Sample.Id, static_cast<unsigned long long>(GFrameCounter), (Now - Sample.StartTime) * 1000.f);
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag24] DELTA id=%u p=%.1f b=%.1f next=%u"),
+                Sample.Id, FVector::Dist(Sample.Diag21CurrentCapsule, Sample.Diag21LaunchCapsule),
+                FVector::Dist(BallLocation, Sample.BallStart), Sample.NextLaunch);
+        }
     }
 }
 
@@ -3636,7 +3759,7 @@ void ASoccerBall::LogKickDiag21SelfSweep(ASoccerCharacterBase* Character,
     const FVector& IncomingVelocity, const FVector& PlayerVelocity,
     const FVector& OutgoingVelocity) const
 {
-    if (!bLogKickDiag1 || !bLogKickDiag21 || !IsValid(Character) || !GetWorld()) return;
+    if (!bLogKickDiag1 || (!bLogKickDiag21 && !bLogKickDiag24) || !IsValid(Character) || !GetWorld()) return;
     const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
     if (!IsValid(Capsule)) return;
 
@@ -3666,9 +3789,26 @@ void ASoccerBall::LogKickDiag21SelfSweep(ASoccerCharacterBase* Character,
             ? FVector::Dist(SweepStart, Sample.Diag21PreviousBall) : -1.f;
         const float EndError = Sample.bDiag21History
             ? FVector::Dist(SweepEnd, Sample.Diag21CurrentBall) : -1.f;
-        const bool bAligned = Sample.bDiag21History && HistoryDt > KINDA_SMALL_NUMBER &&
+        const bool bSameFramePair = bKickDiag24PostPhysicsActive &&
+            Sample.Diag24PreviousFrame == Sample.Diag24CurrentFrame;
+        const float GeometryDt = HistoryDt > KINDA_SMALL_NUMBER ? HistoryDt :
+            (bSameFramePair ? DeltaTime : 0.f);
+        const bool bAligned = Sample.bDiag21History && GeometryDt > KINDA_SMALL_NUMBER &&
             StartError <= 1.f && EndError <= 1.f;
         const FVector ObservedDelta = Sample.Diag21CurrentCapsule - Sample.Diag21PreviousCapsule;
+        if (bLogKickDiag24)
+        {
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag24] HIT id=%u f=%llu rel=%d"),
+                Id, static_cast<unsigned long long>(GFrameCounter), bRelativeSweep ? 1 : 0);
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag24] PAIR id=%u from=%llu to=%llu"),
+                Id, static_cast<unsigned long long>(Sample.Diag24PreviousFrame),
+                static_cast<unsigned long long>(Sample.Diag24CurrentFrame));
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag24] DT id=%u ms=%.1f approx=%d"),
+                Id, GeometryDt * 1000.f, HistoryDt <= KINDA_SMALL_NUMBER && bSameFramePair ? 1 : 0);
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag24] MOT id=%u p=%.1f b=%.1f used=%.1f"),
+                Id, ObservedDelta.Size(), FVector::Dist(SweepStart, SweepEnd), UsedCapsuleDelta.Size());
+        }
+        if (!bLogKickDiag21) continue;
 
         const auto LogVector = [&](const TCHAR* Key, const FVector& Value)
         {
@@ -3694,9 +3834,9 @@ void ASoccerBall::LogKickDiag21SelfSweep(ASoccerCharacterBase* Character,
         if (bAligned)
         {
             const float MeasuredApproach = -FVector::DotProduct(
-                (SweepEnd - SweepStart - ObservedDelta) / HistoryDt, Normal);
+                (SweepEnd - SweepStart - ObservedDelta) / GeometryDt, Normal);
             const float UsedApproach = -FVector::DotProduct(
-                (SweepEnd - UsedStart) / HistoryDt, Normal);
+                (SweepEnd - UsedStart) / GeometryDt, Normal);
             UE_LOG(LogTemp, Display, TEXT("[KickDiag21] GEO id=%u n=%u obs=%.1f used=%.1f"),
                 Id, N, MeasuredApproach, UsedApproach);
             UE_LOG(LogTemp, Display, TEXT("[KickDiag21] REAL id=%u n=%u s=%.1f e=%.1f"),
@@ -3716,7 +3856,7 @@ void ASoccerBall::LogKickDiag21SelfSweep(ASoccerCharacterBase* Character,
                 if (AltNormal.IsNearlyZero()) AltNormal = -IncomingVelocity.GetSafeNormal();
                 const float AltApproach = -FVector::DotProduct(IncomingVelocity - PlayerVelocity, AltNormal);
                 const float AltGeomApproach = -FVector::DotProduct(
-                    (SweepEnd - ObservedStart) / HistoryDt, AltNormal);
+                    (SweepEnd - ObservedStart) / GeometryDt, AltNormal);
                 UE_LOG(LogTemp, Display, TEXT("[KickDiag21] ALTV id=%u n=%u vel=%.1f geo=%.1f"),
                     Id, N, AltApproach, AltGeomApproach);
             }
@@ -3797,6 +3937,11 @@ void ASoccerBall::UpdateKickSamplesDiag1(bool bClosing)
 
 void ASoccerBall::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    if (PostPhysicsContactTick24.IsTickFunctionRegistered())
+        PostPhysicsContactTick24.UnRegisterTickFunction();
+    PostPhysicsContactTick24.RemovePrerequisite(this, PrimaryActorTick);
+    PostPhysicsContactTick24.Target = nullptr;
+    bKickDiag24PostPhysicsActive = false;
     UpdateKickSamplesDiag1(true);
     Super::EndPlay(EndPlayReason);
 }

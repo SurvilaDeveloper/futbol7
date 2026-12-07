@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Engine/EngineBaseTypes.h"
 #include "SoccerInterceptionTypes.h"
 #include "SoccerKickDiag1.h"
 #include "SoccerBall.generated.h"
@@ -13,6 +14,26 @@ class ASoccerCharacterBase;
 class ASoccerMatchManager;
 class USoundBase;
 class USoundAttenuation;
+class ASoccerBall;
+
+// Dedicated game-thread tick: only the passive contact sweep and its samples.
+USTRUCT()
+struct THIRDPERSONCPP_API FSoccerBallPostPhysicsTick24 : public FTickFunction
+{
+    GENERATED_BODY()
+
+    ASoccerBall* Target = nullptr;
+    virtual void ExecuteTick(float DeltaTime, ELevelTick TickType,
+        ENamedThreads::Type CurrentThread, const FGraphEventRef& MyCompletionGraphEvent) override;
+    virtual FString DiagnosticMessage() override;
+    virtual FName DiagnosticContext(bool bDetailed) override;
+};
+
+template<>
+struct TStructOpsTypeTraits<FSoccerBallPostPhysicsTick24> : public TStructOpsTypeTraitsBase2<FSoccerBallPostPhysicsTick24>
+{
+    enum { WithCopy = false };
+};
 
 UCLASS()
 class THIRDPERSONCPP_API ASoccerBall : public AActor
@@ -191,6 +212,23 @@ protected:
     virtual void BeginPlay() override;
 
 private:
+    friend struct FSoccerBallPostPhysicsTick24;
+
+    // Set before playing a match; the tick is registered once at BeginPlay.
+    UPROPERTY(EditAnywhere, Category = "Ball|Character Body Contact|KickDiag2.4")
+        bool bUseKickDiag24PostPhysics = true;
+    UPROPERTY(EditAnywhere, Category = "Ball|Character Body Contact|KickDiag2.4")
+        bool bUseKickDiag24AllFootKicks = true;
+    UPROPERTY(EditAnywhere, Category = "Ball|Debug|KickDiag2.4")
+        bool bLogKickDiag24 = true;
+
+    FSoccerBallPostPhysicsTick24 PostPhysicsContactTick24;
+    bool bKickDiag24PostPhysicsActive = false;
+    bool bKickDiag24FirstSamplePending = false;
+    uint64 KickDiag24LaunchFrame = 0;
+    uint64 KickDiag24LastPrimaryFrame = MAX_uint64, KickDiag24LastPostFrame = MAX_uint64;
+    void TickPassiveContactPostPhysics24(float DeltaTime);
+
     // Observer only: one independent window per launched bot kick.
     UPROPERTY(EditAnywhere, Category = "Ball|Debug|KickDiag1")
         bool bLogKickDiag1 = true;
@@ -239,6 +277,8 @@ private:
         FVector Diag21PreviousBall = FVector::ZeroVector;
         FVector Diag21CurrentBall = FVector::ZeroVector;
         float Diag21PreviousTime = 0.f, Diag21CurrentTime = 0.f;
+        uint64 Diag24LaunchFrame = 0, Diag24PreviousFrame = 0, Diag24CurrentFrame = 0;
+        bool bDiag24FirstSampleLogged = false;
     };
     TArray<FKickSampleDiag1> KickSamplesDiag1;
     uint32 KickSerialDiag1 = 0;
@@ -252,7 +292,7 @@ private:
         const FVector& IncomingVelocity, const FVector& PlayerVelocity,
         const FVector& OutgoingVelocity) const;
 
-    // Only the recent DRIB/AUTO kicker uses the moving-capsule sweep.
+    // Recent explicit bot foot-kick owner; KickDiag2.4 optionally covers all foot intents.
     UPROPERTY(EditAnywhere, Category = "Ball|Character Body Contact|KickDiag2")
         bool bUseKickDiag2RelativeSweep = true;
     UPROPERTY(EditAnywhere, Category = "Ball|Character Body Contact|KickDiag2", meta = (ClampMin = "0.0", ClampMax = "1.0"))
