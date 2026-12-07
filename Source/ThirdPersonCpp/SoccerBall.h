@@ -97,6 +97,11 @@ public:
         float MinTravelTime, float MaxTravelTime, bool bAirTarget, float MaxPredictionTime,
         float SampleInterval, TArray<FSoccerBallTrajectorySample>& OutSamples) const;
 
+    // KickDiag2.2: conservative, read-only test for a short inward foot touch.
+    bool WouldTargetKickCrossOwnBody22(const ASoccerAICharacter* Kicker,
+        const FVector& TargetLocation, float HorizontalSpeed,
+        float MinTravelTime, float MaxTravelTime) const;
+
     void KickToTarget(
         const FVector& TargetLocation,
         float HorizontalSpeed,

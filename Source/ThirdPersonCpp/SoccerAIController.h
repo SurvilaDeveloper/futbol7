@@ -330,6 +330,23 @@ private:
 		ASoccerAICharacter* SoccerCharacter
 	);
 
+    // Returns true when the current carry target is blocked; bOutMoving
+    // distinguishes a short real preparation from a rejected tactical option.
+    bool CheckAutoPassPreparation22(ASoccerAICharacter* Character, const FVector& Target,
+        float Speed, float MinTime, float MaxTime, bool& bOutMoving);
+    bool UpdateAutoPassPreparation22(ASoccerAICharacter* Character);
+    TWeakObjectPtr<ASoccerAICharacter> AutoPassPrepCharacter22;
+    TWeakObjectPtr<ASoccerBall> AutoPassPrepBall22;
+    uint32 AutoPassPrepSequence22 = 0;
+    bool bAutoPassPrepActive22 = false;
+    float AutoPassPrepUntil22 = -1000.f;
+    float AutoPassPrepLastStart22 = -1000.f;
+    float AutoPassPrepLastLog22 = -1000.f;
+    FVector AutoPassPrepBallStart22 = FVector::ZeroVector;
+    FVector AutoPassPrepTarget22 = FVector::ZeroVector;
+    FVector AutoPassPrepWaypoint22 = FVector::ZeroVector;
+    float AutoPassPrepSpeed22 = 0.f, AutoPassPrepMin22 = 0.f, AutoPassPrepMax22 = 0.f;
+
 	void ReturnToHomePosition();
 
 	void FacePawnTowardLocation(const FVector& TargetLocation, float DeltaTime);

@@ -664,6 +664,43 @@ void ASoccerAICharacter::ReleaseAIBall(bool bStartRecoveryCooldown)
 	RequestAIMovementReevaluation();
 }
 
+bool ASoccerAICharacter::WouldAutoPassCrossOwnBody22(const ASoccerBall* Ball,
+    const FVector& Target, float Speed, float MinTime, float MaxTime) const
+{
+    return bUseAutoPassOwnBodyGuard22 && IsValid(Ball) &&
+        Ball->WouldTargetKickCrossOwnBody22(this, Target, Speed, MinTime, MaxTime);
+}
+
+bool ASoccerAICharacter::PrepareDefensiveAutoPass22(const ASoccerBall* Ball,
+    FVector& InOutTarget, float& InOutSpeed, float MinTime, float MaxTime) const
+{
+    if (!IsValid(Ball)) return false;
+    InOutTarget = GetProfileAdjustedAutoPassTarget(Ball->GetActorLocation(), InOutTarget);
+    InOutSpeed = GetProfileAdjustedDribbleTouchSpeed(InOutSpeed, true);
+    float MontageSpeed = InOutSpeed;
+    if (bPlayImmediateDefensiveContactAnimation && !bAIKickMontageActive)
+    {
+        if (!SelectAIKickMontageForBallLocation(Ball->GetActorLocation(), InOutTarget, MontageSpeed, false))
+            MontageSpeed = InOutSpeed;
+    }
+    if (!WouldAutoPassCrossOwnBody22(Ball, InOutTarget, InOutSpeed, MinTime, MaxTime) &&
+        !WouldAutoPassCrossOwnBody22(Ball, InOutTarget, MontageSpeed, MinTime, MaxTime)) return true;
+    if (Ball->IsKickDiag1Enabled())
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag22] BLOCK phase=DEF bot=%s"), *GetName());
+    return false;
+}
+
+bool ASoccerAICharacter::RejectAutoPassImpact22(ASoccerBall* Ball,
+    const FVector& Target, float Speed, float MinTime, float MaxTime, const TCHAR* Phase)
+{
+    if (!WouldAutoPassCrossOwnBody22(Ball, Target, Speed, MinTime, MaxTime)) return false;
+    if (Ball->IsKickDiag1Enabled())
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag22] BLOCK phase=%s bot=%s"), Phase, *GetName());
+    Ball->LogKickMissDiag1(this,
+        FSoccerKickDiagScope1::Resolve(this, ESoccerKickIntentDiag1::Auto), TEXT("SELF_PATH"));
+    return true;
+}
+
 void ASoccerAICharacter::ExecuteImmediateAIContactKick(
 	ASoccerBall* SoccerBall,
 	const FVector& TargetLocation,
@@ -673,7 +710,8 @@ void ASoccerAICharacter::ExecuteImmediateAIContactKick(
 	bool bUseAirTarget,
 	bool bTreatAsShot,
 	bool bTreatAsControlledTouch,
-	bool bForceGroundPass
+	bool bForceGroundPass,
+    bool bControlledTouchPrepared22
 )
 {
     FSoccerKickDiagScope1 KickDiagScope(this, bTreatAsShot ? ESoccerKickIntentDiag1::Shot : bTreatAsControlledTouch ? ESoccerKickIntentDiag1::Auto : ESoccerKickIntentDiag1::Other, true);
@@ -689,8 +727,14 @@ void ASoccerAICharacter::ExecuteImmediateAIContactKick(
 
 	if (bTreatAsControlledTouch)
 	{
-		ExecutedTarget = GetProfileAdjustedAutoPassTarget(BallLocation, ExecutedTarget);
-		ExecutedSpeed = GetProfileAdjustedDribbleTouchSpeed(ExecutedSpeed, true);
+        if (!bControlledTouchPrepared22)
+        {
+            ExecutedTarget = GetProfileAdjustedAutoPassTarget(BallLocation, ExecutedTarget);
+            ExecutedSpeed = GetProfileAdjustedDribbleTouchSpeed(ExecutedSpeed, true);
+        }
+        if (!bUseAirTarget && !bForceGroundPass &&
+            RejectAutoPassImpact22(SoccerBall, ExecutedTarget, ExecutedSpeed,
+                MinTravelTime, MaxTravelTime, TEXT("CONTACT"))) return;
 	}
 	else
 	{
@@ -1957,6 +2001,9 @@ void ASoccerAICharacter::StartAIAutoPassToLocation(
 		return;
 	}
 
+    if (RejectAutoPassImpact22(ControlledBall, TargetLocation, HorizontalSpeed,
+        MinTravelTime, MaxTravelTime, TEXT("START"))) return;
+
 	float HorizontalSpeedToUse = HorizontalSpeed;
 	UAnimMontage* AutoPassMontage = SelectAIKickMontageForTarget(
 		TargetLocation,
@@ -2603,8 +2650,6 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
             }
         }
     }
-	bPendingAIKickHasImpactedBall = true;
-
 	FVector ExecutedKickTarget = PendingAIKickTarget;
 	float ExecutedKickHorizontalSpeed = PendingAIKickHorizontalSpeed;
 
@@ -2618,6 +2663,24 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 			ExecutedKickHorizontalSpeed,
 			true
 		);
+
+        if (!bPendingAIKickIsRestart && !bPendingAIKickUsesAirTarget && !bPendingAIKickForceGround6AN &&
+            RejectAutoPassImpact22(BallToKick, ExecutedKickTarget, ExecutedKickHorizontalSpeed,
+                PendingAIKickMinTravelTime, PendingAIKickMaxTravelTime, TEXT("MONTAGE")))
+        {
+            bKickDiagContactMissLogged = true;
+            // The ordinary montage released logical possession at start.
+            // Do not restore/freeze/teleport a ball that has kept moving.
+            CancelPendingAIKickAnimation(false);
+            if (GetWorld())
+                for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
+                    if (IsValid(*It) && (*It)->GetSoccerBall() == BallToKick)
+                    {
+                        (*It)->ReleaseControlledBallPossession(this);
+                        break;
+                    }
+            return;
+        }
 
 		PendingAIKickTarget = ExecutedKickTarget;
 		AIAutoPassBall = BallToKick;
@@ -2652,6 +2715,7 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 		);
 	}
 
+	bPendingAIKickHasImpactedBall = true;
 	const FVector ContactLocation = BallToKick->GetActorLocation();
 	const uint32 PreviousLaunchSerial = BallToKick->GetTargetKickLaunchSerial();
 	if (bPendingAIKickForceGround6AN)
@@ -3069,11 +3133,6 @@ void ASoccerAICharacter::ExecuteAIAutoPassImmediate(
 		return;
 	}
 
-	if (bPlayGenericKickAnimation)
-	{
-		StartAIKickAnimation();
-	}
-
 	ASoccerBall* BallToKick = ControlledBall;
 
 	const FVector ExecutedAutoPassTarget = GetProfileAdjustedAutoPassTarget(
@@ -3084,6 +3143,16 @@ void ASoccerAICharacter::ExecuteAIAutoPassImmediate(
 		HorizontalSpeed,
 		true
 	);
+
+    if (RejectAutoPassImpact22(BallToKick, ExecutedAutoPassTarget, ExecutedAutoPassSpeed,
+        MinTravelTime, MaxTravelTime, bAIDribbleTurnAutoPassActive ? TEXT("TURN") : TEXT("IMMEDIATE")))
+    {
+        // A rejected touch is not a release: retain the current logical
+        // possession until ordinary physical/rule checks say otherwise.
+        RequestAIMovementReevaluation();
+        return;
+    }
+    if (bPlayGenericKickAnimation) StartAIKickAnimation();
 
 	AIAutoPassBall = BallToKick;
 	bAIAutoPassActive = true;

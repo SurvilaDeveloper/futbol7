@@ -104,8 +104,17 @@ public:
 		bool bUseAirTarget,
 		bool bTreatAsShot,
 		bool bTreatAsControlledTouch,
-		bool bForceGroundPass = false
+		bool bForceGroundPass = false,
+        bool bControlledTouchPrepared22 = false
 	);
+
+    // Raw tactical preflight must not consume profile random numbers.
+    bool WouldAutoPassCrossOwnBody22(const ASoccerBall* Ball, const FVector& Target,
+        float Speed, float MinTime, float MaxTime) const;
+    // Defensive contact: sample the execution target/speed exactly once,
+    // before the referee or the previous carrier is notified.
+    bool PrepareDefensiveAutoPass22(const ASoccerBall* Ball, FVector& InOutTarget,
+        float& InOutSpeed, float MinTime, float MaxTime) const;
 
 	bool IsAIPossessingBall() const;
 
@@ -432,6 +441,12 @@ protected:
 	) override;
 
 private:
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Kick Timing|KickDiag2.2")
+        bool bUseAutoPassOwnBodyGuard22 = true;
+
+    bool RejectAutoPassImpact22(ASoccerBall* Ball, const FVector& Target,
+        float Speed, float MinTime, float MaxTime, const TCHAR* Phase);
+
     bool bKickDiagContactMissLogged = false;
     bool bTurnDiagMissLogged = false;
     TWeakObjectPtr<ASoccerBall> TurnDiagBall;
