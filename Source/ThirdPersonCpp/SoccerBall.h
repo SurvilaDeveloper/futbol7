@@ -188,6 +188,10 @@ private:
     UPROPERTY(EditAnywhere, Category = "Ball|Debug|KickDiag1")
         bool bLogKickDiag1 = true;
 
+    // KickDiag2.1: diagnostic snapshots only; never used by gameplay.
+    UPROPERTY(EditAnywhere, Category = "Ball|Debug|KickDiag2.1")
+        bool bLogKickDiag21 = true;
+
     struct FKickSampleDiag1
     {
         uint32 Id = 0;
@@ -201,10 +205,29 @@ private:
         uint32 RivalPhysical = 0, RivalRule = 0;
         TWeakObjectPtr<ASoccerCharacterBase> LastOther;
         uint32 Hold = 0, Reset = 0, Redirect = 0, Obstacle = 0;
+
+        // Independent history, including when the KickDiag2 guard is inactive.
+        bool bDiag21History = false;
+        FVector Diag21LaunchCapsule = FVector::ZeroVector;
+        FVector Diag21LaunchBallVelocity = FVector::ZeroVector;
+        FVector Diag21LaunchPlayerVelocity = FVector::ZeroVector;
+        FVector Diag21PreviousCapsule = FVector::ZeroVector;
+        FVector Diag21CurrentCapsule = FVector::ZeroVector;
+        FVector Diag21PreviousBall = FVector::ZeroVector;
+        FVector Diag21CurrentBall = FVector::ZeroVector;
+        float Diag21PreviousTime = 0.f, Diag21CurrentTime = 0.f;
     };
     TArray<FKickSampleDiag1> KickSamplesDiag1;
     uint32 KickSerialDiag1 = 0;
     void UpdateKickSamplesDiag1(bool bClosing = false);
+    void UpdateKickDiag21History(const FVector& BallLocation);
+    void LogKickDiag21SelfSweep(ASoccerCharacterBase* Character,
+        const FVector& SweepStart, const FVector& SweepEnd,
+        const FVector& UsedCapsuleDelta, bool bRelativeSweep,
+        float SweepRadius, float HitAlpha, float DeltaTime,
+        const FVector& Normal, const FVector& ContactLocation,
+        const FVector& IncomingVelocity, const FVector& PlayerVelocity,
+        const FVector& OutgoingVelocity) const;
 
     // Only the recent DRIB/AUTO kicker uses the moving-capsule sweep.
     UPROPERTY(EditAnywhere, Category = "Ball|Character Body Contact|KickDiag2")

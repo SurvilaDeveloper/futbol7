@@ -544,6 +544,7 @@ void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
     }
 
     const FVector CurrentBallLocation = GetActorLocation();
+    UpdateKickDiag21History(CurrentBallLocation);
 
     // Sample capsule motion even when this frame exits the passive detector
     // early, keeping its history synchronized with the ball's history.
@@ -876,6 +877,13 @@ void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
     ContactBallLocation +=
         BestImpactNormal *
         FMath::Max(0.0f, PassiveCharacterBodyContactSkin);
+
+    // Observer only: capture the selected impact before teleport/velocity writes.
+    const bool bUsedRelativeSweep = BestCharacter == RelativeKicker;
+    LogKickDiag21SelfSweep(BestCharacter, SweepStart, SweepEnd,
+        bUsedRelativeSweep ? KickerCapsuleDelta : FVector::ZeroVector,
+        bUsedRelativeSweep, SweepRadius, BestHitTime, DeltaTime, BestImpactNormal,
+        BestContactBallLocation, IncomingBallVelocity, PlayerVelocity, OutgoingBallVelocity);
 
     ClearAccumulatedPhysicsForcesUE427(BallMesh);
     SetActorLocation(
@@ -3339,6 +3347,19 @@ void ASoccerBall::RecordKickDiag1(ASoccerAICharacter* Kicker,
     Sample.BallStart = GetActorLocation();
     Sample.PlayerStart = PlayerLocation;
     const FVector BallVelocity = GetBallPhysicsVelocity();
+    if (bLogKickDiag21)
+    {
+        if (const UCapsuleComponent* Capsule = Kicker->GetCapsuleComponent())
+        {
+            Sample.bDiag21History = true;
+            Sample.Diag21LaunchCapsule = Capsule->GetComponentLocation();
+            Sample.Diag21LaunchBallVelocity = BallVelocity;
+            Sample.Diag21LaunchPlayerVelocity = PlayerVelocity;
+            Sample.Diag21PreviousCapsule = Sample.Diag21CurrentCapsule = Sample.Diag21LaunchCapsule;
+            Sample.Diag21PreviousBall = Sample.Diag21CurrentBall = Sample.BallStart;
+            Sample.Diag21PreviousTime = Sample.Diag21CurrentTime = Sample.StartTime;
+        }
+    }
     KickSamplesDiag1.Add(Sample);
     UE_LOG(LogTemp, Display, TEXT("[KickDiag] KICK id=%u t=%d type=%s"), Sample.Id,
         static_cast<int32>(Kicker->GetTeam()), SoccerKickIntentNameDiag1(Intent));
@@ -3378,6 +3399,142 @@ void ASoccerBall::NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool b
         {
             if (bSelf) ++Sample.RuleSelf; else ++Sample.RuleOther;
         }
+    }
+}
+
+// KickDiag2.1 ---------------------------------------------------------------
+void ASoccerBall::UpdateKickDiag21History(const FVector& BallLocation)
+{
+    if (!bLogKickDiag1 || !bLogKickDiag21 || !GetWorld()) return;
+    const float Now = GetWorld()->GetTimeSeconds();
+    for (auto& Sample : KickSamplesDiag1)
+    {
+        const ASoccerAICharacter* Kicker = Sample.Kicker.Get();
+        if (!Sample.bDiag21History || !IsValid(Kicker)) continue;
+        const UCapsuleComponent* Capsule = Kicker->GetCapsuleComponent();
+        if (!IsValid(Capsule))
+        {
+            Sample.bDiag21History = false;
+            continue;
+        }
+        Sample.Diag21PreviousCapsule = Sample.Diag21CurrentCapsule;
+        Sample.Diag21PreviousBall = Sample.Diag21CurrentBall;
+        Sample.Diag21PreviousTime = Sample.Diag21CurrentTime;
+        Sample.Diag21CurrentCapsule = Capsule->GetComponentLocation();
+        Sample.Diag21CurrentBall = BallLocation;
+        Sample.Diag21CurrentTime = Now;
+    }
+}
+
+void ASoccerBall::LogKickDiag21SelfSweep(ASoccerCharacterBase* Character,
+    const FVector& SweepStart, const FVector& SweepEnd,
+    const FVector& UsedCapsuleDelta, bool bRelativeSweep,
+    float SweepRadius, float HitAlpha, float DeltaTime,
+    const FVector& Normal, const FVector& ContactLocation,
+    const FVector& IncomingVelocity, const FVector& PlayerVelocity,
+    const FVector& OutgoingVelocity) const
+{
+    if (!bLogKickDiag1 || !bLogKickDiag21 || !IsValid(Character) || !GetWorld()) return;
+    const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
+    if (!IsValid(Capsule)) return;
+
+    // All geometry is in world axes. Positions are printed as offsets from
+    // the current capsule center, except LPOS (launch-relative offset).
+    const FVector Center = Capsule->GetComponentLocation();
+    FVector AxisStart, AxisEnd;
+    GetCapsuleAxisSegment(Capsule, AxisStart, AxisEnd);
+    const float ExpandedRadius = Capsule->GetScaledCapsuleRadius() + SweepRadius;
+    const auto Gap = [&](const FVector& Point)
+    {
+        return FVector::Dist(Point, ClosestPointOnSegment(Point, AxisStart, AxisEnd)) - ExpandedRadius;
+    };
+    const FVector UsedStart = SweepStart + UsedCapsuleDelta;
+    const FVector UsedContact = FMath::Lerp(UsedStart, SweepEnd, HitAlpha);
+    const float VelocityApproach = -FVector::DotProduct(IncomingVelocity - PlayerVelocity, Normal);
+    const float Now = GetWorld()->GetTimeSeconds();
+
+    for (const auto& Sample : KickSamplesDiag1)
+    {
+        if (Sample.Kicker.Get() != Character) continue;
+        // Same id/n on each line; n matches the upcoming SweepSelf increment.
+        // Keep contaminated samples visible but explicitly mark their status.
+        const uint32 Id = Sample.Id, N = Sample.SweepSelf + 1;
+        const float HistoryDt = Sample.Diag21CurrentTime - Sample.Diag21PreviousTime;
+        const float StartError = Sample.bDiag21History
+            ? FVector::Dist(SweepStart, Sample.Diag21PreviousBall) : -1.f;
+        const float EndError = Sample.bDiag21History
+            ? FVector::Dist(SweepEnd, Sample.Diag21CurrentBall) : -1.f;
+        const bool bAligned = Sample.bDiag21History && HistoryDt > KINDA_SMALL_NUMBER &&
+            StartError <= 1.f && EndError <= 1.f;
+        const FVector ObservedDelta = Sample.Diag21CurrentCapsule - Sample.Diag21PreviousCapsule;
+
+        const auto LogVector = [&](const TCHAR* Key, const FVector& Value)
+        {
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag21] %s id=%u n=%u x=%.1f y=%.1f z=%.1f"),
+                Key, Id, N, Value.X, Value.Y, Value.Z);
+        };
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag21] HIT id=%u n=%u ms=%.0f rel=%d a=%.3f"),
+            Id, N, (Now - Sample.StartTime) * 1000.f, bRelativeSweep ? 1 : 0, HitAlpha);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag21] MOD id=%u n=%u next=%u hold=%u reset=%u"),
+            Id, N, Sample.NextLaunch, Sample.Hold, Sample.Reset);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag21] ENV id=%u n=%u red=%u wall=%u phy=%u"),
+            Id, N, Sample.Redirect, Sample.Obstacle, Sample.PhysicalOther);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag21] TIME id=%u n=%u tick=%.1f hist=%.1f ok=%d"),
+            Id, N, DeltaTime * 1000.f, HistoryDt * 1000.f, bAligned ? 1 : 0);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag21] ERR id=%u n=%u start=%.1f end=%.1f"),
+            Id, N, StartError, EndError);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag21] RAD id=%u n=%u cap=%.1f hh=%.1f b=%.1f"),
+            Id, N, Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight(), SweepRadius);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag21] GAP id=%u n=%u s=%.1f e=%.1f hit=%.1f"),
+            Id, N, Gap(UsedStart), Gap(SweepEnd), Gap(UsedContact));
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag21] APP id=%u n=%u vel=%.1f min=%.1f"),
+            Id, N, VelocityApproach, FMath::Max(0.f, PassiveCharacterBodyMinimumApproachSpeed));
+        if (bAligned)
+        {
+            const float MeasuredApproach = -FVector::DotProduct(
+                (SweepEnd - SweepStart - ObservedDelta) / HistoryDt, Normal);
+            const float UsedApproach = -FVector::DotProduct(
+                (SweepEnd - UsedStart) / HistoryDt, Normal);
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag21] GEO id=%u n=%u obs=%.1f used=%.1f"),
+                Id, N, MeasuredApproach, UsedApproach);
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag21] REAL id=%u n=%u s=%.1f e=%.1f"),
+                Id, N, Gap(SweepStart + ObservedDelta), Gap(SweepEnd));
+            // Counterfactual only: would the independently sampled translation
+            // still produce an entry? Never feed it into collision selection.
+            const FVector ObservedStart = SweepStart + ObservedDelta;
+            const bool bInitialOverlap = IsPointInsideExpandedCapsule(ObservedStart, Capsule, SweepRadius);
+            float AltAlpha = -1.f;
+            FVector AltLocation = FVector::ZeroVector, AltNormal = FVector::ZeroVector;
+            const bool bAltHit = !bInitialOverlap && FindFirstSegmentCapsuleContact(
+                ObservedStart, SweepEnd, Capsule, SweepRadius, AltAlpha, AltLocation, AltNormal);
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag21] ALT id=%u n=%u in=%d hit=%d a=%.3f"),
+                Id, N, bInitialOverlap ? 1 : 0, bAltHit ? 1 : 0, bAltHit ? AltAlpha : -1.f);
+            if (bAltHit)
+            {
+                if (AltNormal.IsNearlyZero()) AltNormal = -IncomingVelocity.GetSafeNormal();
+                const float AltApproach = -FVector::DotProduct(IncomingVelocity - PlayerVelocity, AltNormal);
+                const float AltGeomApproach = -FVector::DotProduct(
+                    (SweepEnd - ObservedStart) / HistoryDt, AltNormal);
+                UE_LOG(LogTemp, Display, TEXT("[KickDiag21] ALTV id=%u n=%u vel=%.1f geo=%.1f"),
+                    Id, N, AltApproach, AltGeomApproach);
+            }
+        }
+        LogVector(TEXT("BPRE"), SweepStart - Center);
+        LogVector(TEXT("BEND"), SweepEnd - Center);
+        LogVector(TEXT("HLOC"), ContactLocation - Center);
+        LogVector(TEXT("DUSE"), UsedCapsuleDelta);
+        if (Sample.bDiag21History)
+        {
+            LogVector(TEXT("DOBS"), ObservedDelta);
+            LogVector(TEXT("LPOS"), Sample.BallStart - Sample.Diag21LaunchCapsule);
+            LogVector(TEXT("LBV"), Sample.Diag21LaunchBallVelocity);
+            LogVector(TEXT("LPV"), Sample.Diag21LaunchPlayerVelocity);
+        }
+        LogVector(TEXT("BIN"), IncomingVelocity);
+        LogVector(TEXT("PV"), PlayerVelocity);
+        LogVector(TEXT("BOUT"), OutgoingVelocity);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag21] NORM id=%u n=%u x=%.3f y=%.3f z=%.3f"),
+            Id, N, Normal.X, Normal.Y, Normal.Z);
     }
 }
 
