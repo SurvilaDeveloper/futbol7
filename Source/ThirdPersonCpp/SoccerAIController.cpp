@@ -945,6 +945,10 @@ void ASoccerAIController::Tick(float DeltaTime)
 				? MatchManager->GetOffsideRestartRunUpMoveAcceptanceRadius()
 				: MoveAcceptanceRadius;
 
+            // A successful full-path watchdog request is not aborted/reissued
+            // every controller Tick. Execution and live positioning keep priority.
+            if (!HasManagedFixedFreeKickMove331(SoccerCharacter, RestartMoveLocation))
+            {
 			MoveToLocationWithAIMovement(
 				bOffsideFinalRun
 					? ESoccerAIOrder::AttackRunIntoSpace
@@ -953,6 +957,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 				OffsideAcceptanceRadius,
 				false
 			);
+            }
 		}
 
 		if (
@@ -2123,6 +2128,20 @@ void ASoccerAIController::MoveTrainingGoalkeeperTo6AA(const FVector& WorldTarget
     MoveToLocationWithAIMovement(
         ESoccerAIOrder::MaintainTeamShape, WorldTarget,
         FMath::Max(1.f, GoalkeeperPositioningAcceptanceRadius), true);
+}
+
+bool ASoccerAIController::HasManagedFixedFreeKickMove331(
+    const ASoccerAICharacter* SoccerCharacter, const FVector& Target) const
+{
+    const FFixedFreeKickRecovery331& R = FixedFreeKickRecovery331;
+    const UWorld* World = GetWorld();
+    return bUseFixedFreeKickRecovery331 && R.bManaged && World &&
+        IsValid(MatchManager) && R.Manager.Get() == MatchManager &&
+        R.Pawn.Get() == SoccerCharacter && GetPawn() == SoccerCharacter &&
+        MatchManager->GetMatchPlayState() == ESoccerMatchPlayState::OffsideRestartSetup &&
+        MatchManager->IsOffsideRestartActive() && !MatchManager->IsActiveRestartLivePositioningActive() &&
+        World->GetTimeSeconds() >= R.LastWatch && World->GetTimeSeconds() - R.LastWatch <= 0.5f &&
+        FVector::DistSquared2D(R.ObservedTarget, Target) <= FMath::Square(2.f);
 }
 
 void ASoccerAIController::MoveToLocationWithAIMovement(

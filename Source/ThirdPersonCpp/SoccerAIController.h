@@ -14,6 +14,7 @@ class ASoccerAICharacter;
 class ASoccerBall;
 class ASoccerField;
 class ASoccerMatchManager;
+class FSoccerFreeKickRestart;
 class ASoccerCharacterBase;
 class AThirdPersonCppCharacter;
 class AActor;
@@ -324,6 +325,36 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
+    friend class FSoccerFreeKickRestart;
+
+    // Restart331: session-local watchdog, owned by this controller (no globals).
+    struct FFixedFreeKickRecovery331
+    {
+        TWeakObjectPtr<ASoccerMatchManager> Manager;
+        TWeakObjectPtr<ASoccerAICharacter> Pawn;
+        float Setup = -1000.f;
+        float LastWatch = -1000.f;
+        float ProgressAt = -1000.f;
+        float NextRequest = -1000.f;
+        FVector ProgressLocation = FVector::ZeroVector;
+        FVector ObservedTarget = FVector::ZeroVector;
+        FVector OriginalTarget = FVector::ZeroVector;
+        FVector AlternateTarget = FVector::ZeroVector;
+        FVector RequestGoal = FVector::ZeroVector;
+        int32 Attempts = 0;
+        bool bManaged = false;
+        bool bArrived = false;
+        bool bProgressLogged = false;
+        bool bAlternate = false;
+    } FixedFreeKickRecovery331;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Navigation Recovery|Restart331")
+        bool bUseFixedFreeKickRecovery331 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Navigation Recovery|Restart331", meta = (ClampMin = "1.0", ClampMax = "15.0"))
+        float FixedFreeKickStallSeconds331 = 3.0f;
+    bool HasManagedFixedFreeKickMove331(const ASoccerAICharacter* SoccerCharacter,
+        const FVector& Target) const;
+
 	void FindMatchManager();
 
 	bool TryRegisterAIKickTouchForRules(
