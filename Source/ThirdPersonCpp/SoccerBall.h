@@ -28,7 +28,9 @@ public:
     bool IsKickDiag1Enabled() const { return bLogKickDiag1; }
     void LogKickMissDiag1(const ASoccerAICharacter* Kicker, ESoccerKickIntentDiag1 Intent,
         const TCHAR* Reason);
-    void NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool bPhysical);
+    void NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool bPhysical, bool bEngineHit = false);
+    // Gameplay tracking is independent of the diagnostic logging switch.
+    void BeginKickDiag2RelativeSweep(ASoccerAICharacter* Kicker, ESoccerKickIntentDiag1 Intent);
     void RecordKickDiag1(ASoccerAICharacter* Kicker, ESoccerKickIntentDiag1 Intent,
         float RequestedSpeed, const FVector& PlayerLocation, const FVector& PlayerVelocity,
         bool bLaunchCalled, const TCHAR* Method);
@@ -195,6 +197,7 @@ private:
         FVector PlayerStart = FVector::ZeroVector;
         uint32 NextLaunch = 0, PhysicalOther = 0, PhysicalSelf = 0;
         uint32 RuleOther = 0, RuleSelf = 0;
+        uint32 EngineSelf = 0, SweepSelf = 0, SweepRejected = 0;
         uint32 RivalPhysical = 0, RivalRule = 0;
         TWeakObjectPtr<ASoccerCharacterBase> LastOther;
         uint32 Hold = 0, Reset = 0, Redirect = 0, Obstacle = 0;
@@ -202,6 +205,16 @@ private:
     TArray<FKickSampleDiag1> KickSamplesDiag1;
     uint32 KickSerialDiag1 = 0;
     void UpdateKickSamplesDiag1(bool bClosing = false);
+
+    // Only the recent DRIB/AUTO kicker uses the moving-capsule sweep.
+    UPROPERTY(EditAnywhere, Category = "Ball|Character Body Contact|KickDiag2")
+        bool bUseKickDiag2RelativeSweep = true;
+    UPROPERTY(EditAnywhere, Category = "Ball|Character Body Contact|KickDiag2", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+        float KickDiag2RelativeSweepSeconds = 0.30f;
+
+    TWeakObjectPtr<ASoccerAICharacter> KickDiag2Kicker;
+    FVector KickDiag2PreviousCapsuleLocation = FVector::ZeroVector;
+    float KickDiag2StartTime = 0.0f;
 
     uint32 TargetKickLaunchSerial = 0;
 

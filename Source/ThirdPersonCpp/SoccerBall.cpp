@@ -30,7 +30,7 @@ namespace
         FScopedBallLaunchDiag1(ASoccerBall& InBall, float InRequested, const TCHAR* InMethod)
             : Ball(InBall), Requested(InRequested), Method(InMethod)
         {
-            if (!Ball.IsKickDiag1Enabled()) return;
+            // The explicit launch owner is also needed when logging is off.
             if (const auto* Scope = FSoccerKickDiagScope1::Get())
             {
                 if (IsValid(Scope->Actor) && Scope->Actor->GetWorld() == Ball.GetWorld())
@@ -44,6 +44,8 @@ namespace
         }
         ~FScopedBallLaunchDiag1()
         {
+            if (bLaunchCalled)
+                Ball.BeginKickDiag2RelativeSweep(Kicker.Get(), Intent);
             Ball.RecordKickDiag1(Kicker.Get(), Intent, Requested,
                 PlayerLocation, PlayerVelocity, bLaunchCalled, Method);
         }
@@ -496,6 +498,7 @@ void ASoccerBall::ResetPassiveCharacterBodyContactTracking(
     bool bSeedFromCurrentLocation
 )
 {
+    KickDiag2Kicker.Reset();
     LastPassiveCharacterBodyContact = nullptr;
     LastPassiveCharacterBodyContactWorldTime = -1000.0f;
 
@@ -508,6 +511,30 @@ void ASoccerBall::ResetPassiveCharacterBodyContactTracking(
         : FVector::ZeroVector;
 }
 
+void ASoccerBall::BeginKickDiag2RelativeSweep(ASoccerAICharacter* Kicker,
+    ESoccerKickIntentDiag1 Intent)
+{
+    // A later launch always invalidates the previous owner's sweep history.
+    KickDiag2Kicker.Reset();
+    if (!bUseKickDiag2RelativeSweep || KickDiag2RelativeSweepSeconds <= 0.f ||
+        (Intent != ESoccerKickIntentDiag1::Drib && Intent != ESoccerKickIntentDiag1::Auto) ||
+        !IsValid(Kicker) || !GetWorld() || !BallMesh || !BallMesh->IsSimulatingPhysics())
+    {
+        return;
+    }
+    const UCapsuleComponent* Capsule = Kicker->GetCapsuleComponent();
+    if (!IsValid(Capsule))
+    {
+        return;
+    }
+    KickDiag2Kicker = Kicker;
+    KickDiag2StartTime = GetWorld()->GetTimeSeconds();
+    KickDiag2PreviousCapsuleLocation = Capsule->GetComponentLocation();
+    // Seed the ball and capsule at the same instant, after actual launch.
+    PreviousPassiveCharacterBodyBallLocation = GetActorLocation();
+    bHasPreviousPassiveCharacterBodyBallLocation = true;
+}
+
 void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
 {
     if (BallMesh == nullptr)
@@ -517,6 +544,37 @@ void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
     }
 
     const FVector CurrentBallLocation = GetActorLocation();
+
+    // Sample capsule motion even when this frame exits the passive detector
+    // early, keeping its history synchronized with the ball's history.
+    ASoccerAICharacter* RelativeKicker = KickDiag2Kicker.Get();
+    FVector KickerCapsuleDelta = FVector::ZeroVector;
+    if (bUseKickDiag2RelativeSweep && IsValid(RelativeKicker) && GetWorld() &&
+        GetWorld()->GetTimeSeconds() - KickDiag2StartTime <= FMath::Clamp(KickDiag2RelativeSweepSeconds, 0.f, 1.f))
+    {
+        const UCapsuleComponent* Capsule = RelativeKicker->GetCapsuleComponent();
+        if (IsValid(Capsule))
+        {
+            const FVector CurrentCapsuleLocation = Capsule->GetComponentLocation();
+            KickerCapsuleDelta = CurrentCapsuleLocation - KickDiag2PreviousCapsuleLocation;
+            KickDiag2PreviousCapsuleLocation = CurrentCapsuleLocation;
+            // A teleport is not capsule movement along a physical segment.
+            const float MaxMotion = FMath::Max(150.f, 2.f * RelativeKicker->GetVelocity().Size() *
+                FMath::Clamp(DeltaTime, 0.f, 0.25f) + 50.f);
+            if (KickerCapsuleDelta.SizeSquared() > FMath::Square(MaxMotion))
+                RelativeKicker = nullptr;
+        }
+        else
+        {
+            RelativeKicker = nullptr;
+        }
+    }
+    else
+    {
+        RelativeKicker = nullptr;
+    }
+    if (!RelativeKicker)
+        KickDiag2Kicker.Reset();
 
     const auto AdvanceTrackingSample =
         [this]()
@@ -690,61 +748,59 @@ void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
             continue;
         }
 
-        /*
-         * Kicks start very close to the taker's capsule. If the segment begins
-         * inside that expanded shape, it is an exit rather than a new impact.
-         */
-        if (
-            IsPointInsideExpandedCapsule(
-                SweepStart,
-                CandidateCapsule,
-                SweepRadius
-            )
-            )
-        {
-            continue;
-        }
-
-        float ContactAlpha = 0.0f;
-        FVector ContactBallLocation = FVector::ZeroVector;
-        FVector ImpactNormal = FVector::ZeroVector;
-        if (
-            !FindFirstSegmentCapsuleContact(
-                SweepStart,
-                SweepEnd,
-                CandidateCapsule,
-                SweepRadius,
-                ContactAlpha,
-                ContactBallLocation,
-                ImpactNormal
-            )
-            )
-        {
-            continue;
-        }
-
-        if (ImpactNormal.IsNearlyZero())
-        {
-            ImpactNormal = -IncomingBallVelocity.GetSafeNormal();
-        }
-
+        // The capsule is sampled at the end of the frame. Transform the
+        // previous ball point into that same frame for the recent kicker.
+        // This is a relative sweep, not a blanket immunity to re-contact.
+        const bool bRelativeKicker = Candidate == RelativeKicker;
+        const FVector CandidateSweepStart = bRelativeKicker
+            ? SweepStart + KickerCapsuleDelta : SweepStart;
         const FVector RelativeIncomingVelocity =
             IncomingBallVelocity - Candidate->GetVelocity();
-        const float ApproachSpeed = -FVector::DotProduct(
-            RelativeIncomingVelocity,
-            ImpactNormal
-        );
 
-        if (
-            ApproachSpeed <
-                FMath::Max(
-                    0.0f,
-                    PassiveCharacterBodyMinimumApproachSpeed
-                ) ||
-            ContactAlpha >= BestHitTime
-            )
+        const auto FindApproachingContact =
+            [&](const FVector& Start, float& Alpha, FVector& Location, FVector& Normal)
+            {
+                // An initially overlapping shape is an exit, not a new hit.
+                if (IsPointInsideExpandedCapsule(Start, CandidateCapsule, SweepRadius) ||
+                    !FindFirstSegmentCapsuleContact(Start, SweepEnd, CandidateCapsule,
+                        SweepRadius, Alpha, Location, Normal))
+                {
+                    return false;
+                }
+                if (Normal.IsNearlyZero())
+                    Normal = -IncomingBallVelocity.GetSafeNormal();
+                return -FVector::DotProduct(RelativeIncomingVelocity, Normal) >=
+                    FMath::Max(0.f, PassiveCharacterBodyMinimumApproachSpeed);
+            };
+
+        float ContactAlpha = 0.f;
+        FVector ContactBallLocation = FVector::ZeroVector;
+        FVector ImpactNormal = FVector::ZeroVector;
+        if (!FindApproachingContact(CandidateSweepStart, ContactAlpha, ContactBallLocation, ImpactNormal))
         {
+            // Compare with the old stationary-capsule algorithm only for
+            // diagnostics. Never apply the rejected response.
+            if (bRelativeKicker && bLogKickDiag1 && !KickerCapsuleDelta.IsNearlyZero())
+            {
+                float OldAlpha = 0.f;
+                FVector OldLocation = FVector::ZeroVector, OldNormal = FVector::ZeroVector;
+                if (FindApproachingContact(SweepStart, OldAlpha, OldLocation, OldNormal))
+                {
+                    for (auto& Sample : KickSamplesDiag1)
+                        if (Sample.Kicker.Get() == Candidate && Sample.NextLaunch == 0)
+                            ++Sample.SweepRejected;
+                }
+            }
             continue;
+        }
+        if (ContactAlpha >= BestHitTime)
+            continue;
+
+        if (bRelativeKicker)
+        {
+            // The relative contact point is in the final capsule frame.
+            // Map its alpha back to the ball's actual world-space segment.
+            ContactBallLocation = FMath::Lerp(SweepStart, SweepEnd, ContactAlpha);
         }
 
         BestCharacter = Candidate;
@@ -849,6 +905,7 @@ void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
         }
     }
     NotifyKickContactDiag1(BestCharacter, true);
+    KickDiag2Kicker.Reset();
     LastPassiveCharacterBodyContact = BestCharacter;
     LastPassiveCharacterBodyContactWorldTime = CurrentWorldTime;
     PreviousPassiveCharacterBodyBallLocation = ContactBallLocation;
@@ -2241,7 +2298,7 @@ void ASoccerBall::OnBallHit(
     if (bLogKickDiag1 && bMeaningfulTrajectoryChange)
     {
         if (auto* Character = Cast<ASoccerCharacterBase>(OtherActor))
-            NotifyKickContactDiag1(Character, true);
+            NotifyKickContactDiag1(Character, true, true);
         else if (SafeImpactNormal.Z < 0.55f || IsGoalNetComponent(OtherComp))
             for (auto& Sample : KickSamplesDiag1) ++Sample.Obstacle;
     }
@@ -2249,7 +2306,10 @@ void ASoccerBall::OnBallHit(
     {
         MarkTrajectoryChanged();
         if (auto* Character = Cast<ASoccerCharacterBase>(OtherActor))
+        {
+            KickDiag2Kicker.Reset();
             ASoccerRondoGameMode::Report(Character, this, ERondoContact::Body, GetActorLocation());
+        }
     }
 
     if (IsGoalNetComponent(OtherComp))
@@ -2266,6 +2326,7 @@ void ASoccerBall::OnBallHit(
      */
     if (SafeImpactNormal.Z < 0.55f)
     {
+        KickDiag2Kicker.Reset();
         PreviousPassiveCharacterBodyBallLocation = GetActorLocation();
         bHasPreviousPassiveCharacterBodyBallLocation = true;
     }
@@ -3288,7 +3349,7 @@ void ASoccerBall::RecordKickDiag1(ASoccerAICharacter* Kicker,
         Sample.Id, RequestedSpeed, Method, Sample.StartTime);
 }
 
-void ASoccerBall::NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool bPhysical)
+void ASoccerBall::NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool bPhysical, bool bEngineHit)
 {
     if (!bLogKickDiag1 || !IsValid(Character)) return;
     for (auto& Sample : KickSamplesDiag1)
@@ -3306,7 +3367,12 @@ void ASoccerBall::NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool b
         }
         if (bPhysical)
         {
-            if (bSelf) ++Sample.PhysicalSelf; else ++Sample.PhysicalOther;
+            if (bSelf)
+            {
+                ++Sample.PhysicalSelf;
+                if (bEngineHit) ++Sample.EngineSelf; else ++Sample.SweepSelf;
+            }
+            else ++Sample.PhysicalOther;
         }
         else
         {
@@ -3340,6 +3406,11 @@ void ASoccerBall::UpdateKickSamplesDiag1(bool bClosing)
             Sample.Id, PlayerDistance, BallDistance, bComplete ? 1 : 0);
         UE_LOG(LogTemp, Display, TEXT("[KickDiag] CT id=%u phy=%u self=%u rule=%u rs=%u"),
             Sample.Id, Sample.PhysicalOther, Sample.PhysicalSelf, Sample.RuleOther, Sample.RuleSelf);
+        if (Sample.PhysicalSelf || Sample.SweepRejected)
+        {
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag] CT2 id=%u eng=%u swp=%u skip=%u"),
+                Sample.Id, Sample.EngineSelf, Sample.SweepSelf, Sample.SweepRejected);
+        }
         if (Sample.PhysicalOther || Sample.RuleOther)
         {
             UE_LOG(LogTemp, Display, TEXT("[KickDiag] RIV id=%u phy=%u rule=%u"),
