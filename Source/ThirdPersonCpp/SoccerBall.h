@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "SoccerInterceptionTypes.h"
+#include "SoccerKickDiag1.h"
 #include "SoccerBall.generated.h"
 
 class UStaticMeshComponent;
@@ -22,6 +23,15 @@ public:
     ASoccerBall();
 
     virtual void Tick(float DeltaTime) override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+    bool IsKickDiag1Enabled() const { return bLogKickDiag1; }
+    void LogKickMissDiag1(const ASoccerAICharacter* Kicker, ESoccerKickIntentDiag1 Intent,
+        const TCHAR* Reason);
+    void NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool bPhysical);
+    void RecordKickDiag1(ASoccerAICharacter* Kicker, ESoccerKickIntentDiag1 Intent,
+        float RequestedSpeed, const FVector& PlayerLocation, const FVector& PlayerVelocity,
+        bool bLaunchCalled, const TCHAR* Method);
 
     UFUNCTION(BlueprintPure, Category = "Ball")
     float GetBallRadiusCm() const;
@@ -172,6 +182,27 @@ protected:
     virtual void BeginPlay() override;
 
 private:
+    // Observer only: one independent window per launched bot kick.
+    UPROPERTY(EditAnywhere, Category = "Ball|Debug|KickDiag1")
+        bool bLogKickDiag1 = true;
+
+    struct FKickSampleDiag1
+    {
+        uint32 Id = 0;
+        TWeakObjectPtr<ASoccerAICharacter> Kicker;
+        float StartTime = 0.f;
+        FVector BallStart = FVector::ZeroVector;
+        FVector PlayerStart = FVector::ZeroVector;
+        uint32 NextLaunch = 0, PhysicalOther = 0, PhysicalSelf = 0;
+        uint32 RuleOther = 0, RuleSelf = 0;
+        uint32 RivalPhysical = 0, RivalRule = 0;
+        TWeakObjectPtr<ASoccerCharacterBase> LastOther;
+        uint32 Hold = 0, Reset = 0, Redirect = 0, Obstacle = 0;
+    };
+    TArray<FKickSampleDiag1> KickSamplesDiag1;
+    uint32 KickSerialDiag1 = 0;
+    void UpdateKickSamplesDiag1(bool bClosing = false);
+
     uint32 TargetKickLaunchSerial = 0;
 
     UPROPERTY(VisibleAnywhere, Category = "Ball")

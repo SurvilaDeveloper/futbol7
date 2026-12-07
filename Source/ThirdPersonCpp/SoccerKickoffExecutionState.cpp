@@ -297,12 +297,13 @@ void FSoccerKickoffExecutionState::Tick(
 	// Safe fallback: if the selected montage is unassigned or cannot play,
 	// preserve the previous immediate kickoff behavior.
 	Manager.KickoffTakerAI->PlayAIKickAnimationForRestart();
-	Manager.SoccerBall->KickToTarget(
+	(FSoccerKickDiagScope1(Manager.KickoffTakerAI, ESoccerKickIntentDiag1::Restart),
+            Manager.SoccerBall->KickToTarget(
 		PassTargetLocation,
 		Manager.KickoffPassHorizontalSpeed,
 		Manager.KickoffPassMinTravelTime,
 		Manager.KickoffPassMaxTravelTime
-	);
+	));
 
 	Manager.RegisterIntentionalBallTouch(Manager.KickoffTakerAI);
 

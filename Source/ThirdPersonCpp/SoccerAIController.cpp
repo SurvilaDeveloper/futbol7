@@ -1849,7 +1849,8 @@ int32 ASoccerAIController::TickTrainingGoalkeeperSweeper6AI(
             FVector::CrossProduct(FVector::UpVector, Outfield) *
             (Lateral >= 0.f ? 0.25f : -0.25f)).GetSafeNormal2D();
         Ball->SetPossessed(false);
-        Ball->Kick(ClearanceDirection, GoalkeeperSweeperClearanceHorizontalSpeed, 170.f);
+        (FSoccerKickDiagScope1(Goalkeeper, ESoccerKickIntentDiag1::Clear),
+            Ball->Kick(ClearanceDirection, GoalkeeperSweeperClearanceHorizontalSpeed, 170.f));
         bTrainingGoalkeeperSweeperCommitted6AI = false;
         StopMovement();
         UE_LOG(LogTemp, Display,
@@ -8518,12 +8519,13 @@ bool ASoccerAIController::TryGoalkeeperClearBallWithFeet(
 		return false;
 	}
 
-	SoccerCharacter->KickAIBallToTarget(
+	(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Clear),
+            SoccerCharacter->KickAIBallToTarget(
 		ClearanceTargetLocation,
 		GoalkeeperSweeperClearanceHorizontalSpeed,
 		GoalkeeperSweeperClearanceMinTravelTime,
 		GoalkeeperSweeperClearanceMaxTravelTime
-	);
+	));
 
 	if (SoccerCharacter->IsAIPossessingBall())
 	{
@@ -13308,11 +13310,12 @@ void ASoccerAIController::ApplyGoalkeeperPhysicalRebound(
 		ReboundVelocity,
 		FMath::Clamp(AngularVelocityRetention, 0.0f, 1.0f)
 	);
-	SoccerBall->Kick(
+	(FSoccerKickDiagScope1(Cast<ASoccerAICharacter>(GetPawn()), ESoccerKickIntentDiag1::Deflect),
+        SoccerBall->Kick(
 		SafeOutwardDirection,
 		FMath::Max(0.0f, ForwardStrength),
 		FMath::Max(0.0f, UpwardStrength)
-	);
+	));
 }
 bool ASoccerAIController::TryBuildGoalkeeperDistributionTarget(
 	const ASoccerAICharacter* SoccerCharacter,
@@ -14266,6 +14269,11 @@ bool ASoccerAIController::TryGoalkeeperClearCaughtBall(
 
 	ActiveGoalkeeperDistributionType =
 		Plan.Type;
+    const bool bShortKickDiag1 = Plan.Type == ESoccerGoalkeeperDistributionType::PlacingBallShort ||
+        Plan.Type == ESoccerGoalkeeperDistributionType::OverhandThrow;
+    ActiveGoalkeeperKickIntentDiag1 = bShortKickDiag1
+        ? (Plan.bHasSafeTeammatePass ? ESoccerKickIntentDiag1::Pass : ESoccerKickIntentDiag1::Other)
+        : ESoccerKickIntentDiag1::Clear;
 
 	ActiveGoalkeeperDistributionCharacter =
 		SoccerCharacter;
@@ -14868,6 +14876,7 @@ HandleGoalkeeperDistributionEvent(
 			bIsPlacingShort;
 
 		const bool bKicked =
+            (FSoccerKickDiagScope1(SoccerCharacter, ActiveGoalkeeperKickIntentDiag1),
 			SoccerCharacter->
 			KickReleasedGoalkeeperDistributionBall(
 				ActiveGoalkeeperDistributionBall,
@@ -14876,7 +14885,7 @@ HandleGoalkeeperDistributionEvent(
 				ActiveGoalkeeperDistributionMinTravelTime,
 				ActiveGoalkeeperDistributionMaxTravelTime,
 				bUseGroundPass
-			);
+			));
 
 		if (!bKicked)
 		{
@@ -15076,6 +15085,7 @@ ClearGoalkeeperDistribution()
 
 	ActiveGoalkeeperDistributionType =
 		ESoccerGoalkeeperDistributionType::None;
+    ActiveGoalkeeperKickIntentDiag1 = ESoccerKickIntentDiag1::Other;
 
 	ActiveGoalkeeperDistributionCharacter =
 		nullptr;
@@ -15967,13 +15977,14 @@ bool ASoccerAIController::TryShootBallIfClose(
 		return true;
 	}
 
-	SoccerCharacter->KickAIBallToAirTarget(
+	(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Shot),
+            SoccerCharacter->KickAIBallToAirTarget(
 		ShotTargetLocation,
 		AIShotHorizontalSpeed,
 		AIShotMinTravelTime,
 		AIShotMaxTravelTime,
         true // Shot intent, never a pass or a clearance.
-	);
+	));
 
 	if (SoccerCharacter->IsAIKickMontageActive())
 	{
@@ -16052,12 +16063,13 @@ bool ASoccerAIController::UpdateInitialPossessionEscape(
 		return true;
 	}
 
-	SoccerCharacter->StartAIAutoPassToLocation(
+	(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Drib),
+            SoccerCharacter->StartAIAutoPassToLocation(
 		InitialPossessionEscapeLocation,
 		AIAutoPassHorizontalSpeed,
 		AIAutoPassMinTravelTime,
 		AIAutoPassMaxTravelTime
-	);
+	));
 
 	MoveToLocationWithAIMovement(
 		ESoccerAIOrder::AttackRunIntoSpace,
@@ -16440,12 +16452,14 @@ bool ASoccerAIController::TryStartAIAutoPass(
 	}
 
 	bool bUsedLocalDribbleDirection = false;
+        bool bOpponentAvoidanceDiag1 = false;
 
 	const FVector AutoPassTargetLocation =
 		BuildAIAutoPassTargetLocation(
 			SoccerCharacter,
 			&bUsedLocalDribbleDirection,
-			bOutRejectedByLocalSafety
+			bOutRejectedByLocalSafety,
+            &bOpponentAvoidanceDiag1
 		);
 
 	if (AutoPassTargetLocation.IsNearlyZero())
@@ -16482,12 +16496,13 @@ bool ASoccerAIController::TryStartAIAutoPass(
 		return true;
 	}
 
-	SoccerCharacter->StartAIAutoPassToLocation(
+	(FSoccerKickDiagScope1(SoccerCharacter, bOpponentAvoidanceDiag1 ? ESoccerKickIntentDiag1::Drib : ESoccerKickIntentDiag1::Auto),
+            SoccerCharacter->StartAIAutoPassToLocation(
 		AutoPassTargetLocation,
 		AIAutoPassHorizontalSpeed,
 		AIAutoPassMinTravelTime,
 		AIAutoPassMaxTravelTime
-	);
+	));
 
 	MoveToLocationWithAIMovement(
 		ESoccerAIOrder::AttackRunIntoSpace,
@@ -16514,9 +16529,11 @@ bool ASoccerAIController::TryStartAIAutoPass(
 FVector ASoccerAIController::BuildAIAutoPassTargetLocation(
 	const ASoccerAICharacter* SoccerCharacter,
 	bool* bOutUsedLocalDribbleDirection,
-	bool* bOutRejectedByLocalSafety
+	bool* bOutRejectedByLocalSafety,
+    bool* bOutOpponentAvoidanceDiag1
 ) const
 {
+    if (bOutOpponentAvoidanceDiag1) *bOutOpponentAvoidanceDiag1 = false;
 	if (bOutUsedLocalDribbleDirection != nullptr)
 	{
 		*bOutUsedLocalDribbleDirection = false;
@@ -16576,7 +16593,10 @@ FVector ASoccerAIController::BuildAIAutoPassTargetLocation(
 				PreferredDirection,
 				bConservativeMode,
 				LocalDirection,
-				bLocalDirectionIsSafe
+				bLocalDirectionIsSafe,
+                nullptr,
+                nullptr,
+                bOutOpponentAvoidanceDiag1
 			);
 
 		if (bEvaluatedLocalGrid)
@@ -16984,9 +17004,10 @@ int32 ASoccerAIController::TickTrainingDribble6AM2(
 				{
 					// Preserve the physical, animated final goal touch.
 					StopMovement();
-					TrainingDribbler->StartAIAutoPassToLocation(Target,
+					(FSoccerKickDiagScope1(TrainingDribbler, ESoccerKickIntentDiag1::Auto),
+            TrainingDribbler->StartAIAutoPassToLocation(Target,
 						TouchSpeed6AM4, AIAutoPassMinTravelTime,
-						AIAutoPassMaxTravelTime);
+						AIAutoPassMaxTravelTime));
 				}
 				else
 				{
@@ -17061,9 +17082,11 @@ bool ASoccerAIController::FindBestLocalAIDribbleDirection(
 	FVector& OutBestDirection,
 	bool& bOutDirectionIsSafe,
 	const ASoccerField* TrainingField,
-	const ASoccerBall* TrainingBall
+	const ASoccerBall* TrainingBall,
+    bool* bOutOpponentAvoidanceDiag1
 ) const
 {
+    if (bOutOpponentAvoidanceDiag1) *bOutOpponentAvoidanceDiag1 = false;
 	OutBestDirection = FVector::ZeroVector;
 	bOutDirectionIsSafe = false;
 
@@ -17431,6 +17454,19 @@ bool ASoccerAIController::FindBestLocalAIDribbleDirection(
 	{
 		OutBestDirection = BestSafeDirection;
 		bOutDirectionIsSafe = true;
+        if (bOutOpponentAvoidanceDiag1)
+        {
+            const float SelectedAlignment = FVector::DotProduct(BestSafeDirection, SafePreferredDirection);
+            for (const auto& Candidate : EvaluatedCandidates)
+            {
+                if (Candidate.Alignment > SelectedAlignment + 0.01f &&
+                    (Candidate.bOpponentLaneBlocked || Candidate.SafetyMargin < AILocalDribbleMinimumSafetyMargin))
+                {
+                    *bOutOpponentAvoidanceDiag1 = true;
+                    break;
+                }
+            }
+        }
 	}
 	else
 	{
@@ -17665,12 +17701,13 @@ bool ASoccerAIController::TryForceAIPossessionActionIfStuck(
 		return true;
 	}
 
-	SoccerCharacter->StartAIAutoPassToLocation(
+	(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Auto),
+            SoccerCharacter->StartAIAutoPassToLocation(
 		ForcedAutoPassTarget,
 		AIPossessionStuckAutoPassHorizontalSpeed,
 		AIAutoPassMinTravelTime,
 		AIAutoPassMaxTravelTime
-	);
+	));
 
 	ClearAIPossessionStuckTracking();
 
@@ -17887,12 +17924,13 @@ bool ASoccerAIController::TryPassToTeammateIfReady(
 		return true;
 	}
 
-	SoccerCharacter->KickAIBallToTarget(
+	(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
+            SoccerCharacter->KickAIBallToTarget(
 		PassTargetLocation,
 		AISimplePassHorizontalSpeed,
 		AISimplePassMinTravelTime,
 		AISimplePassMaxTravelTime
-	);
+	));
 
 	MatchManager->RegisterOpenPlayPassIntent(
 		SoccerCharacter,
@@ -19622,12 +19660,13 @@ bool ASoccerAIController::TryPrepareMainActionIfBlocked(
 		return true;
 	}
 
-	SoccerCharacter->StartAIAutoPassToLocation(
+	(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Drib),
+            SoccerCharacter->StartAIAutoPassToLocation(
 		PreparationTargetLocation,
 		AIMainActionPreparationHorizontalSpeed,
 		AIMainActionPreparationMinTravelTime,
 		AIMainActionPreparationMaxTravelTime
-	);
+	));
 
 	MoveToLocationWithAIMovement(
 		ESoccerAIOrder::AttackRunIntoSpace,
@@ -19735,12 +19774,13 @@ bool ASoccerAIController::TryExecutePendingMainActionAfterPreparation(
 	switch (ActionToExecute)
 	{
 	case ESoccerAIPendingMainAction::Clearance:
-		SoccerCharacter->KickAIBallToTarget(
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Clear),
+            SoccerCharacter->KickAIBallToTarget(
 			TargetLocation,
 			AIRecoveryClearanceHorizontalSpeed,
 			AIRecoveryClearanceMinTravelTime,
 			AIRecoveryClearanceMaxTravelTime
-		);
+		));
 		if (SoccerCharacter->IsAIKickMontageActive())
 		{
 			StopMovement();
@@ -19748,12 +19788,13 @@ bool ASoccerAIController::TryExecutePendingMainActionAfterPreparation(
 		return true;
 
 	case ESoccerAIPendingMainAction::AutoPass:
-		SoccerCharacter->StartAIAutoPassToLocation(
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Auto),
+            SoccerCharacter->StartAIAutoPassToLocation(
 			TargetLocation,
 			AIAutoPassHorizontalSpeed,
 			AIAutoPassMinTravelTime,
 			AIAutoPassMaxTravelTime
-		);
+		));
 
 		MoveToLocationWithAIMovement(
 			ESoccerAIOrder::AttackRunIntoSpace,
@@ -19775,12 +19816,13 @@ bool ASoccerAIController::TryExecutePendingMainActionAfterPreparation(
 		return true;
 
 	case ESoccerAIPendingMainAction::PassToTeammate:
-		SoccerCharacter->KickAIBallToTarget(
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
+            SoccerCharacter->KickAIBallToTarget(
 			TargetLocation,
 			AISimplePassHorizontalSpeed,
 			AISimplePassMinTravelTime,
 			AISimplePassMaxTravelTime
-		);
+		));
 
 		if (IsValid(PassReceiverToUse))
 		{
@@ -19814,13 +19856,14 @@ bool ASoccerAIController::TryExecutePendingMainActionAfterPreparation(
 			TargetLocation
 		);
 
-		SoccerCharacter->KickAIBallToAirTarget(
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Shot),
+            SoccerCharacter->KickAIBallToAirTarget(
 			TargetLocation,
 			AIShotHorizontalSpeed,
 			AIShotMinTravelTime,
 			AIShotMaxTravelTime,
             true
-		);
+		));
 
 		if (SoccerCharacter->IsAIKickMontageActive())
 		{
@@ -25152,12 +25195,13 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntent(
 			return true;
 		}
 
-		SoccerCharacter->KickAIBallToTarget(
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Clear),
+            SoccerCharacter->KickAIBallToTarget(
 			TargetLocation,
 			AIRecoveryClearanceHorizontalSpeed,
 			AIRecoveryClearanceMinTravelTime,
 			AIRecoveryClearanceMaxTravelTime
-		);
+		));
 		if (SoccerCharacter->IsAIKickMontageActive())
 		{
 			StopMovement();
@@ -25188,13 +25232,14 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntent(
 			return true;
 		}
 
-		SoccerCharacter->KickAIBallToAirTarget(
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Shot),
+            SoccerCharacter->KickAIBallToAirTarget(
 			TargetLocation,
 			AIShotHorizontalSpeed,
 			AIShotMinTravelTime,
 			AIShotMaxTravelTime,
             true
-		);
+		));
 
 		if (SoccerCharacter->IsAIKickMontageActive())
 		{
@@ -25233,12 +25278,13 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntent(
 			return true;
 		}
 
-		SoccerCharacter->KickAIBallToTarget(
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
+            SoccerCharacter->KickAIBallToTarget(
 			TargetLocation,
 			RecoveryPassSpeedToUse,
 			SmartAttackPassMinTravelTime,
 			SmartAttackPassMaxTravelTime
-		);
+		));
 
 		if (IsValid(CharacterToUse))
 		{
@@ -25269,11 +25315,14 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntent(
 	case ESoccerAIPendingMainAction::AutoPass:
 	{
 		bool bUsedLocalDribbleDirection = false;
+        bool bOpponentAvoidanceDiag1 = false;
 
 		const FVector FreshAutoPassTarget =
 			BuildAIAutoPassTargetLocation(
 				SoccerCharacter,
-				&bUsedLocalDribbleDirection
+				&bUsedLocalDribbleDirection,
+                nullptr,
+                &bOpponentAvoidanceDiag1
 			);
 
 		if (!FreshAutoPassTarget.IsNearlyZero())
@@ -25307,12 +25356,13 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntent(
 			return true;
 		}
 
-		SoccerCharacter->StartAIAutoPassToLocation(
+		(FSoccerKickDiagScope1(SoccerCharacter, bOpponentAvoidanceDiag1 ? ESoccerKickIntentDiag1::Drib : ESoccerKickIntentDiag1::Auto),
+            SoccerCharacter->StartAIAutoPassToLocation(
 			TargetLocation,
 			AIAutoPassHorizontalSpeed,
 			AIAutoPassMinTravelTime,
 			AIAutoPassMaxTravelTime
-		);
+		));
 
 		MoveToLocationWithAIMovement(
 			ESoccerAIOrder::AttackRunIntoSpace,
@@ -25435,11 +25485,13 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntentAtDefensiveContact(
 		}
 	}
 
-	if (ActionToExecute == ESoccerAIPendingMainAction::AutoPass)
+	bool bDefensiveEscapeDiag1 = false;
+    if (ActionToExecute == ESoccerAIPendingMainAction::AutoPass)
 	{
-		TargetLocation = BuildAIAutoPassTargetLocation(SoccerCharacter);
+		TargetLocation = BuildAIAutoPassTargetLocation(SoccerCharacter, nullptr, nullptr, &bDefensiveEscapeDiag1);
 		if (TargetLocation.IsNearlyZero())
 		{
+            bDefensiveEscapeDiag1 = true;
 			FVector EscapeDirection = SoccerCharacter->GetActorLocation() - PreviousPossessor->GetActorLocation();
 			EscapeDirection.Z = 0.0f;
 			EscapeDirection = EscapeDirection.GetSafeNormal();
@@ -25485,21 +25537,23 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntentAtDefensiveContact(
 	{
 	case ESoccerAIPendingMainAction::Shoot:
 		ContactType = TEXT("SHOT");
-		SoccerCharacter->ExecuteImmediateAIContactKick(
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Shot),
+            SoccerCharacter->ExecuteImmediateAIContactKick(
 			SoccerBall, TargetLocation, AIShotHorizontalSpeed,
 			AIShotMinTravelTime, AIShotMaxTravelTime, true, true, false
-		);
+		));
 		SoccerCharacter->SetAIChasingBall(false);
 		StopMovement();
 		break;
 
 	case ESoccerAIPendingMainAction::PassToTeammate:
 		ContactType = TEXT("PASS");
-		SoccerCharacter->ExecuteImmediateAIContactKick(
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
+            SoccerCharacter->ExecuteImmediateAIContactKick(
 			SoccerBall, TargetLocation, RecoveryPassSpeedToUse,
 			SmartAttackPassMinTravelTime, SmartAttackPassMaxTravelTime,
 			false, false, false
-		);
+		));
 		if (IsValid(TargetCharacter))
 		{
 			MatchManager->RegisterOpenPlayPassIntent(SoccerCharacter, TargetCharacter, TargetLocation);
@@ -25510,20 +25564,22 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntentAtDefensiveContact(
 
 	case ESoccerAIPendingMainAction::Clearance:
 		ContactType = TEXT("CLEARANCE");
-		SoccerCharacter->ExecuteImmediateAIContactKick(
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Clear),
+            SoccerCharacter->ExecuteImmediateAIContactKick(
 			SoccerBall, TargetLocation, AIRecoveryClearanceHorizontalSpeed,
 			AIRecoveryClearanceMinTravelTime, AIRecoveryClearanceMaxTravelTime,
 			false, false, false
-		);
+		));
 		SoccerCharacter->SetAIChasingBall(false);
 		StopMovement();
 		break;
 
 	case ESoccerAIPendingMainAction::AutoPass:
-		SoccerCharacter->ExecuteImmediateAIContactKick(
+		(FSoccerKickDiagScope1(SoccerCharacter, bDefensiveEscapeDiag1 ? ESoccerKickIntentDiag1::Drib : ESoccerKickIntentDiag1::Auto),
+            SoccerCharacter->ExecuteImmediateAIContactKick(
 			SoccerBall, TargetLocation, AIAutoPassHorizontalSpeed,
 			AIAutoPassMinTravelTime, AIAutoPassMaxTravelTime, false, false, true
-		);
+		));
 		SoccerCharacter->SetAIChasingBall(true);
 		break;
 
@@ -26336,12 +26392,14 @@ bool ASoccerAIController::TrySmartAttackPass(
 	{
 		float AirSpeed = 0.0f, AirMinTime = 0.0f, AirMaxTime = 0.0f;
 		MatchManager->GetAttackPassAerialKickSettings(AirSpeed, AirMinTime, AirMaxTime);
-		SoccerCharacter->KickAIBallToAirTarget(PassTargetLocation, AirSpeed, AirMinTime, AirMaxTime, false);
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
+            SoccerCharacter->KickAIBallToAirTarget(PassTargetLocation, AirSpeed, AirMinTime, AirMaxTime, false));
 	}
 	else
 	{
-		SoccerCharacter->KickAIBallToTarget(PassTargetLocation, PassHorizontalSpeed,
-			SmartAttackPassMinTravelTime, SmartAttackPassMaxTravelTime);
+		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
+            SoccerCharacter->KickAIBallToTarget(PassTargetLocation, PassHorizontalSpeed,
+			SmartAttackPassMinTravelTime, SmartAttackPassMaxTravelTime));
 	}
 	if (bSpatial && MatchManager->IsAttackPassSpatialLoggingEnabled())
 	{

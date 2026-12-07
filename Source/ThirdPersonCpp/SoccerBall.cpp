@@ -24,6 +24,40 @@
 
 namespace
 {
+    class FScopedBallLaunchDiag1
+    {
+    public:
+        FScopedBallLaunchDiag1(ASoccerBall& InBall, float InRequested, const TCHAR* InMethod)
+            : Ball(InBall), Requested(InRequested), Method(InMethod)
+        {
+            if (!Ball.IsKickDiag1Enabled()) return;
+            if (const auto* Scope = FSoccerKickDiagScope1::Get())
+            {
+                if (IsValid(Scope->Actor) && Scope->Actor->GetWorld() == Ball.GetWorld())
+                {
+                    Kicker = Scope->Actor;
+                    Intent = Scope->Intent;
+                    PlayerLocation = Kicker->GetActorLocation();
+                    PlayerVelocity = Kicker->GetVelocity();
+                }
+            }
+        }
+        ~FScopedBallLaunchDiag1()
+        {
+            Ball.RecordKickDiag1(Kicker.Get(), Intent, Requested,
+                PlayerLocation, PlayerVelocity, bLaunchCalled, Method);
+        }
+        void MarkLaunch() { bLaunchCalled = true; }
+    private:
+        ASoccerBall& Ball;
+        const float Requested;
+        const TCHAR* const Method;
+        TWeakObjectPtr<ASoccerAICharacter> Kicker;
+        ESoccerKickIntentDiag1 Intent = ESoccerKickIntentDiag1::Other;
+        FVector PlayerLocation = FVector::ZeroVector, PlayerVelocity = FVector::ZeroVector;
+        bool bLaunchCalled = false;
+    };
+
     void ClearAccumulatedPhysicsForcesUE427(
         UStaticMeshComponent* MeshComponent
     )
@@ -814,6 +848,7 @@ void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
                 IncomingBallSpeed, OutgoingBallVelocity.Size());
         }
     }
+    NotifyKickContactDiag1(BestCharacter, true);
     LastPassiveCharacterBodyContact = BestCharacter;
     LastPassiveCharacterBodyContactWorldTime = CurrentWorldTime;
     PreviousPassiveCharacterBodyBallLocation = ContactBallLocation;
@@ -1532,6 +1567,7 @@ bool ASoccerBall::BuildPredictedTrajectoryInternal(
 void ASoccerBall::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
+    UpdateKickSamplesDiag1();
 
     if (BallMesh == nullptr)
     {
@@ -2083,6 +2119,7 @@ void ASoccerBall::Kick(
     bool bPlayKickSound
 )
 {
+    FScopedBallLaunchDiag1 KickDiagLaunch(*this, ForwardStrength, TEXT("IMP"));
     if (BallMesh == nullptr)
     {
         return;
@@ -2127,6 +2164,7 @@ void ASoccerBall::Kick(
         NAME_None,
         true
     );
+    KickDiagLaunch.MarkLaunch();
     if (bPlayKickSound)
     {
         PlayKickAudio(Impulse.Size());
@@ -2200,6 +2238,13 @@ void ASoccerBall::OnBallHit(
         HitNormalSpeed >=
             TrajectoryRevisionMinimumHitNormalSpeed;
 
+    if (bLogKickDiag1 && bMeaningfulTrajectoryChange)
+    {
+        if (auto* Character = Cast<ASoccerCharacterBase>(OtherActor))
+            NotifyKickContactDiag1(Character, true);
+        else if (SafeImpactNormal.Z < 0.55f || IsGoalNetComponent(OtherComp))
+            for (auto& Sample : KickSamplesDiag1) ++Sample.Obstacle;
+    }
     if (bMeaningfulTrajectoryChange)
     {
         MarkTrajectoryChanged();
@@ -2335,6 +2380,8 @@ void ASoccerBall::ApplyAerialContactVelocity(
         return;
     }
 
+    if (bLogKickDiag1)
+        for (auto& Sample : KickSamplesDiag1) ++Sample.Redirect;
     bPredictionPossessed = false;
 
     BallMesh->SetSimulatePhysics(true);
@@ -2386,6 +2433,8 @@ void ASoccerBall::ApplyAerialContactAtLocation(
         return;
     }
 
+    if (bLogKickDiag1)
+        for (auto& Sample : KickSamplesDiag1) ++Sample.Redirect;
     bPredictionPossessed = false;
 
     BallMesh->SetSimulatePhysics(true);
@@ -2437,6 +2486,8 @@ void ASoccerBall::ApplyTackleContactAtLocation(
         return;
     }
 
+    if (bLogKickDiag1)
+        for (auto& Sample : KickSamplesDiag1) ++Sample.Redirect;
     bPredictionPossessed = false;
     BallMesh->SetSimulatePhysics(true);
     ClearAccumulatedPhysicsForcesUE427(BallMesh);
@@ -2548,6 +2599,8 @@ void ASoccerBall::SetPossessed(bool bNewPossessed)
         return;
     }
 
+    if (bNewPossessed && bLogKickDiag1)
+        for (auto& Sample : KickSamplesDiag1) ++Sample.Hold;
     bPredictionPossessed = bNewPossessed;
 
     if (bNewPossessed)
@@ -2793,6 +2846,7 @@ bool ASoccerBall::BuildPredictedTargetKickTrajectory(
 void ASoccerBall::KickToTarget(
     const FVector& TargetLocation, float HorizontalSpeed, float MinTravelTime, float MaxTravelTime)
 {
+    FScopedBallLaunchDiag1 KickDiagLaunch(*this, HorizontalSpeed, TEXT("TARGET"));
     if (BallMesh == nullptr)
     {
         return;
@@ -2808,6 +2862,7 @@ void ASoccerBall::KickToTarget(
         return;
     }
     BallMesh->SetPhysicsLinearVelocity(LaunchVelocity, false);
+    KickDiagLaunch.MarkLaunch();
     ++TargetKickLaunchSerial;
     BallMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
     BallMesh->WakeAllRigidBodies();
@@ -2836,6 +2891,7 @@ void ASoccerBall::KickGroundToTarget(
     float HorizontalSpeed
 )
 {
+    FScopedBallLaunchDiag1 KickDiagLaunch(*this, HorizontalSpeed, TEXT("GROUND"));
     if (BallMesh == nullptr)
     {
         return;
@@ -2876,6 +2932,7 @@ void ASoccerBall::KickGroundToTarget(
             false
         );
 
+    KickDiagLaunch.MarkLaunch();
     BallMesh->WakeAllRigidBodies();
     PlayKickAudio(ScaledHorizontalSpeed);
 
@@ -2903,6 +2960,7 @@ void ASoccerBall::KickToAirTarget(
     bool bPlayKickSound
 )
 {
+    FScopedBallLaunchDiag1 KickDiagLaunch(*this, HorizontalSpeed, TEXT("AIR"));
     if (BallMesh == nullptr)
     {
         return;
@@ -2934,6 +2992,7 @@ void ASoccerBall::KickToAirTarget(
         LaunchVelocity,
         false
     );
+    KickDiagLaunch.MarkLaunch();
     ++TargetKickLaunchSerial;
 
     BallMesh->
@@ -2974,6 +3033,7 @@ void ASoccerBall::ChargedKickToTarget(
     float HorizontalSpeed
 )
 {
+    FScopedBallLaunchDiag1 KickDiagLaunch(*this, HorizontalSpeed, TEXT("CHARGE"));
     if (BallMesh == nullptr)
     {
         return;
@@ -3058,6 +3118,7 @@ void ASoccerBall::ChargedKickToTarget(
             FVector::ZeroVector
         );
 
+    KickDiagLaunch.MarkLaunch();
     BallMesh->WakeAllRigidBodies();
     PlayKickAudio(LaunchVelocity.Size());
 
@@ -3084,6 +3145,8 @@ void ASoccerBall::StopBallKeepingPhysics()
         return;
     }
 
+    if (bLogKickDiag1)
+        for (auto& Sample : KickSamplesDiag1) ++Sample.Reset;
     BallMesh->SetSimulatePhysics(true);
     ClearAccumulatedPhysicsForcesUE427(BallMesh);
     BallMesh->WakeAllRigidBodies();
@@ -3101,6 +3164,7 @@ void ASoccerBall::DribbleTouch(
     bool /*bUsePreLaunchSeparation*/
 )
 {
+    FScopedBallLaunchDiag1 KickDiagLaunch(*this, TouchSpeed, TEXT("TOUCH"));
     if (BallMesh == nullptr)
     {
         return;
@@ -3149,6 +3213,7 @@ void ASoccerBall::DribbleTouch(
         false
     );
 
+    KickDiagLaunch.MarkLaunch();
     MarkTrajectoryChanged();
     if (const auto* Rondo = ASoccerRondoGameMode::Find(this))
     {
@@ -3156,4 +3221,142 @@ void ASoccerBall::DribbleTouch(
             UE_LOG(LogTemp, Display, TEXT("[Rondo7] DRIBBLE TOUCH requested=%.1f actualXY=%.1f actualZ=%.1f"),
                 TouchSpeed, GetBallPhysicsVelocity().Size2D(), GetBallPhysicsVelocity().Z);
     }
+}
+
+
+// KickDiag1 -----------------------------------------------------------------
+void ASoccerBall::LogKickMissDiag1(const ASoccerAICharacter* Kicker,
+    ESoccerKickIntentDiag1 Intent, const TCHAR* Reason)
+{
+    if (!bLogKickDiag1 || !IsValid(Kicker)) return;
+    const uint32 Id = ++KickSerialDiag1;
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag] MISS id=%u t=%d type=%s"),
+        Id, static_cast<int32>(Kicker->GetTeam()), SoccerKickIntentNameDiag1(Intent));
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag] WHY id=%u %s"), Id, Reason);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag] BOT id=%u %s"), Id, *Kicker->GetName());
+}
+
+void ASoccerBall::RecordKickDiag1(ASoccerAICharacter* Kicker,
+    ESoccerKickIntentDiag1 Intent, float RequestedSpeed, const FVector& PlayerLocation,
+    const FVector& PlayerVelocity, bool bLaunchCalled, const TCHAR* Method)
+{
+    if (!bLogKickDiag1) return;
+    // Every later launch (including human or hand release) contaminates
+    // existing samples, even when it has no explicit bot foot-kick scope.
+    if (bLaunchCalled)
+        for (auto& Sample : KickSamplesDiag1) ++Sample.NextLaunch;
+    if (!GetWorld()) return;
+    if (!IsValid(Kicker))
+    {
+        // In an all-bot match no anonymous foot launch should be silently
+        // attributed to the last registered touch (which can be stale).
+        if (bLaunchCalled)
+            for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
+                if (IsValid(*It) && (*It)->GetSoccerBall() == this && (*It)->IsSimulationModeSIM1())
+                {
+                    UE_LOG(LogTemp, Display, TEXT("[KickDiag] UNSCOPED via=%s time=%.2f"), Method, GetWorld()->GetTimeSeconds());
+                    break;
+                }
+        return;
+    }
+    if (Intent == ESoccerKickIntentDiag1::Hand || Intent == ESoccerKickIntentDiag1::Deflect)
+    {
+        if (bLaunchCalled)
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag] NONKICK type=%s t=%d"),
+                SoccerKickIntentNameDiag1(Intent), static_cast<int32>(Kicker->GetTeam()));
+        return;
+    }
+    if (!bLaunchCalled || !BallMesh || !BallMesh->IsSimulatingPhysics())
+    {
+        LogKickMissDiag1(Kicker, Intent, bLaunchCalled ? TEXT("NO_PHYSICS") : TEXT("NO_LAUNCH"));
+        return;
+    }
+    FKickSampleDiag1 Sample;
+    Sample.Id = ++KickSerialDiag1;
+    Sample.Kicker = Kicker;
+    Sample.StartTime = GetWorld()->GetTimeSeconds();
+    Sample.BallStart = GetActorLocation();
+    Sample.PlayerStart = PlayerLocation;
+    const FVector BallVelocity = GetBallPhysicsVelocity();
+    KickSamplesDiag1.Add(Sample);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag] KICK id=%u t=%d type=%s"), Sample.Id,
+        static_cast<int32>(Kicker->GetTeam()), SoccerKickIntentNameDiag1(Intent));
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag] BOT id=%u %s"), Sample.Id, *Kicker->GetName());
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag] V0 id=%u p=%.0f b=%.0f z=%.0f"),
+        Sample.Id, PlayerVelocity.Size2D(), BallVelocity.Size2D(), BallVelocity.Z);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag] REQ id=%u v=%.0f via=%s time=%.2f"),
+        Sample.Id, RequestedSpeed, Method, Sample.StartTime);
+}
+
+void ASoccerBall::NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool bPhysical)
+{
+    if (!bLogKickDiag1 || !IsValid(Character)) return;
+    for (auto& Sample : KickSamplesDiag1)
+    {
+        const ASoccerAICharacter* Kicker = Sample.Kicker.Get();
+        const bool bSelf = Kicker == Character;
+        if (!bSelf)
+        {
+            Sample.LastOther = Character;
+            if (IsValid(Kicker) && Kicker->GetTeam() != Character->GetTeam())
+            {
+                if (bPhysical) ++Sample.RivalPhysical;
+                else ++Sample.RivalRule;
+            }
+        }
+        if (bPhysical)
+        {
+            if (bSelf) ++Sample.PhysicalSelf; else ++Sample.PhysicalOther;
+        }
+        else
+        {
+            if (bSelf) ++Sample.RuleSelf; else ++Sample.RuleOther;
+        }
+    }
+}
+
+void ASoccerBall::UpdateKickSamplesDiag1(bool bClosing)
+{
+    if (!bLogKickDiag1 || !GetWorld())
+    {
+        KickSamplesDiag1.Reset();
+        return;
+    }
+    const float Now = GetWorld()->GetTimeSeconds();
+    for (int32 Index = KickSamplesDiag1.Num() - 1; Index >= 0; --Index)
+    {
+        const FKickSampleDiag1& Sample = KickSamplesDiag1[Index];
+        const float Age = Now - Sample.StartTime;
+        if (!bClosing && Age < 0.2f) continue;
+        const ASoccerAICharacter* Kicker = Sample.Kicker.Get();
+        const bool bComplete = Age >= 0.2f && IsValid(Kicker);
+        const FVector BallVelocity = GetBallPhysicsVelocity();
+        const float PlayerSpeed = IsValid(Kicker) ? Kicker->GetVelocity().Size2D() : -1.f;
+        const float PlayerDistance = IsValid(Kicker) ? FVector::Dist2D(Kicker->GetActorLocation(), Sample.PlayerStart) : -1.f;
+        const float BallDistance = FVector::Dist2D(GetActorLocation(), Sample.BallStart);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag] V2 id=%u dt=%.3f p=%.0f b=%.0f z=%.0f"),
+            Sample.Id, Age, PlayerSpeed, BallVelocity.Size2D(), BallVelocity.Z);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag] D2 id=%u p=%.0f b=%.0f ok=%d"),
+            Sample.Id, PlayerDistance, BallDistance, bComplete ? 1 : 0);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag] CT id=%u phy=%u self=%u rule=%u rs=%u"),
+            Sample.Id, Sample.PhysicalOther, Sample.PhysicalSelf, Sample.RuleOther, Sample.RuleSelf);
+        if (Sample.PhysicalOther || Sample.RuleOther)
+        {
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag] RIV id=%u phy=%u rule=%u"),
+                Sample.Id, Sample.RivalPhysical, Sample.RivalRule);
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag] LAST id=%u %s"),
+                Sample.Id, *GetNameSafe(Sample.LastOther.Get()));
+        }
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag] MOD id=%u next=%u hold=%u reset=%u"),
+            Sample.Id, Sample.NextLaunch, Sample.Hold, Sample.Reset);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag] ENV id=%u redirect=%u wall=%u sim=%d"),
+            Sample.Id, Sample.Redirect, Sample.Obstacle, BallMesh && BallMesh->IsSimulatingPhysics() ? 1 : 0);
+        KickSamplesDiag1.RemoveAtSwap(Index, 1, false);
+    }
+}
+
+void ASoccerBall::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    UpdateKickSamplesDiag1(true);
+    Super::EndPlay(EndPlayReason);
 }

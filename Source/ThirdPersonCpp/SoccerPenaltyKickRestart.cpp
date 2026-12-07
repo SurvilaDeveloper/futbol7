@@ -28,10 +28,11 @@ void FSoccerPenaltyKickRestart::CompleteByAI(ASoccerMatchManager& Manager)
 	}
 
 	AITaker->PlayAIKickAnimationForRestart();
-	Manager.SoccerBall->ChargedKickToTarget(
+	(FSoccerKickDiagScope1(AITaker, ESoccerKickIntentDiag1::Restart),
+            Manager.SoccerBall->ChargedKickToTarget(
 		ShotTarget,
 		FMath::Max(100.0f, Manager.PenaltyKickAIShotHorizontalSpeed)
-	);
+	));
     // The penalty is launched immediately (no delayed montage impact).
     Manager.RegisterShot5E(AITaker);
 }

@@ -676,6 +676,8 @@ void ASoccerAICharacter::ExecuteImmediateAIContactKick(
 	bool bForceGroundPass
 )
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, bTreatAsShot ? ESoccerKickIntentDiag1::Shot : bTreatAsControlledTouch ? ESoccerKickIntentDiag1::Auto : ESoccerKickIntentDiag1::Other, true);
+
 	if (!IsValid(SoccerBall) || TargetLocation.IsNearlyZero())
 	{
 		return;
@@ -1071,6 +1073,8 @@ bool ASoccerAICharacter::ReleaseHeldThrowInBallToAirTarget(
 	float MaxTravelTime
 )
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, ESoccerKickIntentDiag1::Hand);
+
 	if (!bAIIsPossessingBall || !IsValid(ControlledBall))
 	{
 		return false;
@@ -1102,6 +1106,8 @@ bool ASoccerAICharacter::ReleaseHeldGoalkeeperBallToAirTarget(
 	float MaxTravelTime
 )
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, ESoccerKickIntentDiag1::Hand);
+
 	if (!IsGoalkeeperHoldingBall())
 	{
 		return false;
@@ -1140,6 +1146,8 @@ ReleaseHeldGoalkeeperBallForDrop(
 	float UpwardSpeed
 )
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, ESoccerKickIntentDiag1::Hand);
+
 	if (!IsGoalkeeperHoldingBall())
 	{
 		return false;
@@ -1302,6 +1310,8 @@ KickReleasedGoalkeeperDistributionBall(
 	bool bUseGroundPass
 )
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, ESoccerKickIntentDiag1::Other, true);
+
 	if (!IsValid(SoccerBall))
 	{
 		return false;
@@ -1573,6 +1583,8 @@ void ASoccerAICharacter::KickAIBallToTarget(
 	float MaxTravelTime
 )
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, ESoccerKickIntentDiag1::Other, true);
+
 	if (
 		bAIKickMontageActive ||
 		!bAIIsPossessingBall ||
@@ -1652,6 +1664,8 @@ void ASoccerAICharacter::KickAIBallToAirTarget(
     bool bRecordShotForStatistics5E
 )
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, bRecordShotForStatistics5E ? ESoccerKickIntentDiag1::Shot : ESoccerKickIntentDiag1::Other, true);
+
 	if (
 		bAIKickMontageActive ||
 		!bAIIsPossessingBall ||
@@ -1750,6 +1764,8 @@ bool ASoccerAICharacter::StartAIKickMontageForRestart(
 	bool bUseAirTarget
 )
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, ESoccerKickIntentDiag1::Restart, true);
+
 	if (!IsValid(BallToKick) || bAIKickMontageActive)
 	{
 		return false;
@@ -1792,6 +1808,8 @@ bool ASoccerAICharacter::TryStartAIKickMontageForOpenPlay(
 	bool bResolveAtContact
 )
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, ESoccerKickIntentDiag1::Other, true);
+
 	if (!IsValid(BallToKick) || !bAIIsPossessingBall ||
 		ControlledBall != BallToKick || bAIKickMontageActive)
 	{
@@ -1914,6 +1932,8 @@ void ASoccerAICharacter::StartAIAutoPassToLocation(
 	float MaxTravelTime
 )
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, ESoccerKickIntentDiag1::Auto, true);
+
 	if (!bAIIsPossessingBall || !IsValid(ControlledBall))
 	{
 		return;
@@ -2044,7 +2064,12 @@ void ASoccerAICharacter::CancelTrainingDribbleTurn6AM10()
 	UAnimMontage* MontageToStop = TrainingDribbleTurnMontage6AM10;
 	// Finish normally attempts a fallback impact. Mark it handled BEFORE
 	// finishing so an interrupted turn can never launch a delayed ball.
-	bAIDribbleTurnAutoPassHasImpactedBall = true;
+	if (!bAIDribbleTurnAutoPassHasImpactedBall && !bTurnDiagMissLogged && TurnDiagBall.IsValid())
+    {
+        TurnDiagBall->LogKickMissDiag1(this, PendingTurnIntentDiag1, TEXT("TURN_CANCEL"));
+        bTurnDiagMissLogged = true;
+    }
+    bAIDribbleTurnAutoPassHasImpactedBall = true;
 	FinishAIDribbleTurnAutoPassAnimation();
 	if (IsValid(MontageToStop) && GetMesh())
 	{
@@ -2415,6 +2440,9 @@ bool ASoccerAICharacter::StartAIKickMontageWithBall(
 	bLastAIKickMontageEndedAfterImpact = false;
 	bPendingAIKickIsAutoPass = bTreatAsAutoPass;
 	bPendingAIKickIsRestart = bTreatAsRestart;
+    bKickDiagContactMissLogged = false;
+    PendingKickIntentDiag1 = bTreatAsRestart ? ESoccerKickIntentDiag1::Restart :
+        FSoccerKickDiagScope1::Resolve(this, bTreatAsAutoPass ? ESoccerKickIntentDiag1::Auto : ESoccerKickIntentDiag1::Other);
 	bAIKickMontageActive = true;
 
 	SetAIChasingBall(false);
@@ -2508,6 +2536,8 @@ float ASoccerAICharacter::CalculateAIKickImpactDelay(
 
 void ASoccerAICharacter::PerformPendingAIKickImpact()
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, PendingKickIntentDiag1);
+
     bPendingAIKickImmediateDispatch52 = false;
 	if (!bAIKickMontageActive || bPendingAIKickHasImpactedBall)
 	{
@@ -2527,6 +2557,11 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 			UE_LOG(LogTemp, Display, TEXT("[AIKickContact2] CANCEL actor=%s reason=state_or_carrier"), *GetName());
 		}
 		LogIssue51(TEXT("STATE_OR_CARRIER"));
+        if (IsValid(PendingAIKickBall))
+        {
+            PendingAIKickBall->LogKickMissDiag1(this, PendingKickIntentDiag1, TEXT("STATE_OR_CARRIER"));
+            bKickDiagContactMissLogged = true;
+        }
 		CancelPendingAIKickAnimation(true);
 		return;
 	}
@@ -2550,6 +2585,8 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 			UE_LOG(LogTemp, Display, TEXT("[AIKickContact2] CANCEL actor=%s reason=physical_contact distance=%.1f"), *GetName(), FVector::Dist2D(GetActorLocation(), BallToKick->GetActorLocation()));
 		}
         LogIssue51(TEXT("PHYSICAL_CONTACT_MISSED"));
+        BallToKick->LogKickMissDiag1(this, PendingKickIntentDiag1, TEXT("PHYSICAL_CONTACT"));
+        bKickDiagContactMissLogged = true;
 		// A moving ball escaped before the authored contact frame. Missing the
 		// kick is preferable to pulling it back or striking it remotely.
 		CancelPendingAIKickAnimation(false);
@@ -2723,6 +2760,8 @@ void ASoccerAICharacter::CancelPendingAIKickAnimation(
 	UAnimMontage* MontageToStop = ActiveAIKickMontage;
 	const bool bBallAlreadyKicked = bPendingAIKickHasImpactedBall;
 	const bool bWasRestartKick = bPendingAIKickIsRestart;
+    if (!bBallAlreadyKicked && !bKickDiagContactMissLogged && IsValid(BallToRelease))
+        BallToRelease->LogKickMissDiag1(this, PendingKickIntentDiag1, TEXT("MONTAGE_CANCEL"));
 	if (!bBallAlreadyKicked && ASoccerRondoGameMode::Find(this))
 	{
 		UE_LOG(LogTemp, Display, TEXT("[AIKickContact2] CANCEL BEFORE IMPACT actor=%s montage=%s"), *GetName(), *GetNameSafe(MontageToStop));
@@ -3023,6 +3062,8 @@ void ASoccerAICharacter::ExecuteAIAutoPassImmediate(
 	bool bPlayGenericKickAnimation
 )
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, ESoccerKickIntentDiag1::Auto, true);
+
 	if (!bAIIsPossessingBall || !IsValid(ControlledBall))
 	{
 		return;
@@ -3294,6 +3335,9 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 		return;
 	}
 
+	PendingTurnIntentDiag1 = FSoccerKickDiagScope1::Resolve(this, ESoccerKickIntentDiag1::Auto);
+    TurnDiagBall = ControlledBall;
+    bTurnDiagMissLogged = false;
 	bAIDribbleTurnAutoPassActive = true;
 	bAIDribbleTurnAutoPassHasImpactedBall = false;
 	if (bTrainingDribbleTurn6AM10)
@@ -3448,6 +3492,8 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 
 void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 {
+    FSoccerKickDiagScope1 KickDiagScope(this, PendingTurnIntentDiag1);
+
 	// The timer may execute between character/controller ticks.
 	if (ShouldCancelTrainingDribbleTurn6AM10())
 	{
@@ -3461,11 +3507,19 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 
 	if (!bAIIsPossessingBall || !IsValid(ControlledBall))
 	{
+        if (!bTurnDiagMissLogged && TurnDiagBall.IsValid())
+        {
+            TurnDiagBall->LogKickMissDiag1(this, PendingTurnIntentDiag1, TEXT("TURN_LOST_CONTROL"));
+            bTurnDiagMissLogged = true;
+        }
 		return;
 	}
 
 	if (!IsBallWithinAIKickPhysicalContact(ControlledBall))
 	{
+		if (!bTurnDiagMissLogged)
+            ControlledBall->LogKickMissDiag1(this, PendingTurnIntentDiag1, TEXT("TURN_CONTACT"));
+        bTurnDiagMissLogged = true;
 		bAIDribbleTurnAutoPassHasImpactedBall = true;
 		ReleaseAIBall(false);
 		return;
@@ -3492,7 +3546,8 @@ void ASoccerAICharacter::FinishAIDribbleTurnAutoPassAnimation()
 		PerformAIDribbleTurnAutoPassImpact();
 	}
 
-	bAIDribbleTurnAutoPassActive = false;
+	TurnDiagBall.Reset();
+    bAIDribbleTurnAutoPassActive = false;
 	bAIDribbleTurnAutoPassHasImpactedBall = false;
 	bTrainingDribbleTurn6AM10 = false;
 	TrainingDribbleTurnMontage6AM10 = nullptr;

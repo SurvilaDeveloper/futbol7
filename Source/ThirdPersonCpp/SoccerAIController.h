@@ -6,6 +6,7 @@
 #include "AIController.h"
 #include "SoccerTeamTypes.h"
 #include "SoccerAerialActionTypes.h"
+#include "SoccerKickDiag1.h"
 #include "SoccerAIController.generated.h"
 
 class UCurveTable;
@@ -1770,7 +1771,8 @@ private:
 	FVector BuildAIAutoPassTargetLocation(
 		const ASoccerAICharacter* SoccerCharacter,
 		bool* bOutUsedLocalDribbleDirection = nullptr,
-		bool* bOutRejectedByLocalSafety = nullptr
+		bool* bOutRejectedByLocalSafety = nullptr,
+        bool* bOutOpponentAvoidanceDiag1 = nullptr
 	) const;
 
 	/*
@@ -1785,7 +1787,8 @@ private:
 		FVector& OutBestDirection,
 		bool& bOutDirectionIsSafe,
 		const ASoccerField* TrainingField = nullptr,
-		const ASoccerBall* TrainingBall = nullptr
+		const ASoccerBall* TrainingBall = nullptr,
+        bool* bOutOpponentAvoidanceDiag1 = nullptr
 	) const;
 
 	float EstimateLocalAIDribbleBallArrivalTime(
@@ -4331,6 +4334,8 @@ private:
 	UPROPERTY()
 		ASoccerBall* ActiveGoalkeeperDistributionBall =
 		nullptr;
+
+	ESoccerKickIntentDiag1 ActiveGoalkeeperKickIntentDiag1 = ESoccerKickIntentDiag1::Other;
 
 	FVector ActiveGoalkeeperDistributionTargetLocation =
 		FVector::ZeroVector;

@@ -589,12 +589,13 @@ void FSoccerFreeKickRestart::Complete(ASoccerMatchManager& Manager)
 	if (!bMontageImpactAlreadyLaunchedBall)
 	{
 		CompletedTaker->PlayAIKickAnimationForRestart();
-		Manager.SoccerBall->KickToTarget(
+		(FSoccerKickDiagScope1(CompletedTaker, ESoccerKickIntentDiag1::Restart),
+            Manager.SoccerBall->KickToTarget(
 			PassTargetLocation,
 			Manager.OffsideRestartPassHorizontalSpeed,
 			Manager.OffsideRestartPassMinTravelTime,
 			Manager.OffsideRestartPassMaxTravelTime
-		);
+		));
 	}
 
 	ResetRuntime(Manager);

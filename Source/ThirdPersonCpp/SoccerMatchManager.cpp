@@ -17675,12 +17675,13 @@ void ASoccerMatchManager::CompleteGoalLineRestart()
 	if (!bMontageImpactAlreadyLaunchedBall)
 	{
 		CompletedTaker->PlayAIKickAnimationForRestart();
-		SoccerBall->KickToAirTarget(
+		(FSoccerKickDiagScope1(CompletedTaker, ESoccerKickIntentDiag1::Restart),
+            SoccerBall->KickToAirTarget(
 			TargetLocation,
 			HorizontalSpeed,
 			MinTravelTime,
 			MaxTravelTime
-		);
+		));
 	}
 
 	PossessingCharacter = nullptr;
@@ -28093,6 +28094,7 @@ bool ASoccerMatchManager::TryRegisterIntentionalBallTouch(
 	bHasLastTouchTeam = true;
 	LastTouchTeam = TouchingCharacter->GetTeam();
 	LastTouchCharacter = TouchingCharacter;
+    if (IsValid(SoccerBall)) SoccerBall->NotifyKickContactDiag1(TouchingCharacter, false);
 	LastTouchLocation = TouchingCharacter->GetActorLocation();
 	RefreshPendingOffsideSnapshotForTouch(TouchingCharacter);
     if (bTrackReorganizationTouchIC6332)
@@ -35793,21 +35795,23 @@ bool ASoccerMatchManager::TryExecuteActiveHumanPassRequest(
 	const float MaxTravel = FMath::Max(MinTravel, bAerial ? HumanPassRequestAerialMaxTravelTime : HumanPassRequestNormalMaxTravelTime);
 	if (bAerial)
 	{
-		Passer->KickAIBallToAirTarget(
+		(FSoccerKickDiagScope1(Passer, ESoccerKickIntentDiag1::Pass),
+            Passer->KickAIBallToAirTarget(
 			PassTargetLocation,
 			HumanPassRequestAerialHorizontalSpeed,
 			MinTravel,
 			MaxTravel
-		);
+		));
 	}
 	else
 	{
-		Passer->KickAIBallToTarget(
+		(FSoccerKickDiagScope1(Passer, ESoccerKickIntentDiag1::Pass),
+            Passer->KickAIBallToTarget(
 			PassTargetLocation,
 			HumanPassRequestNormalHorizontalSpeed,
 			MinTravel,
 			MaxTravel
-		);
+		));
 	}
 
 	RegisterOpenPlayPassIntent(

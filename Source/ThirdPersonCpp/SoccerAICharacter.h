@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "SoccerCharacterBase.h"
+#include "SoccerKickDiag1.h"
 #include "SoccerTeamTypes.h"
 #include "SoccerAICharacter.generated.h"
 
@@ -431,6 +432,11 @@ protected:
 	) override;
 
 private:
+    bool bKickDiagContactMissLogged = false;
+    bool bTurnDiagMissLogged = false;
+    TWeakObjectPtr<ASoccerBall> TurnDiagBall;
+    ESoccerKickIntentDiag1 PendingKickIntentDiag1 = ESoccerKickIntentDiag1::Other;
+    ESoccerKickIntentDiag1 PendingTurnIntentDiag1 = ESoccerKickIntentDiag1::Auto;
 
 	UAnimMontage* GetGoalkeeperDistributionMontage(
 		ESoccerGoalkeeperDistributionType DistributionType
