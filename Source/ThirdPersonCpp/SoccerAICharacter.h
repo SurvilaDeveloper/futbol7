@@ -810,7 +810,46 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Soccer|AI Animation")
 		bool IsAIDribbleTurnAutoPassActive() const;
 
+    // 0: normal decision; 1: preparation owns movement; 2: unsafe/replan.
+    int32 PlanTurnPreparation31(const FVector& Target, float Speed, float MinTime,
+        float MaxTime, ESoccerKickIntentDiag1 Intent, bool bTraining = false);
+    // 0: inactive/ended; 1: move to OutApproach; 2: ready for rule gate + commit.
+    int32 UpdateTurnPreparation31(FVector& OutApproach);
+    bool CommitTurnPreparation31();
+    void CancelTurnPreparation31(const TCHAR* Reason);
+    bool IsTurnPreparation31Active() const { return bTurnPrep31Active; }
+
+
 private:
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.1")
+    bool bUseTurnPreparation31 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.1", meta=(ClampMin="0.10", ClampMax="1.50"))
+    float TurnPreparationMaxSeconds31 = 0.75f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.1", meta=(ClampMin="0.0", ClampMax="0.15"))
+    float TurnPreparationMinFrameMargin31 = 0.025f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.1", meta=(ClampMin="0.0", ClampMax="15.0"))
+    float TurnPreparationReachMargin31 = 4.f;
+
+    bool bTurnPrep31Active = false;
+    bool bTurnPrep31Training = false;
+    bool bTurnPrep31Tried = false;
+    bool bTurnPrep31RetryLogged = false;
+    uint32 TurnPrep31Sequence = 0;
+    uint32 TurnPrep31Id = 0;
+    uint32 TurnPrep31CommitId = 0;
+    TWeakObjectPtr<ASoccerBall> TurnPrep31Ball;
+    FVector TurnPrep31Target = FVector::ZeroVector;
+    float TurnPrep31Speed = 0.f, TurnPrep31Min = 0.f, TurnPrep31Max = 0.f;
+    float TurnPrep31Start = 0.f, TurnPrep31LastLog = -1000.f;
+    ESoccerKickIntentDiag1 TurnPrep31Intent = ESoccerKickIntentDiag1::Auto;
+    UAnimMontage* SelectTurnCandidate31(const FVector& Target, float SelectionSpeed,
+        FVector& OutDirection, float& OutAngle, float& OutForced) const;
+    bool IsTurnWindowViable31(UAnimMontage* Montage, float ForcedSpeed,
+        float& OutDelay, float& OutMargin, float& OutPredictedDistance) const;
+    UAnimMontage* SelectPreparedTurn31(FVector& OutDirection, float& OutAngle, float& OutForced) const;
+    bool IsTurnPrepOwner31() const;
+    void LogTurnPrep31(const TCHAR* Phase, float Delay, float Margin, float Predicted) const;
+
 	bool bAIDribbleTurnAutoPassActive = false;
 
 	// Training-only ownership: cancellation must not change match turns.

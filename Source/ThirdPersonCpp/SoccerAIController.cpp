@@ -1189,6 +1189,18 @@ void ASoccerAIController::Tick(float DeltaTime)
 			return;
 		}
 
+        if (SoccerCharacter->IsTurnPreparation31Active())
+        {
+            // Preserve the priority of an active human pass request.
+            if (MatchManager->TryExecuteActiveHumanPassRequest(SoccerCharacter))
+            {
+                SoccerCharacter->CancelTurnPreparation31(TEXT("HUMAN_PASS"));
+                ClearInitialPossessionEscape();
+                ClearAIPossessionStuckTracking();
+                return;
+            }
+            if (DriveTurnPreparation31(SoccerCharacter, true)) return;
+        }
         if (UpdateAutoPassPreparation22(SoccerCharacter)) return;
 
 		ClearPredictiveBallChaseMovement(SoccerCharacter);
@@ -1763,12 +1775,18 @@ bool ASoccerAIController::TryRegisterAIKickTouchForRules(
 }
 
 bool ASoccerAIController::CheckAutoPassPreparation22(ASoccerAICharacter* SoccerCharacter,
-    const FVector& Target, float Speed, float MinTime, float MaxTime, bool& bOutMoving)
+    const FVector& Target, float Speed, float MinTime, float MaxTime, bool& bOutMoving, ESoccerKickIntentDiag1 Intent)
 {
     bOutMoving = false;
     if (!IsValid(SoccerCharacter) || !IsValid(MatchManager) || !GetWorld() ||
         MatchManager->GetMatchPlayState() != ESoccerMatchPlayState::Playing) return false;
     ASoccerBall* Ball = SoccerCharacter->GetControlledAIBall();
+    const int32 TurnPreparation = SoccerCharacter->PlanTurnPreparation31(Target, Speed, MinTime, MaxTime, Intent);
+    if (TurnPreparation != 0)
+    {
+        if (TurnPreparation == 1) bOutMoving = DriveTurnPreparation31(SoccerCharacter, true);
+        return true;
+    }
     bool bPredictiveOnly22 = false;
     if (!SoccerCharacter->WouldAutoPassCrossOwnBody22(Ball, Target, Speed, MinTime, MaxTime, &bPredictiveOnly22)) return false;
 
@@ -1840,6 +1858,61 @@ bool ASoccerAIController::CheckAutoPassPreparation22(ASoccerAICharacter* SoccerC
             *SoccerCharacter->GetName(), FVector::Dist2D(P, Best));
     MoveToLocationWithAIMovement(ESoccerAIOrder::AttackRunIntoSpace, Best, 8.f, false);
     SetFocalPoint(B, EAIFocusPriority::Gameplay);
+    return true;
+}
+
+bool ASoccerAIController::DriveTurnPreparation31(ASoccerAICharacter* SoccerCharacter, bool bMatchRules)
+{
+    if (!IsValid(SoccerCharacter) || !SoccerCharacter->IsTurnPreparation31Active()) return false;
+    if (bMatchRules && (!IsValid(MatchManager) ||
+        MatchManager->GetMatchPlayState() != ESoccerMatchPlayState::Playing ||
+        MatchManager->GetSoccerBall() != SoccerCharacter->GetControlledAIBall() ||
+        MatchManager->GetPossessingCharacter() != SoccerCharacter))
+    {
+        SoccerCharacter->CancelTurnPreparation31(TEXT("MATCH_STATE"));
+        return false;
+    }
+    FVector Approach;
+    const int32 State = SoccerCharacter->UpdateTurnPreparation31(Approach);
+    if (State == 0)
+    {
+        // Only stop the preparation's navigation while still possessing.
+        if (SoccerCharacter->IsAIPossessingBall()) StopMovement();
+        return false;
+    }
+    if (State == 2)
+    {
+        if (bMatchRules && !TryRegisterAIKickTouchForRules(SoccerCharacter))
+        {
+            SoccerCharacter->CancelTurnPreparation31(TEXT("RULE"));
+            StopMovement();
+            return true;
+        }
+        // Do not stop before the final selection: the montage and guard
+        // use actual movement speed. StartAIDribbleTurnAutoPass stops it.
+        const bool bStarted = SoccerCharacter->CommitTurnPreparation31();
+        if (bStarted && SoccerCharacter->IsAIDribbleTurnAutoPassActive() &&
+            !SoccerCharacter->IsAIAutoPassActive()) StopMovement();
+        return bStarted;
+    }
+    ASoccerBall* Ball = SoccerCharacter->GetControlledAIBall();
+    if (!IsValid(Ball)) return false;
+    if (bMatchRules)
+    {
+        const ASoccerField* Field = MatchManager->GetSoccerField();
+        if (IsValid(Field)) Approach = Field->ClampWorldLocationInsidePitch(Approach, 45.f);
+    }
+    Approach.Z = SoccerCharacter->GetActorLocation().Z;
+    if (FVector::Dist2D(Approach, SoccerCharacter->GetActorLocation()) <= 12.f)
+        StopMovement();
+    else
+    {
+        MoveToLocationWithAIMovement(ESoccerAIOrder::AttackRunIntoSpace, Approach, 12.f, false);
+        SoccerCharacter->RequestAIMovementMode(
+            Ball->GetBallPhysicsVelocity().Size2D() >= 520.f ? ESoccerAIMovementMode::FastRun : ESoccerAIMovementMode::Run,
+            ESoccerAIMovementReason::ChaseOwnAutoPass, true);
+    }
+    SetFocalPoint(Ball->GetActorLocation(), EAIFocusPriority::Gameplay);
     return true;
 }
 
@@ -16170,7 +16243,7 @@ bool ASoccerAIController::UpdateInitialPossessionEscape(
 	// real short touch followed by the existing physical auto-pass pursuit.
 	bool bPreparing22 = false;
 	if (CheckAutoPassPreparation22(SoccerCharacter, InitialPossessionEscapeLocation, AIAutoPassHorizontalSpeed,
-	    AIAutoPassMinTravelTime, AIAutoPassMaxTravelTime, bPreparing22))
+	    AIAutoPassMinTravelTime, AIAutoPassMaxTravelTime, bPreparing22, ESoccerKickIntentDiag1::Drib))
 	{
         bInitialPossessionEscapeActive = false;
 	    return bPreparing22;
@@ -16611,7 +16684,8 @@ bool ASoccerAIController::TryStartAIAutoPass(
 
 	bool bPreparing22 = false;
 	if (CheckAutoPassPreparation22(SoccerCharacter, AutoPassTargetLocation, AIAutoPassHorizontalSpeed,
-	    AIAutoPassMinTravelTime, AIAutoPassMaxTravelTime, bPreparing22))
+	    AIAutoPassMinTravelTime, AIAutoPassMaxTravelTime, bPreparing22,
+        bOpponentAvoidanceDiag1 ? ESoccerKickIntentDiag1::Drib : ESoccerKickIntentDiag1::Auto))
 	{
         if (!bPreparing22 && bOutRejectedByLocalSafety) *bOutRejectedByLocalSafety = true;
 	    return bPreparing22;
@@ -16827,6 +16901,16 @@ int32 ASoccerAIController::TickTrainingDribble6AM2(
 		StopMovement();
 		return 0;
 	}
+    if (TrainingDribbler->IsTurnPreparation31Active())
+    {
+        if (!bCanCollect) TrainingDribbler->CancelTurnPreparation31(TEXT("TRAIN_BLOCK"));
+        else if (DriveTurnPreparation31(TrainingDribbler, false))
+        {
+            if (TrainingDribbler->IsAIDribbleTurnAutoPassActive() || TrainingDribbler->IsAIAutoPassActive())
+                LastTouchAt = Now;
+            return 0;
+        }
+    }
 	if (TrainingDribbler->IsAIDribbleTurnAutoPassActive())
 	{
 		// Like a match, keep the turn in control before foot impact, then
@@ -19808,7 +19892,7 @@ bool ASoccerAIController::TryPrepareMainActionIfBlocked(
     bool bPreparing22 = false;
     if (CheckAutoPassPreparation22(SoccerCharacter, PreparationTargetLocation,
         AIMainActionPreparationHorizontalSpeed, AIMainActionPreparationMinTravelTime,
-        AIMainActionPreparationMaxTravelTime, bPreparing22)) return bPreparing22;
+        AIMainActionPreparationMaxTravelTime, bPreparing22, ESoccerKickIntentDiag1::Drib)) return bPreparing22;
 
 	PendingMainActionAfterPreparation = MainAction;
 	PendingMainActionTargetLocation = MainActionTargetLocation;
@@ -25521,7 +25605,8 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntent(
 
 		bool bPreparing22 = false;
 		if (CheckAutoPassPreparation22(SoccerCharacter, TargetLocation, AIAutoPassHorizontalSpeed,
-		    AIAutoPassMinTravelTime, AIAutoPassMaxTravelTime, bPreparing22))
+		    AIAutoPassMinTravelTime, AIAutoPassMaxTravelTime, bPreparing22,
+            bOpponentAvoidanceDiag1 ? ESoccerKickIntentDiag1::Drib : ESoccerKickIntentDiag1::Auto))
 		{
 		    return bPreparing22;
 		}

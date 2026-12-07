@@ -333,7 +333,9 @@ private:
     // Returns true when the current carry target is blocked; bOutMoving
     // distinguishes a short real preparation from a rejected tactical option.
     bool CheckAutoPassPreparation22(ASoccerAICharacter* Character, const FVector& Target,
-        float Speed, float MinTime, float MaxTime, bool& bOutMoving);
+        float Speed, float MinTime, float MaxTime, bool& bOutMoving,
+        ESoccerKickIntentDiag1 Intent = ESoccerKickIntentDiag1::Auto);
+    bool DriveTurnPreparation31(ASoccerAICharacter* SoccerCharacter, bool bMatchRules);
     bool UpdateAutoPassPreparation22(ASoccerAICharacter* Character);
     TWeakObjectPtr<ASoccerAICharacter> AutoPassPrepCharacter22;
     TWeakObjectPtr<ASoccerBall> AutoPassPrepBall22;
