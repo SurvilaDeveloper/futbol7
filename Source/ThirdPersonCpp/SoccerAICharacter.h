@@ -451,6 +451,30 @@ private:
     bool bKickDiagContactMissLogged = false;
     bool bTurnDiagMissLogged = false;
     TWeakObjectPtr<ASoccerBall> TurnDiagBall;
+
+    // KickDiag3: read-only instrumentation of the shared AI turn action.
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3")
+        bool bLogKickDiag3 = true;
+
+    uint32 TurnDiag3Id = 0;
+    uint32 TurnDiag3StartPossession = 0;
+    uint32 TurnDiag3Attempt = 0;
+    float TurnDiag3StartTime = 0.0f;
+    float TurnDiag3ExpectedDelay = -1.0f;
+    float TurnDiag3FirstOutsideMs = -1.0f;
+    float TurnDiag3LastInsideMs = -1.0f;
+    FVector TurnDiag3StartPlayer = FVector::ZeroVector;
+    FVector TurnDiag3StartBall = FVector::ZeroVector;
+    TWeakObjectPtr<UAnimMontage> TurnDiag3Montage;
+    bool bTurnDiag3FinishFallback = false;
+    bool bTurnDiag3PlayFailed = false;
+    bool bTurnDiag3InImpact = false;
+    const TCHAR* TurnDiag3LastResult = TEXT("NONE");
+
+    void BeginTurnDiag3(UAnimMontage* Montage, float Angle, const FVector& Target, float ForcedSpeed);
+    void SampleTurnDiag3(const TCHAR* Phase, const ASoccerBall* SampleBall, bool bDetail);
+    void ResultTurnDiag3(const TCHAR* Result);
+    void EndTurnDiag3();
     ESoccerKickIntentDiag1 PendingKickIntentDiag1 = ESoccerKickIntentDiag1::Other;
     ESoccerKickIntentDiag1 PendingTurnIntentDiag1 = ESoccerKickIntentDiag1::Auto;
 

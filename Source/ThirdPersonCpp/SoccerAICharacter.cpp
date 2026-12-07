@@ -18,6 +18,7 @@
 #include "SoccerMatchManager.h"
 #include "SoccerPlayerProfile.h"
 #include "EngineUtils.h"
+#include "CoreGlobals.h"
 
 ASoccerAICharacter::ASoccerAICharacter()
 {
@@ -251,6 +252,10 @@ void ASoccerAICharacter::Tick(float DeltaTime)
 	}
 
 	UpdateAIDribbleTurnActorRotation(DeltaTime);
+    if (TurnDiag3Id != 0 && bAIDribbleTurnAutoPassActive && !bAIDribbleTurnAutoPassHasImpactedBall)
+    {
+        SampleTurnDiag3(TEXT("TICK"), TurnDiagBall.Get(), false);
+    }
 
 	UpdateAIPlayerEnergy(DeltaTime);
 	UpdateAIMovementSpeed();
@@ -623,6 +628,13 @@ void ASoccerAICharacter::ReleaseAIBall(bool bStartRecoveryCooldown)
 
 	ASoccerBall* BallToRelease =
 		ControlledBall;
+    if (TurnDiag3Id != 0 && bAIDribbleTurnAutoPassActive &&
+        !bAIDribbleTurnAutoPassHasImpactedBall && bHadPossession)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag3] LOSS id=%u f=%llu"),
+            TurnDiag3Id, static_cast<unsigned long long>(GFrameCounter));
+        SampleTurnDiag3(TEXT("LOSS"), BallToRelease, true);
+    }
 
 	if (IsValid(BallToRelease))
 	{
@@ -2121,6 +2133,11 @@ void ASoccerAICharacter::CancelTrainingDribbleTurn6AM10()
 	UAnimMontage* MontageToStop = TrainingDribbleTurnMontage6AM10;
 	// Finish normally attempts a fallback impact. Mark it handled BEFORE
 	// finishing so an interrupted turn can never launch a delayed ball.
+    if (TurnDiag3Id != 0 && !bAIDribbleTurnAutoPassHasImpactedBall)
+    {
+        ResultTurnDiag3(TEXT("CANCEL"));
+        SampleTurnDiag3(TEXT("CANCEL"), TurnDiagBall.Get(), true);
+    }
 	if (!bAIDribbleTurnAutoPassHasImpactedBall && !bTurnDiagMissLogged && TurnDiagBall.IsValid())
     {
         TurnDiagBall->LogKickMissDiag1(this, PendingTurnIntentDiag1, TEXT("TURN_CANCEL"));
@@ -3123,6 +3140,153 @@ void ASoccerAICharacter::StartAIKickAnimation()
 
 //x//////////
 
+// KickDiag3: instrumentation only. The original contact predicate and timers
+// remain the authority; sampled positions/foot bones never affect gameplay.
+void ASoccerAICharacter::BeginTurnDiag3(UAnimMontage* Montage, float Angle,
+    const FVector& Target, float ForcedSpeed)
+{
+    TurnDiag3Id = 0;
+    if (!bLogKickDiag3 || !IsValid(ControlledBall) || !ControlledBall->IsKickDiag1Enabled()) return;
+    // Turn starts and timer callbacks run on the game thread.
+    static uint32 NextTurnDiag3Id = 0;
+    TurnDiag3Id = ++NextTurnDiag3Id;
+    if (TurnDiag3Id == 0) TurnDiag3Id = ++NextTurnDiag3Id;
+    TurnDiag3StartPossession = AIPossessionSequence;
+    TurnDiag3Attempt = 0;
+    TurnDiag3StartTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
+    TurnDiag3ExpectedDelay = -1.0f;
+    TurnDiag3FirstOutsideMs = -1.0f;
+    TurnDiag3LastInsideMs = -1.0f;
+    TurnDiag3StartPlayer = GetActorLocation();
+    TurnDiag3StartBall = ControlledBall->GetActorLocation();
+    TurnDiag3Montage = Montage;
+    bTurnDiag3FinishFallback = false;
+    bTurnDiag3PlayFailed = false;
+    bTurnDiag3InImpact = false;
+    TurnDiag3LastResult = TEXT("NONE");
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] START id=%u type=%s"),
+        TurnDiag3Id, SoccerKickIntentNameDiag1(PendingTurnIntentDiag1));
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] BOT id=%u %s"), TurnDiag3Id, *GetName());
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] MONT id=%u %s"), TurnDiag3Id, *GetNameSafe(Montage));
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] TURN id=%u ang=%.1f p=%.1f"), TurnDiag3Id, Angle, GetVelocity().Size2D());
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] TARGET id=%u yaw=%.1f d=%.1f"),
+        TurnDiag3Id, (Target - GetActorLocation()).Rotation().Yaw, FVector::Dist2D(Target, GetActorLocation()));
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] SPEED id=%u force=%.1f kick=%.1f"),
+        TurnDiag3Id, ForcedSpeed, ActiveAIDribbleTurnAutoPassHorizontalSpeed);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] LIM id=%u r=%.1f lo=%.1f hi=%.1f"),
+        TurnDiag3Id, FMath::Max(1.0f, AIPendingKickMaxPhysicalContactDistance),
+        AIPendingKickMinimumPhysicalContactHeight,
+        FMath::Max(AIPendingKickMinimumPhysicalContactHeight, AIPendingKickMaximumPhysicalContactHeight));
+    SampleTurnDiag3(TEXT("START"), ControlledBall, true);
+}
+
+void ASoccerAICharacter::SampleTurnDiag3(const TCHAR* Phase,
+    const ASoccerBall* SampleBall, bool bDetail)
+{
+    if (TurnDiag3Id == 0) return;
+    const float DiagElapsedMs = GetWorld() ? (GetWorld()->GetTimeSeconds() - TurnDiag3StartTime) * 1000.0f : 0.0f;
+    const float DiagFrameMs = GetWorld() ? GetWorld()->GetDeltaSeconds() * 1000.0f : 0.0f;
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] FRAME id=%u ph=%s f=%llu"),
+        TurnDiag3Id, Phase, static_cast<unsigned long long>(GFrameCounter));
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] CLOCK id=%u ms=%.1f dt=%.1f"), TurnDiag3Id, DiagElapsedMs, DiagFrameMs);
+    const bool bValidBall = IsValid(SampleBall);
+    const bool bOriginal = bValidBall && SampleBall == TurnDiagBall.Get();
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] OWN id=%u has=%d same=%d seq=%d orig=%d"),
+        TurnDiag3Id, bAIIsPossessingBall ? 1 : 0,
+        TurnDiagBall.IsValid() && ControlledBall == TurnDiagBall.Get() ? 1 : 0,
+        AIPossessionSequence == TurnDiag3StartPossession ? 1 : 0, bOriginal ? 1 : 0);
+    if (!bValidBall)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag3] INVALID id=%u"), TurnDiag3Id);
+        return;
+    }
+    const FVector DiagPlayerLocation = GetActorLocation();
+    const FVector DiagBallLocation = SampleBall->GetActorLocation();
+    const UCapsuleComponent* DiagCapsule = GetCapsuleComponent();
+    const float DiagGroundZ = DiagCapsule ? DiagPlayerLocation.Z - DiagCapsule->GetScaledCapsuleHalfHeight() : DiagPlayerLocation.Z;
+    const float DiagDistance = FVector::Dist2D(DiagPlayerLocation, DiagBallLocation);
+    const float DiagHeight = DiagBallLocation.Z - DiagGroundZ;
+    const bool bDistanceOK = DiagDistance <= FMath::Max(1.0f, AIPendingKickMaxPhysicalContactDistance);
+    const bool bHeightOK = DiagHeight >= AIPendingKickMinimumPhysicalContactHeight &&
+        DiagHeight <= FMath::Max(AIPendingKickMinimumPhysicalContactHeight, AIPendingKickMaximumPhysicalContactHeight);
+    const bool bContact = IsBallWithinAIKickPhysicalContact(SampleBall);
+    if (bOriginal)
+    {
+        if (bContact) TurnDiag3LastInsideMs = DiagElapsedMs;
+        else if (TurnDiag3FirstOutsideMs < 0.0f) TurnDiag3FirstOutsideMs = DiagElapsedMs;
+    }
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] GEO id=%u d=%.1f h=%.1f ok=%d"), TurnDiag3Id, DiagDistance, DiagHeight, bContact ? 1 : 0);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] TEST id=%u dist=%d height=%d"), TurnDiag3Id, bDistanceOK ? 1 : 0, bHeightOK ? 1 : 0);
+    const FVector DiagBallVelocity = SampleBall->GetBallPhysicsVelocity();
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] VEL id=%u p=%.1f b=%.1f z=%.1f"), TurnDiag3Id,
+        GetVelocity().Size2D(), DiagBallVelocity.Size2D(), DiagBallVelocity.Z);
+    if (!bDetail) return;
+    if (FCString::Strcmp(Phase, TEXT("STOP")) == 0)
+    {
+        const FVector DiagRel2D(DiagBallLocation.X - DiagPlayerLocation.X, DiagBallLocation.Y - DiagPlayerLocation.Y, 0.0f);
+        const FVector DiagVel2D(DiagBallVelocity.X, DiagBallVelocity.Y, 0.0f);
+        const float DiagRadius = FMath::Max(1.0f, AIPendingKickMaxPhysicalContactDistance);
+        const float DiagA = DiagVel2D.SizeSquared2D();
+        float DiagExitMs = -1.0f;
+        if (DiagA > KINDA_SMALL_NUMBER && DiagRel2D.SizeSquared2D() <= FMath::Square(DiagRadius))
+        {
+            const float DiagB = 2.0f * FVector::DotProduct(DiagRel2D, DiagVel2D);
+            const float DiagC = DiagRel2D.SizeSquared2D() - FMath::Square(DiagRadius);
+            const float DiagDisc = DiagB * DiagB - 4.0f * DiagA * DiagC;
+            if (DiagDisc > 0.0f)
+                DiagExitMs = 1000.0f * (-DiagB + FMath::Sqrt(DiagDisc)) / (2.0f * DiagA);
+        }
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag3] PRED id=%u exit=%.1f force=%.1f"),
+            TurnDiag3Id, DiagExitMs, ActiveAIDribbleTurnForcedLocomotionSpeed);
+    }
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] MOVE id=%u p=%.1f b=%.1f"), TurnDiag3Id,
+        FVector::Dist2D(DiagPlayerLocation, TurnDiag3StartPlayer), FVector::Dist2D(DiagBallLocation, TurnDiag3StartBall));
+    const FVector DiagRelative = DiagBallLocation - DiagPlayerLocation;
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] POS id=%u x=%.1f y=%.1f z=%.1f"), TurnDiag3Id,
+        FVector::DotProduct(DiagRelative, GetActorForwardVector()), FVector::DotProduct(DiagRelative, GetActorRightVector()), DiagRelative.Z);
+    const FVector DiagRelativeVelocity = DiagBallVelocity - GetVelocity();
+    const float DiagRadial = FVector::DotProduct(DiagRelative.GetSafeNormal2D(), DiagRelativeVelocity);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] RV id=%u radial=%.1f yaw=%.1f"), TurnDiag3Id, DiagRadial, GetActorRotation().Yaw);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] WINDOW id=%u out=%.1f in=%.1f"),
+        TurnDiag3Id, TurnDiag3FirstOutsideMs, TurnDiag3LastInsideMs);
+    const USkeletalMeshComponent* DiagMesh = GetMesh();
+    UAnimMontage* DiagMontage = TurnDiag3Montage.Get();
+    UAnimInstance* DiagAnim = DiagMesh ? DiagMesh->GetAnimInstance() : nullptr;
+    const bool bPlaying = DiagAnim && DiagMontage && DiagAnim->Montage_IsPlaying(DiagMontage);
+    const float DiagMontageMs = DiagAnim && DiagMontage ? DiagAnim->Montage_GetPosition(DiagMontage) * 1000.0f : -1.0f;
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] ANIM id=%u play=%d ms=%.1f"), TurnDiag3Id, bPlaying ? 1 : 0, DiagMontageMs);
+    // Bone locations are the current evaluated pose, not a foot/ball sweep.
+    // Prefer the project's usual skeleton names, also accept UE mannequin names.
+    float DiagLeftDistance = -1.0f;
+    float DiagRightDistance = -1.0f;
+    if (DiagMesh)
+    {
+        const FName DiagLeftPrimary(TEXT("LeftFoot"));
+        const FName DiagRightPrimary(TEXT("RightFoot"));
+        const FName DiagLeftBone = DiagMesh->GetBoneIndex(DiagLeftPrimary) != INDEX_NONE ? DiagLeftPrimary : FName(TEXT("foot_l"));
+        const FName DiagRightBone = DiagMesh->GetBoneIndex(DiagRightPrimary) != INDEX_NONE ? DiagRightPrimary : FName(TEXT("foot_r"));
+        if (DiagMesh->GetBoneIndex(DiagLeftBone) != INDEX_NONE) DiagLeftDistance = FVector::Dist(DiagMesh->GetBoneLocation(DiagLeftBone), DiagBallLocation);
+        if (DiagMesh->GetBoneIndex(DiagRightBone) != INDEX_NONE) DiagRightDistance = FVector::Dist(DiagMesh->GetBoneLocation(DiagRightBone), DiagBallLocation);
+    }
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] FOOT id=%u l=%.1f r=%.1f"), TurnDiag3Id, DiagLeftDistance, DiagRightDistance);
+}
+
+void ASoccerAICharacter::ResultTurnDiag3(const TCHAR* Result)
+{
+    if (TurnDiag3Id == 0) return;
+    TurnDiag3LastResult = Result;
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] RESULT id=%u n=%u %s"), TurnDiag3Id, TurnDiag3Attempt, Result);
+}
+
+void ASoccerAICharacter::EndTurnDiag3()
+{
+    if (TurnDiag3Id == 0) return;
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag3] END id=%u n=%u %s"), TurnDiag3Id, TurnDiag3Attempt, TurnDiag3LastResult);
+    TurnDiag3Id = 0;
+    TurnDiag3Montage.Reset();
+    bTurnDiag3InImpact = false;
+}
+
 bool ASoccerAICharacter::IsAIDribbleTurnAutoPassActive() const
 {
 	return bAIDribbleTurnAutoPassActive;
@@ -3140,6 +3304,7 @@ void ASoccerAICharacter::ExecuteAIAutoPassImmediate(
 
 	if (!bAIIsPossessingBall || !IsValid(ControlledBall))
 	{
+        if (bTurnDiag3InImpact) ResultTurnDiag3(TEXT("NO_CONTROL"));
 		return;
 	}
 
@@ -3159,6 +3324,7 @@ void ASoccerAICharacter::ExecuteAIAutoPassImmediate(
     {
         // A rejected touch is not a release: retain the current logical
         // possession until ordinary physical/rule checks say otherwise.
+        if (bTurnDiag3InImpact) ResultTurnDiag3(TEXT("SELF_PATH"));
         RequestAIMovementReevaluation();
         return;
     }
@@ -3190,6 +3356,12 @@ void ASoccerAICharacter::ExecuteAIAutoPassImmediate(
 	ReleaseAIBall();
 
 	ASoccerRondoGameMode::Report(this, BallToKick, ERondoContact::Dribble, BallToKick->GetActorLocation());
+    if (bTurnDiag3InImpact && TurnDiag3Id != 0)
+    {
+        ResultTurnDiag3(TEXT("LAUNCH_CALL"));
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag3] AIM id=%u d=%.1f v=%.1f"),
+            TurnDiag3Id, FVector::Dist2D(BallToKick->GetActorLocation(), ExecutedAutoPassTarget), ExecutedAutoPassSpeed);
+    }
 	BallToKick->KickToTarget(
 		ExecutedAutoPassTarget,
 		ExecutedAutoPassSpeed,
@@ -3458,6 +3630,8 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 		FMath::Acos(AITurnDot)
 	);
 
+    BeginTurnDiag3(TurnMontage, AITurnAngleDegrees, TargetLocation, ForcedLocomotionSpeed);
+
 	if (bTrainingDribbleTurn6AM10)
 	{
 		UE_LOG(LogTemp, Display,
@@ -3488,11 +3662,26 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 		AuthoredTurnImpactDelay,
 		false
 	);
+    if (TurnDiag3Id != 0)
+    {
+        SampleTurnDiag3(TEXT("STOP"), ControlledBall, true);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag3] RATE id=%u auth=%.1f rate=%.2f max=%.2f"),
+            TurnDiag3Id, AuthoredTurnImpactDelay * 1000.0f, TurnMontagePlayRate, AIKickMontageMaximumPhysicalPlayRate);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag3] CFG id=%u timing=%d frac=%.2f floor=%.1f"),
+            TurnDiag3Id, bUseAIKickMontagePhysicalTiming ? 1 : 0,
+            AIKickMontageContactWindowSafetyFraction, AIKickMontageMinimumPhysicalImpactDelay * 1000.0f);
+    }
 	const float MontagePlayResult =
 		PlayAnimMontage(TurnMontage, TurnMontagePlayRate);
 
 	if (MontagePlayResult <= 0.0f)
 	{
+        if (TurnDiag3Id != 0)
+        {
+            bTurnDiag3PlayFailed = true;
+            TurnDiag3ExpectedDelay = 0.0f;
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag3] PLAY_FAIL id=%u"), TurnDiag3Id);
+        }
 		if (bTrainingDribbleTurn6AM10)
 		{
 			UE_LOG(LogTemp, Warning, TEXT("[Training6AM10] TURN MONTAGE FAILED montage=%s"), *GetNameSafe(TurnMontage));
@@ -3542,6 +3731,14 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 			MontageDuration
 		);
 
+    if (TurnDiag3Id != 0)
+    {
+        TurnDiag3ExpectedDelay = SafeImpactDelay;
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag3] PLAN id=%u hit=%.1f end=%.1f"),
+            TurnDiag3Id, SafeImpactDelay * 1000.0f, (MontageDuration + FinishExtraDelay) * 1000.0f);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag3] ROT id=%u yaw=%.1f dur=%.1f"),
+            TurnDiag3Id, AIDribbleTurnActorTotalYawDelta, ActorRotationDuration * 1000.0f);
+    }
 	GetWorldTimerManager().SetTimer(
 		AIDribbleTurnImpactTimerHandle,
 		this,
@@ -3584,8 +3781,22 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 		return;
 	}
 
+    if (TurnDiag3Id != 0)
+    {
+        ++TurnDiag3Attempt;
+        const float Elapsed = GetWorld() ? GetWorld()->GetTimeSeconds() - TurnDiag3StartTime : 0.0f;
+        const TCHAR* DiagSource = bTurnDiag3PlayFailed ? TEXT("PLAY_FAIL") :
+            (bTurnDiag3FinishFallback ? TEXT("FINISH") : TEXT("TIMER"));
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag3] IMPACT id=%u n=%u via=%s"),
+            TurnDiag3Id, TurnDiag3Attempt, DiagSource);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag3] TIME id=%u ms=%.1f late=%.1f"),
+            TurnDiag3Id, Elapsed * 1000.0f,
+            TurnDiag3ExpectedDelay >= 0.0f ? (Elapsed - TurnDiag3ExpectedDelay) * 1000.0f : -1.0f);
+        SampleTurnDiag3(TEXT("HIT"), IsValid(ControlledBall) ? ControlledBall : TurnDiagBall.Get(), true);
+    }
 	if (!bAIIsPossessingBall || !IsValid(ControlledBall))
 	{
+        ResultTurnDiag3(TEXT("LOST_CONTROL"));
         if (!bTurnDiagMissLogged && TurnDiagBall.IsValid())
         {
             TurnDiagBall->LogKickMissDiag1(this, PendingTurnIntentDiag1, TEXT("TURN_LOST_CONTROL"));
@@ -3596,6 +3807,7 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 
 	if (!IsBallWithinAIKickPhysicalContact(ControlledBall))
 	{
+        ResultTurnDiag3(TEXT("TURN_CONTACT"));
 		if (!bTurnDiagMissLogged)
             ControlledBall->LogKickMissDiag1(this, PendingTurnIntentDiag1, TEXT("TURN_CONTACT"));
         bTurnDiagMissLogged = true;
@@ -3604,11 +3816,13 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 		return;
 	}
 
+    ResultTurnDiag3(TEXT("CONTACT_OK"));
 	bAIDribbleTurnAutoPassHasImpactedBall = true;
 
 	AIDribbleTurnCurrentDirection =
 		ActiveAIDribbleTurnDirection;
 
+    bTurnDiag3InImpact = TurnDiag3Id != 0;
 	ExecuteAIAutoPassImmediate(
 		ActiveAIDribbleTurnAutoPassTargetLocation,
 		ActiveAIDribbleTurnAutoPassHorizontalSpeed,
@@ -3616,15 +3830,19 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 		ActiveAIDribbleTurnAutoPassMaxTravelTime,
 		false
 	);
+    bTurnDiag3InImpact = false;
 }
 
 void ASoccerAICharacter::FinishAIDribbleTurnAutoPassAnimation()
 {
 	if (!bAIDribbleTurnAutoPassHasImpactedBall)
 	{
+        bTurnDiag3FinishFallback = true;
 		PerformAIDribbleTurnAutoPassImpact();
+        bTurnDiag3FinishFallback = false;
 	}
 
+    EndTurnDiag3();
 	TurnDiagBall.Reset();
     bAIDribbleTurnAutoPassActive = false;
 	bAIDribbleTurnAutoPassHasImpactedBall = false;
