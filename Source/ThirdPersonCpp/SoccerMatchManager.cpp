@@ -149,6 +149,21 @@ void ASoccerMatchManager::RecordConfirmedDecision5D(
         break;
     }
 
+    if (IsSimulationRulesActiveSIM3())
+    {
+        int32 FamilySIM3 = 0;
+        switch (DecisionType)
+        {
+        case ESoccerConfirmedDecision5D::Offside: FamilySIM3 = 2; break;
+        case ESoccerConfirmedDecision5D::FreeKick: FamilySIM3 = 3; break;
+        case ESoccerConfirmedDecision5D::Penalty: FamilySIM3 = 4; break;
+        case ESoccerConfirmedDecision5D::ThrowIn: FamilySIM3 = 5; break;
+        case ESoccerConfirmedDecision5D::Corner: FamilySIM3 = 6; break;
+        case ESoccerConfirmedDecision5D::GoalKick: FamilySIM3 = 7; break;
+        }
+        if (FamilySIM3 > 0)
+            ++SimulationRulesSIM3.Decisions[BenefitingTeam == ESoccerTeam::PlayerTeam ? 0 : 1][FamilySIM3];
+    }
     // Each referee call reaches this method exactly once, before the
     // preparation/animation states can repeat. Offside belongs to the
     // offending side, whereas the other decisions name the beneficiary.
@@ -536,12 +551,15 @@ bool ASoccerMatchManager::ActivateMatchState(TUniquePtr<ISoccerMatchState> NewSt
 	PendingMatchStateTransition = ESoccerMatchStateTransition::None;
 	ActiveMatchState = MoveTemp(NewState);
 
+    const ESoccerMatchStateId StateIdSIM3 = ActiveMatchState->GetStateId();
+    const ESoccerStatePhase StatePhaseSIM3 = ActiveMatchState->GetPhase();
 	if (!ActiveMatchState->Enter(*this))
 	{
+        ObserveSimulationStateSIM3(StateIdSIM3, StatePhaseSIM3, false);
 		ActiveMatchState.Reset();
 		return false;
 	}
-
+    ObserveSimulationStateSIM3(StateIdSIM3, StatePhaseSIM3, true);
 	return true;
 }
 
@@ -1082,6 +1100,7 @@ void ASoccerMatchManager::CompleteSimulationStartupSIM11()
     PC->bShowMouseCursor = false;
     PC->SetInputMode(FInputModeGameOnly());
     bSimulationStartedSIM1 = true;
+    InitializeSimulationRulesSIM3();
     StartKickoff(FirstHalfKickoffTeam);
     UE_LOG(LogTemp, Display, TEXT("[SIM1] START kickoff"));
 }
@@ -1301,7 +1320,7 @@ void ASoccerMatchManager::FailSimulationSIM1(const TCHAR* Reason)
             FString::Printf(TEXT("SIM1: %s"), Reason));
 }
 
-bool ASoccerMatchManager::LogSimulationRosterSIM1(const TCHAR* Event) const
+bool ASoccerMatchManager::LogSimulationRosterSIM1(const TCHAR* Event, bool bPrint) const
 {
     UWorld* World = GetWorld();
     if (!World) return false;
@@ -1336,9 +1355,12 @@ bool ASoccerMatchManager::LogSimulationRosterSIM1(const TCHAR* Event) const
             { bAssignmentsValid = false; break; }
             Seen.Add(Entry.Value);
         }
-        UE_LOG(LogTemp, Display, TEXT("[SIM1] %s team=%d bots=%d human=%d"), Event, Index, Bots[Index], Humans[Index]);
-        UE_LOG(LogTemp, Display, TEXT("[SIM1] ROSTER team=%d gk=%d ai=%d"), Index, Keepers[Index], Controlled[Index]);
-        UE_LOG(LogTemp, Display, TEXT("[SIM1] ASSIGN team=%d slots=%d ok=%d"), Index, Assignments.Num(), bAssignmentsValid ? 1 : 0);
+        if (bPrint)
+        {
+            UE_LOG(LogTemp, Display, TEXT("[SIM1] %s team=%d bots=%d human=%d"), Event, Index, Bots[Index], Humans[Index]);
+            UE_LOG(LogTemp, Display, TEXT("[SIM1] ROSTER team=%d gk=%d ai=%d"), Index, Keepers[Index], Controlled[Index]);
+            UE_LOG(LogTemp, Display, TEXT("[SIM1] ASSIGN team=%d slots=%d ok=%d"), Index, Assignments.Num(), bAssignmentsValid ? 1 : 0);
+        }
         bValid = bValid && Bots[Index] == 7 && Humans[Index] == 0 && Keepers[Index] == 1 && Controlled[Index] == 7 && bAssignmentsValid;
     }
     return bValid;
@@ -1515,6 +1537,7 @@ void ASoccerMatchManager::EndPlay(
         Super::EndPlay(EndPlayReason);
         return;
     }
+    ReportSimulationRulesSIM3(TEXT("END_PLAY"), true);
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("END_PLAY"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("END_PLAY"), true);
     FlushCollectiveShapeDiagnosticsIC71(TEXT("END_PLAY"), true);
@@ -1564,6 +1587,7 @@ void ASoccerMatchManager::Tick(float DeltaTime)
         // Even on successful startup, the normal Tick starts on the next frame.
         return;
     }
+    UpdateSimulationRulesSIM3(DeltaTime);
     ObserveReorganizationFollowIC6331();
     // 5M: the controller intentionally freezes gameplay during session pause/abort.
     // Do NOT change the existing referee/formation pauses.
@@ -3676,6 +3700,13 @@ void ASoccerMatchManager::BeginHalfTime()
 	bCurrentHalfClockStarted = false;
     CurrentMatchPeriod = ESoccerMatchPeriod::HalfTime;
     if (IsSimulationModeSIM1()) LogSimulationRosterSIM1(TEXT("HALF_TIME"));
+    if (IsSimulationRulesActiveSIM3())
+    {
+        ++SimulationRulesSIM3.HalfTimes;
+        ObserveSimulationLiveSIM3();
+        SimulationRulesSIM3.Close(false);
+        ReportSimulationRulesSIM3(TEXT("HALF_TIME"), false);
+    }
     AppendMatchTimeline5I(TEXT("ENTRETIEMPO"), TEXT("FINAL DEL PRIMER TIEMPO"));
     PublishMatchAnnouncement(TEXT("ENTRETIEMPO"), TEXT("FINAL DEL PRIMER TIEMPO"),
         FLinearColor(0.98f, 0.80f, 0.28f, 1.0f), 4.0f);
@@ -3696,6 +3727,7 @@ void ASoccerMatchManager::CompleteHalfTime()
 
 	bHalfTimeContinueRequested5F = false;
 	CurrentMatchPeriod = ESoccerMatchPeriod::SecondHalf;
+    if (IsSimulationRulesActiveSIM3()) ++SimulationRulesSIM3.SecondHalves;
     AppendMatchTimeline5I(TEXT("SEGUNDO TIEMPO"), TEXT("SE REANUDA EL ENCUENTRO"));
 	CurrentHalfElapsedSeconds = 0.0f;
 	TotalMatchElapsedSeconds = FirstHalfActualElapsedSeconds;
@@ -3723,6 +3755,7 @@ void ASoccerMatchManager::CompleteHalfTime()
 void ASoccerMatchManager::AbortMatch5M()
 {
     if (bMatchAborted5M || CurrentMatchPeriod == ESoccerMatchPeriod::FullTime) return;
+    ReportSimulationRulesSIM3(TEXT("ABORT"), true);
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("ABORT"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("ABORT"), true);
     FlushCollectiveShapeDiagnosticsIC71(TEXT("ABORT"), true);
@@ -3758,6 +3791,7 @@ void ASoccerMatchManager::BeginFullTime()
         LogSimulationRosterSIM1(TEXT("FULL_TIME"));
         UE_LOG(LogTemp, Display, TEXT("[SIM1] RESULT %d-%d t=%.2f"), PlayerTeamScore, OpponentTeamScore, TotalMatchElapsedSeconds);
     }
+    ReportSimulationRulesSIM3(TEXT("FULL_TIME"), true);
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("FULL_TIME"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("FULL_TIME"), true);
     FlushCollectiveShapeDiagnosticsIC71(TEXT("FULL_TIME"), true);
@@ -6333,6 +6367,12 @@ bool ASoccerMatchManager::ExecuteMatchSubstitutionImmediate(
 	Record.FormationSlotId = ExecutionSlotId;
 	Record.ExecutedAtMatchSeconds = TotalMatchElapsedSeconds;
 	State.SubstitutionHistory.Add(Record);
+    if (IsSimulationRulesActiveSIM3())
+    {
+        ++SimulationRulesSIM3.Subs[Request.Team == ESoccerTeam::PlayerTeam ? 0 : 1];
+        UE_LOG(LogTemp, Display, TEXT("[SIM3] SUB t=%d used=%d max=%d"),
+            static_cast<int32>(Request.Team), State.SubstitutionHistory.Num(), State.MaximumSubstitutions);
+    }
 
     // Display names are copied at execution time, before the actor identity
     // can be reused by another substitute. Fallback is the stable profile ID.
@@ -27145,6 +27185,15 @@ void ASoccerMatchManager::HandleGoalScored(ESoccerTeam ScoringTeam)
 
 	PendingKickoffTeam =
 		GetOppositeTeam(ScoringTeam);
+    if (IsSimulationRulesActiveSIM3())
+    {
+        ++SimulationRulesSIM3.Goals[ScoringTeam == ESoccerTeam::PlayerTeam ? 0 : 1];
+        if (SimulationRulesSIM3.bGoalPending) ++SimulationRulesSIM3.GoalKickoffMismatch;
+        SimulationRulesSIM3.bGoalPending = true;
+        SimulationRulesSIM3.ExpectedKickoff = GetOppositeTeam(ScoringTeam);
+        UE_LOG(LogTemp, Display, TEXT("[SIM3] GOAL %d-%d next=%d"),
+            PlayerTeamScore, OpponentTeamScore, static_cast<int32>(PendingKickoffTeam));
+    }
 
 	// Desde este momento el partido deja de estar en juego.
 	// Esto evita que SoccerGoalTrigger vuelva a contar el mismo gol.
@@ -28276,6 +28325,13 @@ void ASoccerMatchManager::StartNoRetouchRestriction(
 
 	bNoRetouchRestrictionActive = true;
 	NoRetouchRestrictedCharacter = RestrictedCharacter;
+    // An official no-retouch boundary corroborates a restart. It is not by
+    // itself proof of successful release, so require a later live state too.
+    if (IsSimulationRulesActiveSIM3() && SimulationRulesSIM3.Family > 0 &&
+        SimulationRulesSIM3.bExecution && ActiveMatchState &&
+        ActiveMatchState->GetPhase() == ESoccerStatePhase::Execution &&
+        Cast<ASoccerAICharacter>(RestrictedCharacter))
+        SimulationRulesSIM3.bMarked = true;
 }
 
 void ASoccerMatchManager::ClearNoRetouchRestriction()
@@ -29132,6 +29188,13 @@ float ASoccerMatchManager::GetFormationNeutralDepthAlphaForRole(
 
 void ASoccerMatchManager::StartKickoff(ESoccerTeam TeamTakingKickoff)
 {
+    if (IsSimulationRulesActiveSIM3() && SimulationRulesSIM3.bGoalPending)
+    {
+        ++SimulationRulesSIM3.GoalKickoffs;
+        if (TeamTakingKickoff != SimulationRulesSIM3.ExpectedKickoff)
+            ++SimulationRulesSIM3.GoalKickoffMismatch;
+        SimulationRulesSIM3.bGoalPending = false;
+    }
 	// Reconfiguring the SAME kickoff does not cause a second whistle.
 	if (!IsKickoffMatchStateActive())
 	{
@@ -36141,4 +36204,292 @@ bool ASoccerMatchManager::ShouldDebugFreezeAICharacter(
 bool ASoccerMatchManager::ShouldDebugFrozenAIReleaseBall() const
 {
 	return bDebugFrozenTeamReleaseBall;
+}
+
+// SIM3: independent evidence of referee coverage and autonomous progress.
+// No function in this block changes the ball, rules, tactics, clock or AI.
+namespace
+{
+    int32 RestartFamilySIM3(ESoccerMatchStateId StateId, ESoccerRestartType PendingOut)
+    {
+        switch (StateId)
+        {
+        case ESoccerMatchStateId::KickoffConfiguration:
+        case ESoccerMatchStateId::KickoffPreparation:
+        case ESoccerMatchStateId::KickoffExecution: return 1;
+        case ESoccerMatchStateId::OffsideReviewFreeze:
+        case ESoccerMatchStateId::OffsideConfiguration:
+        case ESoccerMatchStateId::OffsidePreparation:
+        case ESoccerMatchStateId::OffsideExecution: return 2;
+        case ESoccerMatchStateId::FaultConfiguration:
+        case ESoccerMatchStateId::FaultPreparation:
+        case ESoccerMatchStateId::FaultExecution: return 3;
+        case ESoccerMatchStateId::PenaltyFoulDelay:
+        case ESoccerMatchStateId::PenaltyConfiguration:
+        case ESoccerMatchStateId::PenaltyPreparation:
+        case ESoccerMatchStateId::PenaltyExecution: return 4;
+        case ESoccerMatchStateId::ThrowInConfiguration:
+        case ESoccerMatchStateId::ThrowInPreparation:
+        case ESoccerMatchStateId::ThrowInExecution: return 5;
+        case ESoccerMatchStateId::CornerConfiguration:
+        case ESoccerMatchStateId::CornerPreparation:
+        case ESoccerMatchStateId::CornerExecution: return 6;
+        case ESoccerMatchStateId::GoalKickConfiguration:
+        case ESoccerMatchStateId::GoalKickPreparation:
+        case ESoccerMatchStateId::GoalKickExecution: return 7;
+        case ESoccerMatchStateId::BallOutOfPlayDelay:
+            switch (PendingOut)
+            {
+            case ESoccerRestartType::ThrowIn: return 5;
+            case ESoccerRestartType::CornerKick: return 6;
+            case ESoccerRestartType::GoalKick: return 7;
+            default: return 0;
+            }
+        default: return 0;
+        }
+    }
+}
+
+void FSimulationRuleAuditSIM3::Begin(int32 NewFamily)
+{
+    if (NewFamily < 1 || NewFamily > 7 || Family == NewFamily) return;
+    Close(false);
+    Family = NewFamily;
+    ++Restart[Family].Started;
+}
+
+void FSimulationRuleAuditSIM3::EnterExecution()
+{
+    if (Family < 1 || Family > 7) return;
+    bMarked = false;
+    if (bExecution) ++Restart[Family].Retries;
+    else { bExecution = true; ++Restart[Family].Execution; }
+}
+
+void FSimulationRuleAuditSIM3::Close(bool bReturned)
+{
+    if (Family < 1 || Family > 7) return;
+    FSimulationRestartCountersSIM3& Counters = Restart[Family];
+    if (bReturned)
+    {
+        ++Counters.Returned;
+        if (bExecution && bMarked) ++Counters.Marked;
+    }
+    else ++Counters.Interrupted;
+    Counters.TotalSeconds += Elapsed;
+    Counters.MaxSeconds = FMath::Max(Counters.MaxSeconds, Elapsed);
+    Family = 0;
+    Elapsed = 0.0f;
+    bExecution = bMarked = bSlow = false;
+}
+
+bool ASoccerMatchManager::IsSimulationRulesActiveSIM3() const
+{
+    return IsSimulationModeSIM1() && bSimulationStartedSIM1 &&
+        SimulationRulesSIM3.bEnabled && !SimulationRulesSIM3.bFinal;
+}
+
+void ASoccerMatchManager::InitializeSimulationRulesSIM3()
+{
+    SimulationRulesSIM3 = FSimulationRuleAuditSIM3();
+    SimulationRulesSIM3.bEnabled = bLogSimulationRulesSIM3;
+    SimulationRulesSIM3.LastRealTime = FPlatformTime::Seconds();
+    if (IsSimulationRulesActiveSIM3())
+        UE_LOG(LogTemp, Display, TEXT("[SIM3] START observer=1"));
+}
+
+void ASoccerMatchManager::ObserveSimulationStateSIM3(
+    ESoccerMatchStateId StateId, ESoccerStatePhase Phase, bool bEntered)
+{
+    if (!IsSimulationRulesActiveSIM3()) return;
+    FSimulationRuleAuditSIM3& Rules = SimulationRulesSIM3;
+    const int32 Family = RestartFamilySIM3(StateId, PendingBallOutOfPlayRestartType);
+    if (!bEntered)
+    {
+        ++Rules.EnterFailures;
+        UE_LOG(LogTemp, Warning, TEXT("[SIM3] ENTER_FAIL state=%d k=%d t=%.2f"),
+            static_cast<int32>(StateId), Family, TotalMatchElapsedSeconds);
+        return;
+    }
+    if (Family > 0)
+    {
+        if (Rules.Family != Family)
+        {
+            if (Rules.Family > 0)
+                UE_LOG(LogTemp, Warning, TEXT("[SIM3] INTERRUPT k=%d next=%d"), Rules.Family, Family);
+            Rules.Begin(Family);
+        }
+        if (Phase == ESoccerStatePhase::Execution) Rules.EnterExecution();
+        else Rules.bMarked = false;
+    }
+    else if (StateId == ESoccerMatchStateId::Playing)
+        ObserveSimulationLiveSIM3();
+}
+
+void ASoccerMatchManager::ObserveSimulationLiveSIM3()
+{
+    if (!IsSimulationRulesActiveSIM3() || SimulationRulesSIM3.Family == 0 || !IsBallLiveForPeriodEnd()) return;
+    FSimulationRuleAuditSIM3& Rules = SimulationRulesSIM3;
+    if (!Rules.bExecution || !Rules.bMarked)
+        UE_LOG(LogTemp, Warning, TEXT("[SIM3] LIVE_UNVERIFIED k=%d exec=%d mark=%d"),
+            Rules.Family, Rules.bExecution ? 1 : 0, Rules.bMarked ? 1 : 0);
+    Rules.Close(true);
+}
+
+void ASoccerMatchManager::UpdateSimulationRulesSIM3(float DeltaTime)
+{
+    if (!IsSimulationRulesActiveSIM3()) return;
+    FSimulationRuleAuditSIM3& Rules = SimulationRulesSIM3;
+    const double RealNow = FPlatformTime::Seconds();
+    const double RealElapsed = Rules.LastRealTime >= 0.0 ? RealNow - Rules.LastRealTime : 0.0;
+    Rules.LastRealTime = RealNow;
+    UWorld* World = GetWorld();
+    if (!World || bMatchAborted5M || bSessionPaused5M || CurrentMatchPeriod == ESoccerMatchPeriod::FullTime) return;
+    const bool bPaused = UGameplayStatics::IsGamePaused(World);
+    // The existing offside freeze uses real time, not simulated DeltaTime.
+    // Other pauses deliberately do not advance the watchdog.
+    const bool bOwnedFreeze = bPaused && bOffsideFreezeAppliedGamePause && ActiveMatchState &&
+        ActiveMatchState->GetStateId() == ESoccerMatchStateId::OffsideReviewFreeze;
+    if (bPaused && !bOwnedFreeze) return;
+    const float Step = bOwnedFreeze ? static_cast<float>(FMath::Max(0.0, RealElapsed)) :
+        (FMath::IsFinite(DeltaTime) ? FMath::Max(0.0f, DeltaTime) : 0.0f);
+    const float Limit = FMath::IsFinite(SimulationStoppageWarningSecondsSIM3) ?
+        FMath::Clamp(SimulationStoppageWarningSecondsSIM3, 10.0f, 180.0f) : 45.0f;
+    ObserveSimulationLiveSIM3();
+    if (Rules.Family > 0)
+    {
+        Rules.Elapsed += Step;
+        if (!Rules.bSlow && Rules.Elapsed >= Limit)
+        {
+            Rules.bSlow = true;
+            ++Rules.Restart[Rules.Family].Slow;
+            UE_LOG(LogTemp, Warning, TEXT("[SIM3] SLOW k=%d sec=%.1f state=%d"),
+                Rules.Family, Rules.Elapsed, ActiveMatchState ? static_cast<int32>(ActiveMatchState->GetStateId()) : -1);
+        }
+    }
+
+    const bool bHumanClaimNow = IsRestartContextActive() &&
+        (((ActiveRestartType == ESoccerRestartType::Kickoff || ActiveRestartType == ESoccerRestartType::CornerKick ||
+           ActiveRestartType == ESoccerRestartType::GoalKick) && bActiveNonFreeKickHumanTakerClaimed) ||
+         (ActiveRestartType == ESoccerRestartType::ThrowIn && (bThrowInHumanTakerClaimed || bThrowInHumanTakerCommitted)) ||
+         ((ActiveRestartType == ESoccerRestartType::OffsideFreeKick || ActiveRestartType == ESoccerRestartType::DirectFreeKick) && FreeKickRestart.IsHumanTakerClaimed()) ||
+         (ActiveRestartType == ESoccerRestartType::PenaltyKick && PenaltyKickRestart.IsHumanTaker(FindHumanCharacterForTeam(ActiveRestartTeam))));
+    if (bHumanClaimNow && !Rules.bHumanClaim)
+    {
+        ++Rules.HumanClaims;
+        UE_LOG(LogTemp, Warning, TEXT("[SIM3] HUMAN_CLAIM k=%d t=%.2f"), static_cast<int32>(ActiveRestartType), TotalMatchElapsedSeconds);
+    }
+    Rules.bHumanClaim = bHumanClaimNow;
+
+    // Monitor continuous abnormal waits without forcibly resuming play.
+    // The normal episode counter above also catches loops across phases.
+    int32 Wait = 0;
+    if (CurrentMatchPeriod == ESoccerMatchPeriod::HalfTime) Wait = 1;
+    else if (VisualSubstitutionPhase != ESoccerVisualSubstitutionPhase::None) Wait = 2;
+    else if (!IsValid(SoccerBall)) Wait = 3;
+    else if (MatchPlayState == ESoccerMatchPlayState::GoalScored) Wait = 4;
+    else if (!ActiveMatchState) Wait = 5;
+    else if (!bCurrentHalfClockStarted && Rules.Family == 0) Wait = 6;
+    else if (!IsBallLiveForPeriodEnd() && Rules.Family == 0) Wait = 7;
+    if (Wait != Rules.WaitKind)
+    {
+        Rules.WaitKind = Wait;
+        Rules.WaitSeconds = 0.0f;
+        Rules.bWaitWarned = false;
+    }
+    if (Wait != 0)
+    {
+        Rules.WaitSeconds += Step;
+        if (Rules.WaitSeconds >= Limit && !Rules.bWaitWarned)
+        {
+            Rules.bWaitWarned = true;
+            ++Rules.WaitWarnings;
+            UE_LOG(LogTemp, Warning, TEXT("[SIM3] WAIT why=%d sec=%.1f t=%.2f"), Wait, Rules.WaitSeconds, TotalMatchElapsedSeconds);
+        }
+    }
+    Rules.ReportSeconds += Step;
+    const float Interval = FMath::IsFinite(SimulationRulesReportIntervalSIM3) ?
+        FMath::Clamp(SimulationRulesReportIntervalSIM3, 15.0f, 180.0f) : 60.0f;
+    if (Rules.ReportSeconds >= Interval)
+    {
+        Rules.ReportSeconds = 0.0f;
+        ReportSimulationRulesSIM3(TEXT("PERIODIC"), false);
+    }
+}
+
+void ASoccerMatchManager::ReportSimulationRulesSIM3(const TCHAR* Reason, bool bFinal)
+{
+    if (!IsSimulationRulesActiveSIM3()) return;
+    FSimulationRuleAuditSIM3& Rules = SimulationRulesSIM3;
+    ObserveSimulationLiveSIM3();
+    if (bFinal) Rules.Close(false);
+    // During an animated substitution there can be a temporary presentation
+    // actor. Do not audit a half-materialized squad or mislabel it as invalid.
+    const bool bCheckRoster = VisualSubstitutionPhase == ESoccerVisualSubstitutionPhase::None &&
+        FCString::Strcmp(Reason, TEXT("END_PLAY")) != 0;
+    if (bCheckRoster)
+    {
+        ++Rules.RosterChecks;
+        if (!LogSimulationRosterSIM1(Reason, false))
+        {
+            ++Rules.RosterFailures;
+            LogSimulationRosterSIM1(Reason);
+        }
+    }
+    UE_LOG(LogTemp, Display, TEXT("[SIM3] REPORT %s t=%.2f"), Reason, TotalMatchElapsedSeconds);
+    int32 Mask = 0;
+    int32 SeenKindsSIM3 = 0, ExecutedKindsSIM3 = 0, MarkedKindsSIM3 = 0;
+    for (int32 K = 1; K <= 7; ++K)
+    {
+        const FSimulationRestartCountersSIM3& R = Rules.Restart[K];
+        const int32 Open = Rules.Family == K ? 1 : 0;
+        SeenKindsSIM3 += R.Started > 0 ? 1 : 0;
+        ExecutedKindsSIM3 += R.Execution > 0 ? 1 : 0;
+        MarkedKindsSIM3 += R.Marked > 0 ? 1 : 0;
+        if (R.Started != R.Returned + R.Interrupted + Open || R.Execution > R.Started ||
+            R.Marked > R.Execution || R.Marked > R.Returned || R.Slow > R.Started) Mask |= 1;
+        UE_LOG(LogTemp, Display, TEXT("[SIM3] FLOW k=%d start=%d exec=%d"), K, R.Started, R.Execution);
+        UE_LOG(LogTemp, Display, TEXT("[SIM3] LIVE k=%d ret=%d mark=%d"), K, R.Returned, R.Marked);
+        UE_LOG(LogTemp, Display, TEXT("[SIM3] CLOSE k=%d int=%d open=%d"), K, R.Interrupted, Open);
+        UE_LOG(LogTemp, Display, TEXT("[SIM3] RETRY k=%d n=%d slow=%d"), K, R.Retries, R.Slow);
+        UE_LOG(LogTemp, Display, TEXT("[SIM3] TIME k=%d sum=%.1f max=%.1f"), K,
+            R.TotalSeconds + (Open ? Rules.Elapsed : 0.0f), FMath::Max(R.MaxSeconds, Open ? Rules.Elapsed : 0.0f));
+        if (K > 1)
+            UE_LOG(LogTemp, Display, TEXT("[SIM3] CALL k=%d t0=%d t1=%d"), K, Rules.Decisions[0][K], Rules.Decisions[1][K]);
+    }
+    for (int32 TeamIndex = 0; TeamIndex < 2; ++TeamIndex)
+    {
+        const ESoccerTeam Team = TeamIndex == 0 ? ESoccerTeam::PlayerTeam : ESoccerTeam::OpponentTeam;
+        const auto& Stats = TeamIndex == 0 ? MatchStatistics5D.PlayerTeam : MatchStatistics5D.OpponentTeam;
+        const int32* D = Rules.Decisions[TeamIndex];
+        if (D[2] + D[3] != Stats.FreeKicksWon || Rules.Decisions[1-TeamIndex][2] != Stats.OffsidesCommitted ||
+            D[4] != Stats.PenaltiesWon || D[5] != Stats.ThrowInsWon || D[6] != Stats.CornersWon || D[7] != Stats.GoalKicksWon) Mask |= 2;
+        const FSoccerMatchSquadState& SquadSIM3 = GetMatchSquadStateRef(Team);
+        if (Rules.Subs[TeamIndex] != SquadSIM3.SubstitutionHistory.Num() || SquadSIM3.SubstitutionHistory.Num() > SquadSIM3.MaximumSubstitutions) Mask |= 4;
+        TSet<FName> Withdrawn, Incoming;
+        for (const auto& Record : SquadSIM3.SubstitutionHistory)
+        {
+            if (Record.Team != Team || Record.OutgoingPlayerId.IsNone() || Record.IncomingPlayerId.IsNone() ||
+                Record.OutgoingPlayerId == Record.IncomingPlayerId || Withdrawn.Contains(Record.OutgoingPlayerId) ||
+                Withdrawn.Contains(Record.IncomingPlayerId) || Incoming.Contains(Record.IncomingPlayerId)) Mask |= 4;
+            Withdrawn.Add(Record.OutgoingPlayerId);
+            Incoming.Add(Record.IncomingPlayerId);
+        }
+        UE_LOG(LogTemp, Display, TEXT("[SIM3] SUBS t=%d n=%d max=%d"), TeamIndex, Rules.Subs[TeamIndex], SquadSIM3.MaximumSubstitutions);
+    }
+    if (Rules.Goals[0] != PlayerTeamScore || Rules.Goals[1] != OpponentTeamScore ||
+        Rules.Goals[0] + Rules.Goals[1] != Rules.GoalKickoffs + (Rules.bGoalPending ? 1 : 0) || Rules.GoalKickoffMismatch) Mask |= 8;
+    if (bFinal && FCString::Strcmp(Reason, TEXT("FULL_TIME")) == 0 &&
+        (Rules.HalfTimes != 1 || Rules.SecondHalves != 1 || Rules.bGoalPending)) Mask |= 16;
+    if (Rules.RosterFailures) Mask |= 32;
+    if (Rules.HumanClaims) Mask |= 64;
+    UE_LOG(LogTemp, Display, TEXT("[SIM3] COVER seen=%d exec=%d mark=%d"),
+        SeenKindsSIM3, ExecutedKindsSIM3, MarkedKindsSIM3);
+    UE_LOG(LogTemp, Display, TEXT("[SIM3] GOALS a=%d b=%d"), Rules.Goals[0], Rules.Goals[1]);
+    UE_LOG(LogTemp, Display, TEXT("[SIM3] GKICK n=%d bad=%d open=%d"), Rules.GoalKickoffs, Rules.GoalKickoffMismatch, Rules.bGoalPending ? 1 : 0);
+    UE_LOG(LogTemp, Display, TEXT("[SIM3] HALF break=%d second=%d"), Rules.HalfTimes, Rules.SecondHalves);
+    UE_LOG(LogTemp, Display, TEXT("[SIM3] ROSTER n=%d bad=%d"), Rules.RosterChecks, Rules.RosterFailures);
+    UE_LOG(LogTemp, Display, TEXT("[SIM3] WARN enter=%d wait=%d human=%d"), Rules.EnterFailures, Rules.WaitWarnings, Rules.HumanClaims);
+    UE_LOG(LogTemp, Display, TEXT("[SIM3] AUDIT mask=%d final=%d"), Mask, bFinal ? 1 : 0);
+    Rules.bFinal = bFinal;
 }

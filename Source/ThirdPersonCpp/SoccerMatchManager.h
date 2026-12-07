@@ -72,6 +72,40 @@ struct FSoccerSimulationMatchConfigSIM11
     bool bPreMatchMenus = false;
 };
 
+// SIM3: diagnostic state only. Index 1..7 follows ESoccerRestartType.
+struct FSimulationRestartCountersSIM3
+{
+    int32 Started = 0, Execution = 0, Returned = 0, Marked = 0;
+    int32 Interrupted = 0, Retries = 0, Slow = 0;
+    float TotalSeconds = 0.0f, MaxSeconds = 0.0f;
+};
+
+struct FSimulationRuleAuditSIM3
+{
+    FSimulationRestartCountersSIM3 Restart[8];
+    int32 Decisions[2][8] = {};
+    int32 Goals[2] = {}, Subs[2] = {};
+    int32 EnterFailures = 0, HumanClaims = 0, WaitWarnings = 0;
+    int32 GoalKickoffs = 0, GoalKickoffMismatch = 0;
+    int32 HalfTimes = 0, SecondHalves = 0;
+    int32 RosterChecks = 0, RosterFailures = 0;
+    int32 Family = 0;
+    bool bExecution = false, bMarked = false, bSlow = false;
+    float Elapsed = 0.0f;
+    bool bGoalPending = false;
+    ESoccerTeam ExpectedKickoff = ESoccerTeam::PlayerTeam;
+    int32 WaitKind = 0;
+    float WaitSeconds = 0.0f;
+    bool bWaitWarned = false, bHumanClaim = false;
+    float ReportSeconds = 0.0f;
+    double LastRealTime = -1.0;
+    bool bEnabled = false, bFinal = false;
+
+    void Begin(int32 NewFamily);
+    void EnterExecution();
+    void Close(bool bReturned);
+};
+
 // IC3.1: cumulative observational counters, reset only at match initialization.
 // Weak actor keys keep replacements separate, while names survive actor removal.
 struct FAttackSpaceBreakdownIC44
@@ -2012,7 +2046,22 @@ private:
     void FailSimulationSIM1(const TCHAR* Reason);
     bool ConfigureSimulationClubsSIM1();
     bool BuildSimulationCameraTransformSIM1(FTransform& OutTransform, float& OutFOV) const;
-    bool LogSimulationRosterSIM1(const TCHAR* Event) const;
+    bool LogSimulationRosterSIM1(const TCHAR* Event, bool bPrint = true) const;
+
+    // SIM3 only observes the existing referee and match-state machine.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM3")
+    bool bLogSimulationRulesSIM3 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM3", meta = (ClampMin = "10.0", ClampMax = "180.0"))
+    float SimulationStoppageWarningSecondsSIM3 = 45.0f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM3", meta = (ClampMin = "15.0", ClampMax = "180.0"))
+    float SimulationRulesReportIntervalSIM3 = 60.0f;
+    FSimulationRuleAuditSIM3 SimulationRulesSIM3;
+    bool IsSimulationRulesActiveSIM3() const;
+    void InitializeSimulationRulesSIM3();
+    void ObserveSimulationStateSIM3(ESoccerMatchStateId StateId, ESoccerStatePhase Phase, bool bEntered);
+    void ObserveSimulationLiveSIM3();
+    void UpdateSimulationRulesSIM3(float DeltaTime);
+    void ReportSimulationRulesSIM3(const TCHAR* Reason, bool bFinal);
 
 	// Ground contacts are resolved centrally so each opposing pair is evaluated
 	// exactly once. Strength supplies force/resistance, WeightKg supplies moderate
