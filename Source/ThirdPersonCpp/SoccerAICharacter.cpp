@@ -212,11 +212,19 @@ void ASoccerAICharacter::BeginPlay()
 	);
 }
 
+void ASoccerAICharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    EndTurnMontageDiag32();
+    Super::EndPlay(EndPlayReason);
+}
+
 void ASoccerAICharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
     if (bTurnPrep31Active && !IsTurnPrepOwner31()) CancelTurnPreparation31(TEXT("INTERRUPT"));
+    // Observe even after the kick, until the turn state ends. This is read-only.
+    if (bTurnDiag32Observing) SampleTurnMontageDiag32(TEXT("TICK"));
 
 	if (bAIKickMontageActive && ShouldCancelPendingAIKickAnimation())
 	{
@@ -3157,6 +3165,7 @@ void ASoccerAICharacter::StartAIKickAnimation()
 void ASoccerAICharacter::BeginTurnDiag3(UAnimMontage* Montage, float Angle,
     const FVector& Target, float ForcedSpeed)
 {
+    EndTurnMontageDiag32();
     TurnDiag3Id = 0;
     if (!bLogKickDiag3 || !IsValid(ControlledBall) || !ControlledBall->IsKickDiag1Enabled()) return;
     // Turn starts and timer callbacks run on the game thread.
@@ -3198,6 +3207,7 @@ void ASoccerAICharacter::SampleTurnDiag3(const TCHAR* Phase,
     const ASoccerBall* SampleBall, bool bDetail)
 {
     if (TurnDiag3Id == 0) return;
+    if (bDetail && bTurnDiag32Observing) SampleTurnMontageDiag32(Phase);
     const float DiagElapsedMs = GetWorld() ? (GetWorld()->GetTimeSeconds() - TurnDiag3StartTime) * 1000.0f : 0.0f;
     const float DiagFrameMs = GetWorld() ? GetWorld()->GetDeltaSeconds() * 1000.0f : 0.0f;
     UE_LOG(LogTemp, Display, TEXT("[KickDiag3] FRAME id=%u ph=%s f=%llu"),
@@ -3302,11 +3312,103 @@ void ASoccerAICharacter::ResultTurnDiag3(const TCHAR* Result)
 
 void ASoccerAICharacter::EndTurnDiag3()
 {
+    if (bTurnDiag32Observing) SampleTurnMontageDiag32(TEXT("END"));
+    EndTurnMontageDiag32();
     if (TurnDiag3Id == 0) return;
     UE_LOG(LogTemp, Display, TEXT("[KickDiag3] END id=%u n=%u %s"), TurnDiag3Id, TurnDiag3Attempt, TurnDiag3LastResult);
     TurnDiag3Id = 0;
     TurnDiag3Montage.Reset();
     bTurnDiag3InImpact = false;
+}
+
+// KickDiag3.2: multicast observers do not replace montage-specific callbacks.
+void ASoccerAICharacter::BeginTurnMontageDiag32(UAnimMontage* Montage, float RequestedRate)
+{
+    EndTurnMontageDiag32();
+    if (!bLogTurnMontage32 || TurnDiag3Id == 0 || !IsValid(Montage)) return;
+    UAnimInstance* TurnAnim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+    if (!IsValid(TurnAnim))
+    {
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag32] ANIM_MISSING turn=%u"), TurnDiag3Id);
+        return;
+    }
+    TurnDiag32AnimInstance = TurnAnim;
+    bTurnDiag32Observing = true;
+    TurnDiag32LastState = -1;
+    TurnDiag32LastPositionMs = -1.f;
+    TurnAnim->OnMontageBlendingOut.AddUniqueDynamic(this, &ASoccerAICharacter::OnTurnMontageBlendOut32);
+    TurnAnim->OnMontageEnded.AddUniqueDynamic(this, &ASoccerAICharacter::OnTurnMontageEnded32);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag32] PRIOR turn=%u same=%d"),
+        TurnDiag3Id, TurnAnim->Montage_IsActive(Montage) ? 1 : 0);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag32] ASSET turn=%u len=%.1f rate=%.2f scale=%.2f"),
+        TurnDiag3Id, Montage->GetPlayLength() * 1000.f, RequestedRate, Montage->RateScale);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag32] BLENDCFG turn=%u out=%.1f trig=%.1f"),
+        TurnDiag3Id, Montage->GetDefaultBlendOutTime() * 1000.f, Montage->BlendOutTriggerTime * 1000.f);
+}
+
+void ASoccerAICharacter::SampleTurnMontageDiag32(const TCHAR* Phase)
+{
+    if (!bTurnDiag32Observing || TurnDiag3Id == 0) return;
+    UAnimInstance* BoundAnim = TurnDiag32AnimInstance.Get();
+    UAnimInstance* LiveAnim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+    UAnimMontage* Selected = TurnDiag3Montage.Get();
+    const bool bSame = IsValid(BoundAnim) && BoundAnim == LiveAnim;
+    const bool bActive = bSame && IsValid(Selected) && BoundAnim->Montage_IsActive(Selected);
+    const bool bPlaying = bActive && BoundAnim->Montage_IsPlaying(Selected);
+    const float PositionMs = bActive ? BoundAnim->Montage_GetPosition(Selected) * 1000.f : -1.f;
+    if (bActive) TurnDiag32LastPositionMs = PositionMs;
+    const float ElapsedMs = GetWorld() ? (GetWorld()->GetTimeSeconds() - TurnDiag3StartTime) * 1000.f : -1.f;
+    const int32 State = !bSame ? 3 : (bPlaying ? 2 : (bActive ? 1 : 0));
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag32] ANIM turn=%u ph=%s f=%llu"),
+        TurnDiag3Id, Phase, static_cast<unsigned long long>(GFrameCounter));
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag32] POS turn=%u ms=%.1f pos=%.1f a=%d p=%d"),
+        TurnDiag3Id, ElapsedMs, PositionMs, bActive ? 1 : 0, bPlaying ? 1 : 0);
+    UAnimMontage* LiveMontage = IsValid(LiveAnim) ? LiveAnim->GetCurrentActiveMontage() : nullptr;
+    if (State != TurnDiag32LastState || LiveMontage != TurnDiag32LastLiveMontage.Get())
+    {
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag32] CHANGE turn=%u from=%d to=%d last=%.1f"),
+            TurnDiag3Id, TurnDiag32LastState, State, TurnDiag32LastPositionMs);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag32] LIVE turn=%u %s"), TurnDiag3Id,
+            *GetNameSafe(LiveMontage));
+        TurnDiag32LastState = State;
+        TurnDiag32LastLiveMontage = LiveMontage;
+    }
+}
+
+void ASoccerAICharacter::OnTurnMontageBlendOut32(UAnimMontage* Montage, bool bInterrupted)
+{
+    if (!bTurnDiag32Observing || TurnDiag3Id == 0 || Montage != TurnDiag3Montage.Get()) return;
+    const float ElapsedMs = GetWorld() ? (GetWorld()->GetTimeSeconds() - TurnDiag3StartTime) * 1000.f : -1.f;
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag32] BLENDOUT turn=%u ms=%.1f int=%d"),
+        TurnDiag3Id, ElapsedMs, bInterrupted ? 1 : 0);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag32] EVENTFRAME turn=%u f=%llu"),
+        TurnDiag3Id, static_cast<unsigned long long>(GFrameCounter));
+    SampleTurnMontageDiag32(TEXT("BLEND"));
+}
+
+void ASoccerAICharacter::OnTurnMontageEnded32(UAnimMontage* Montage, bool bInterrupted)
+{
+    if (!bTurnDiag32Observing || TurnDiag3Id == 0 || Montage != TurnDiag3Montage.Get()) return;
+    const float ElapsedMs = GetWorld() ? (GetWorld()->GetTimeSeconds() - TurnDiag3StartTime) * 1000.f : -1.f;
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag32] MONT_END turn=%u ms=%.1f int=%d"),
+        TurnDiag3Id, ElapsedMs, bInterrupted ? 1 : 0);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag32] EVENTFRAME turn=%u f=%llu"),
+        TurnDiag3Id, static_cast<unsigned long long>(GFrameCounter));
+    SampleTurnMontageDiag32(TEXT("MONT_END"));
+}
+
+void ASoccerAICharacter::EndTurnMontageDiag32()
+{
+    bTurnDiag32Observing = false;
+    if (UAnimInstance* TurnAnim = TurnDiag32AnimInstance.Get())
+    {
+        TurnAnim->OnMontageBlendingOut.RemoveDynamic(this, &ASoccerAICharacter::OnTurnMontageBlendOut32);
+        TurnAnim->OnMontageEnded.RemoveDynamic(this, &ASoccerAICharacter::OnTurnMontageEnded32);
+    }
+    TurnDiag32AnimInstance.Reset();
+    TurnDiag32LastLiveMontage.Reset();
+    TurnDiag32LastState = -1;
+    TurnDiag32LastPositionMs = -1.f;
 }
 
 bool ASoccerAICharacter::IsAIDribbleTurnAutoPassActive() const
@@ -3542,8 +3644,12 @@ bool ASoccerAICharacter::IsTurnWindowViable31(UAnimMontage* Montage, float Force
     if (OutDelay <= KINDA_SMALL_NUMBER) return false;
     // The timer is serviced after physics, at frame granularity. Reserve one
     // recent frame (including the launch frame), never extend physical reach.
-    OutMargin = FMath::Max(FMath::Max(0.f, TurnPreparationMinFrameMargin31),
-        FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.f, 0.3334f));
+    const float RecentFrame = FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.f, 0.3334f);
+    OutMargin = FMath::Max(FMath::Max(0.f, TurnPreparationMinFrameMargin31), RecentFrame);
+    // The first check can read pre-physics positions whereas the timer
+    // fires after physics. Reserve an extra frame of ball travel as well.
+    if (bUseTurnPreparationContinuity32)
+        OutMargin += RecentFrame * FMath::Clamp(TurnPreparationExtraPhysicsFrames32, 0.f, 2.f);
     const FVector Relative = ControlledBall->GetActorLocation() - GetActorLocation();
     const FVector Velocity = ControlledBall->GetBallPhysicsVelocity();
     const float Reach = FMath::Max(1.f, AIPendingKickMaxPhysicalContactDistance);
@@ -3576,6 +3682,20 @@ void ASoccerAICharacter::LogTurnPrep31(const TCHAR* Phase, float Delay, float Ma
         TurnPrep31Id, GetVelocity().Size2D(), Ball->GetBallPhysicsVelocity().Size2D());
 }
 
+void ASoccerAICharacter::ObserveTurnPreparationOwner32(ASoccerCharacterBase* GlobalOwner)
+{
+    const ASoccerBall* PrepBall = TurnPrep31Ball.Get();
+    if (!bTurnPrep31Active || !bLogKickDiag3 || !IsValid(PrepBall) || !PrepBall->IsKickDiag1Enabled()) return;
+    if (!IsValid(GlobalOwner)) GlobalOwner = nullptr;
+    const int32 State = !GlobalOwner ? 0 : (GlobalOwner == this ? 1 : 2);
+    if (State == TurnPrep32LastGlobalOwnerState && GlobalOwner == TurnPrep32LastGlobalOwner.Get()) return;
+    TurnPrep32LastGlobalOwnerState = State;
+    TurnPrep32LastGlobalOwner = GlobalOwner;
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag32] OWNER id=%u global=%d local=%d seq=%d"),
+        TurnPrep31Id, State, bAIIsPossessingBall ? 1 : 0, AIPossessionSequence == TurnPrep31Sequence ? 1 : 0);
+    UE_LOG(LogTemp, Display, TEXT("[KickDiag32] CARRIER id=%u %s"), TurnPrep31Id, *GetNameSafe(GlobalOwner));
+}
+
 int32 ASoccerAICharacter::PlanTurnPreparation31(const FVector& Target, float Speed, float MinTime,
     float MaxTime, ESoccerKickIntentDiag1 Intent, bool bTraining)
 {
@@ -3604,6 +3724,8 @@ int32 ASoccerAICharacter::PlanTurnPreparation31(const FVector& Target, float Spe
     }
     static uint32 NextPrep31 = 0;
     TurnPrep31Id = ++NextPrep31;
+    TurnPrep32LastGlobalOwnerState = -1;
+    TurnPrep32LastGlobalOwner.Reset();
     TurnPrep31Sequence = AIPossessionSequence;
     TurnPrep31Ball = ControlledBall;
     TurnPrep31Target = Target;
@@ -3861,8 +3983,16 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
             TurnDiag3Id, bUseAIKickMontagePhysicalTiming ? 1 : 0,
             AIKickMontageContactWindowSafetyFraction, AIKickMontageMinimumPhysicalImpactDelay * 1000.0f);
     }
+    BeginTurnMontageDiag32(TurnMontage, TurnMontagePlayRate);
 	const float MontagePlayResult =
 		PlayAnimMontage(TurnMontage, TurnMontagePlayRate);
+    SampleTurnMontageDiag32(TEXT("PLAY"));
+    if (bTurnDiag32Observing)
+    {
+        UAnimInstance* PlayedAnim = TurnDiag32AnimInstance.Get();
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag32] PLAYRATE turn=%u actual=%.2f"), TurnDiag3Id,
+            IsValid(PlayedAnim) ? PlayedAnim->Montage_GetPlayRate(TurnMontage) : -1.f);
+    }
 
     if (TurnDiag3Id != 0 && bUseTurnPreparation31)
     {

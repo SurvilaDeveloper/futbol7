@@ -9,6 +9,7 @@
 #include "SoccerAICharacter.generated.h"
 
 class UAnimMontage;
+class UAnimInstance;
 class UAnimSequence;
 class UCurveTable;
 
@@ -65,6 +66,7 @@ public:
 	ASoccerAICharacter();
 
 	virtual void Tick(float DeltaTime) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	// During scripted movements (for example, leaving the NavMesh for a
 	// throw-in or corner), CharacterMovement is not the component that
@@ -475,6 +477,21 @@ private:
     void SampleTurnDiag3(const TCHAR* Phase, const ASoccerBall* SampleBall, bool bDetail);
     void ResultTurnDiag3(const TCHAR* Result);
     void EndTurnDiag3();
+
+    // KickDiag3.2: observe the real montage lifecycle without replacing
+    // any existing per-montage delegates or controlling playback.
+    TWeakObjectPtr<UAnimInstance> TurnDiag32AnimInstance;
+    TWeakObjectPtr<UAnimMontage> TurnDiag32LastLiveMontage;
+    bool bTurnDiag32Observing = false;
+    int32 TurnDiag32LastState = -1;
+    float TurnDiag32LastPositionMs = -1.f;
+    void BeginTurnMontageDiag32(UAnimMontage* Montage, float RequestedRate);
+    void SampleTurnMontageDiag32(const TCHAR* Phase);
+    void EndTurnMontageDiag32();
+    UFUNCTION()
+    void OnTurnMontageBlendOut32(UAnimMontage* Montage, bool bInterrupted);
+    UFUNCTION()
+    void OnTurnMontageEnded32(UAnimMontage* Montage, bool bInterrupted);
     ESoccerKickIntentDiag1 PendingKickIntentDiag1 = ESoccerKickIntentDiag1::Other;
     ESoccerKickIntentDiag1 PendingTurnIntentDiag1 = ESoccerKickIntentDiag1::Auto;
 
@@ -818,6 +835,8 @@ public:
     bool CommitTurnPreparation31();
     void CancelTurnPreparation31(const TCHAR* Reason);
     bool IsTurnPreparation31Active() const { return bTurnPrep31Active; }
+    bool UsesTurnPreparationContinuity32() const { return bUseTurnPreparationContinuity32; }
+    void ObserveTurnPreparationOwner32(ASoccerCharacterBase* GlobalOwner);
 
 
 private:
@@ -830,6 +849,15 @@ private:
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.1", meta=(ClampMin="0.0", ClampMax="15.0"))
     float TurnPreparationReachMargin31 = 4.f;
 
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.2")
+    bool bUseTurnPreparationContinuity32 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.2", meta=(ClampMin="0.0", ClampMax="2.0"))
+    float TurnPreparationExtraPhysicsFrames32 = 1.f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.2")
+    bool bLogTurnMontage32 = true;
+
+    int32 TurnPrep32LastGlobalOwnerState = -1;
+    TWeakObjectPtr<ASoccerCharacterBase> TurnPrep32LastGlobalOwner;
     bool bTurnPrep31Active = false;
     bool bTurnPrep31Training = false;
     bool bTurnPrep31Tried = false;

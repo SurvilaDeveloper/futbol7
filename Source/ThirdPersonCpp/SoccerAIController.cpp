@@ -1864,13 +1864,38 @@ bool ASoccerAIController::CheckAutoPassPreparation22(ASoccerAICharacter* SoccerC
 bool ASoccerAIController::DriveTurnPreparation31(ASoccerAICharacter* SoccerCharacter, bool bMatchRules)
 {
     if (!IsValid(SoccerCharacter) || !SoccerCharacter->IsTurnPreparation31Active()) return false;
-    if (bMatchRules && (!IsValid(MatchManager) ||
-        MatchManager->GetMatchPlayState() != ESoccerMatchPlayState::Playing ||
-        MatchManager->GetSoccerBall() != SoccerCharacter->GetControlledAIBall() ||
-        MatchManager->GetPossessingCharacter() != SoccerCharacter))
+    if (bMatchRules)
     {
-        SoccerCharacter->CancelTurnPreparation31(TEXT("MATCH_STATE"));
-        return false;
+        const TCHAR* CancelReason = nullptr;
+        if (!IsValid(MatchManager)) CancelReason = TEXT("NO_MANAGER");
+        else if (MatchManager->GetMatchPlayState() != ESoccerMatchPlayState::Playing)
+            CancelReason = TEXT("PLAY_STATE");
+        else if (!IsValid(SoccerCharacter->GetControlledAIBall()) ||
+            MatchManager->GetSoccerBall() != SoccerCharacter->GetControlledAIBall())
+            CancelReason = TEXT("BALL_MISMATCH");
+        else
+        {
+            ASoccerCharacterBase* GlobalOwner = MatchManager->GetPossessingCharacter();
+            SoccerCharacter->ObserveTurnPreparationOwner32(GlobalOwner);
+            // Local control can legitimately precede global possession after
+            // collecting a physical self-pass. Never claim the ball here and
+            // never override an actual other global possessor.
+            if (IsValid(GlobalOwner) && GlobalOwner != SoccerCharacter)
+                CancelReason = TEXT("OTHER_OWNER");
+            else if (!SoccerCharacter->UsesTurnPreparationContinuity32() && GlobalOwner != SoccerCharacter)
+                CancelReason = TEXT("LEGACY_NO_OWNER");
+            else if (SoccerCharacter->UsesTurnPreparationContinuity32())
+            {
+                if (!MatchManager->IsMatchPeriodGameplayActive()) CancelReason = TEXT("PERIOD");
+                else if (MatchManager->IsHalfTimeFieldTransitionActive()) CancelReason = TEXT("HALF");
+                else if (MatchManager->IsBallProtectedFromCharacter(SoccerCharacter)) CancelReason = TEXT("PROTECTED");
+            }
+        }
+        if (CancelReason)
+        {
+            SoccerCharacter->CancelTurnPreparation31(CancelReason);
+            return false;
+        }
     }
     FVector Approach;
     const int32 State = SoccerCharacter->UpdateTurnPreparation31(Approach);
