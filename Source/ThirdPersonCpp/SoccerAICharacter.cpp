@@ -665,10 +665,11 @@ void ASoccerAICharacter::ReleaseAIBall(bool bStartRecoveryCooldown)
 }
 
 bool ASoccerAICharacter::WouldAutoPassCrossOwnBody22(const ASoccerBall* Ball,
-    const FVector& Target, float Speed, float MinTime, float MaxTime) const
+    const FVector& Target, float Speed, float MinTime, float MaxTime, bool* bOutPredictiveOnly) const
 {
+    if (bOutPredictiveOnly) *bOutPredictiveOnly = false;
     return bUseAutoPassOwnBodyGuard22 && IsValid(Ball) &&
-        Ball->WouldTargetKickCrossOwnBody22(this, Target, Speed, MinTime, MaxTime);
+        Ball->WouldTargetKickCrossOwnBody22(this, Target, Speed, MinTime, MaxTime, bOutPredictiveOnly);
 }
 
 bool ASoccerAICharacter::PrepareDefensiveAutoPass22(const ASoccerBall* Ball,
@@ -683,19 +684,23 @@ bool ASoccerAICharacter::PrepareDefensiveAutoPass22(const ASoccerBall* Ball,
         if (!SelectAIKickMontageForBallLocation(Ball->GetActorLocation(), InOutTarget, MontageSpeed, false))
             MontageSpeed = InOutSpeed;
     }
-    if (!WouldAutoPassCrossOwnBody22(Ball, InOutTarget, InOutSpeed, MinTime, MaxTime) &&
-        !WouldAutoPassCrossOwnBody22(Ball, InOutTarget, MontageSpeed, MinTime, MaxTime)) return true;
+    bool bPredictiveOnly = false;
+    if (!WouldAutoPassCrossOwnBody22(Ball, InOutTarget, InOutSpeed, MinTime, MaxTime, &bPredictiveOnly) &&
+        !WouldAutoPassCrossOwnBody22(Ball, InOutTarget, MontageSpeed, MinTime, MaxTime, &bPredictiveOnly)) return true;
     if (Ball->IsKickDiag1Enabled())
-        UE_LOG(LogTemp, Display, TEXT("[KickDiag22] BLOCK phase=DEF bot=%s"), *GetName());
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag22] BLOCK phase=DEF bot=%s mode=%s"),
+            *GetName(), bPredictiveOnly ? TEXT("REL") : TEXT("STATIC"));
     return false;
 }
 
 bool ASoccerAICharacter::RejectAutoPassImpact22(ASoccerBall* Ball,
     const FVector& Target, float Speed, float MinTime, float MaxTime, const TCHAR* Phase)
 {
-    if (!WouldAutoPassCrossOwnBody22(Ball, Target, Speed, MinTime, MaxTime)) return false;
+    bool bPredictiveOnly = false;
+    if (!WouldAutoPassCrossOwnBody22(Ball, Target, Speed, MinTime, MaxTime, &bPredictiveOnly)) return false;
     if (Ball->IsKickDiag1Enabled())
-        UE_LOG(LogTemp, Display, TEXT("[KickDiag22] BLOCK phase=%s bot=%s"), Phase, *GetName());
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag22] BLOCK phase=%s bot=%s mode=%s"),
+            Phase, *GetName(), bPredictiveOnly ? TEXT("REL") : TEXT("STATIC"));
     Ball->LogKickMissDiag1(this,
         FSoccerKickDiagScope1::Resolve(this, ESoccerKickIntentDiag1::Auto), TEXT("SELF_PATH"));
     return true;
@@ -754,6 +759,11 @@ void ASoccerAICharacter::ExecuteImmediateAIContactKick(
 
 		if (ContactMontage != nullptr)
 		{
+            if (bTreatAsControlledTouch && !bUseAirTarget && !bForceGroundPass &&
+                SoccerBall->IsKickDiag23PredictiveGuardEnabled() &&
+                !FMath::IsNearlyEqual(MontageAdjustedSpeed, ExecutedSpeed) &&
+                RejectAutoPassImpact22(SoccerBall, ExecutedTarget, MontageAdjustedSpeed,
+                    MinTravelTime, MaxTravelTime, TEXT("CONTACT_SPEED"))) return;
 			const float MontageDuration = PlayAnimMontage(ContactMontage);
 			if (MontageDuration > 0.0f)
 			{

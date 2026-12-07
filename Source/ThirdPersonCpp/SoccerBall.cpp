@@ -2912,63 +2912,187 @@ bool ASoccerBall::BuildPredictedTargetKickTrajectory(
     return BuildPredictedTrajectoryInternal(MaxPredictionTime, SampleInterval, OutSamples, &LaunchVelocity);
 }
 
+ASoccerBall::FOwnBodyPreview23 ASoccerBall::EvaluateOwnBodyPath23(
+    const ASoccerAICharacter* Kicker, const FVector& LaunchVelocity,
+    const FVector& PlayerVelocity, bool bShortGround) const
+{
+    FOwnBodyPreview23 Result;
+    if (!IsValid(Kicker) || Kicker->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper ||
+        !GetWorld() || LaunchVelocity.ContainsNaN() || PlayerVelocity.ContainsNaN()) return Result;
+    const UCapsuleComponent* Capsule = Kicker->GetCapsuleComponent();
+    if (!IsValid(Capsule)) return Result;
+
+    const FVector Start = GetActorLocation();
+    const FVector Center = Capsule->GetComponentLocation();
+    if (Start.ContainsNaN() || Center.ContainsNaN()) return Result;
+    const FVector Direction = LaunchVelocity.GetSafeNormal2D();
+    if (Direction.IsNearlyZero()) return Result;
+    const FVector Outward = (Start - Center).GetSafeNormal2D();
+    // Same conservative margin as 2.2, not a change to physical collision size.
+    const float Radius = FMath::Max(1.f, GetBallRadiusCm() *
+        FMath::Clamp(PassiveCharacterBodyBallRadiusScale, 0.50f, 1.25f) - 2.f);
+    const float ExpandedRadius = Capsule->GetScaledCapsuleRadius() + Radius;
+    FVector AxisStart, AxisEnd;
+    GetCapsuleAxisSegment(Capsule, AxisStart, AxisEnd);
+    const auto AxisDistance = [&](const FVector& Point)
+    {
+        return FVector::Dist(Point, ClosestPointOnSegment(Point, AxisStart, AxisEnd));
+    };
+    const float StartDistance = AxisDistance(Start);
+    Result.bValid = true;
+    Result.StartGap = StartDistance - ExpandedRadius;
+    Result.MinRelativeGap = Result.StartGap;
+    Result.bStartsInside = IsPointInsideExpandedCapsule(Start, Capsule, Radius);
+    const float GravityZ = bShortGround ? 0.f : GetWorld()->GetGravityZ();
+
+    // Preserve the 2.2 static decision, including the outward/tangential
+    // exemption and initially overlapping exit. Same three 40 ms samples.
+    if (Outward.IsNearlyZero() || FVector::DotProduct(Outward, Direction) < -0.10f)
+    {
+        FVector Previous = Start;
+        for (int32 Step = 1; Step <= 3; ++Step)
+        {
+            const float T = 0.04f * Step;
+            FVector Next = Start + LaunchVelocity * T;
+            Next.Z += 0.5f * GravityZ * T * T;
+            if (Result.bStartsInside)
+            {
+                if (AxisDistance(Next) + 2.f < StartDistance)
+                {
+                    Result.bStaticBlocked = true;
+                    break;
+                }
+            }
+            else
+            {
+                float Alpha = 0.f;
+                FVector Location, Normal;
+                if (FindFirstSegmentCapsuleContact(Previous, Next, Capsule, Radius,
+                    Alpha, Location, Normal))
+                {
+                    Result.bStaticBlocked = true;
+                    break;
+                }
+            }
+            Previous = Next;
+        }
+    }
+
+    // 2.3: all samples in the CURRENT capsule frame. Subtract the predicted
+    // capsule displacement, not the velocity from a world-space hit normal.
+    // Constant current player velocity is a short-horizon approximation;
+    // no guessed turn, acceleration, navigation result or future contact.
+    // The existing physical detector still handles real impacts independently.
+    constexpr float Dt = 0.02f;
+    constexpr int32 Steps = 6;
+    const float MinimumApproach = FMath::Max(80.f, PassiveCharacterBodyMinimumApproachSpeed);
+    const float Damping = FMath::Max(0.f, bShortGround ? GroundLinearDamping : AirLinearDamping);
+    const float Decay = FMath::Exp(-Damping * Dt);
+    FVector BallPosition = Start;
+    FVector BallVelocity = LaunchVelocity;
+    FVector Previous = Start;
+    bool bInitialOverlap = Result.bStartsInside;
+    bool bInside = bInitialOverlap;
+    // Keep the reference for an initial overlap until it has actually exited.
+    // A normal outward touch must not be cancelled merely for starting inside.
+    for (int32 Step = 1; Step <= Steps; ++Step)
+    {
+        const float T = Dt * Step;
+        FVector NextVelocity = BallVelocity;
+        NextVelocity.Z += GravityZ * Dt;
+        NextVelocity *= Decay;
+        BallPosition += (BallVelocity + NextVelocity) * (0.5f * Dt);
+        BallVelocity = NextVelocity;
+        const FVector Next = BallPosition - PlayerVelocity * T;
+        const FVector RelativeStep = Next - Previous;
+        const float PrevDistance = AxisDistance(Previous);
+        const float NextDistance = AxisDistance(Next);
+        // A cheap Lipschitz bound avoids expensive sweeps far from the body.
+        if (PrevDistance - RelativeStep.Size() > ExpandedRadius)
+        {
+            Result.MinRelativeGap = FMath::Min(Result.MinRelativeGap, NextDistance - ExpandedRadius);
+            bInside = false;
+            bInitialOverlap = false;
+            Previous = Next;
+            continue;
+        }
+
+        // Distance to the capsule axis along a segment is convex. Find the
+        // minimum even when both endpoints lie outside (no tunnelling).
+        float Lo = 0.f, Hi = 1.f;
+        for (int32 Iter = 0; Iter < 12; ++Iter)
+        {
+            const float A = (2.f * Lo + Hi) / 3.f;
+            const float B = (Lo + 2.f * Hi) / 3.f;
+            if (AxisDistance(FMath::Lerp(Previous, Next, A)) <
+                AxisDistance(FMath::Lerp(Previous, Next, B))) Hi = B;
+            else Lo = A;
+        }
+        const float MinAlpha = (Lo + Hi) * 0.5f;
+        const float MinDistance = FMath::Min(FMath::Min(PrevDistance, NextDistance),
+            AxisDistance(FMath::Lerp(Previous, Next, MinAlpha)));
+        Result.MinRelativeGap = FMath::Min(Result.MinRelativeGap, MinDistance - ExpandedRadius);
+        const FVector ObservedRelativeVelocity = RelativeStep / Dt;
+        if (bInside)
+        {
+            const FVector Normal = (Previous - ClosestPointOnSegment(Previous, AxisStart, AxisEnd)).GetSafeNormal();
+            const float Approach = -FVector::DotProduct(ObservedRelativeVelocity, Normal);
+            // Initial penetration alone isn't a hit. Reject only meaningful
+            // deeper entry, with real inward relative motion. If the ball
+            // exits, a later re-entry is treated just like any outside sweep.
+            const FVector Radial = (Previous - Center).GetSafeNormal2D();
+            const float HorizontalInward = -FVector::DotProduct(ObservedRelativeVelocity, Radial);
+            if (bInitialOverlap && MinDistance + 2.f < StartDistance &&
+                Approach >= MinimumApproach && HorizontalInward >= MinimumApproach)
+            {
+                Result.bRelativeBlocked = true;
+                Result.RelativeHitMs = (T - Dt + Dt * MinAlpha) * 1000.f;
+                Result.RelativeApproach = Approach;
+                break;
+            }
+        }
+        else if (MinDistance <= ExpandedRadius)
+        {
+            float Alpha = 0.f;
+            FVector Location, Normal;
+            if (FindFirstSegmentCapsuleContact(Previous, Next, Capsule, Radius,
+                Alpha, Location, Normal))
+            {
+                const float Approach = -FVector::DotProduct(ObservedRelativeVelocity, Normal);
+                if (Approach >= MinimumApproach)
+                {
+                    Result.bRelativeBlocked = true;
+                    Result.RelativeHitMs = (T - Dt + Dt * Alpha) * 1000.f;
+                    Result.RelativeApproach = Approach;
+                    break;
+                }
+            }
+        }
+        bInside = NextDistance <= ExpandedRadius;
+        if (!bInside) bInitialOverlap = false;
+        Previous = Next;
+    }
+    return Result;
+}
+
 bool ASoccerBall::WouldTargetKickCrossOwnBody22(const ASoccerAICharacter* Kicker,
     const FVector& TargetLocation, float HorizontalSpeed,
-    float MinTravelTime, float MaxTravelTime) const
+    float MinTravelTime, float MaxTravelTime, bool* bOutPredictiveOnly) const
 {
+    if (bOutPredictiveOnly) *bOutPredictiveOnly = false;
     if (!IsValid(Kicker) || Kicker->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper ||
         TargetLocation.ContainsNaN() || !GetWorld()) return false;
-    const UCapsuleComponent* Capsule = Kicker->GetCapsuleComponent();
-    if (!IsValid(Capsule)) return false;
-
     FVector LaunchVelocity;
     float TravelTime = 0.f, BaseSpeed = 0.f;
     bool bShortGround = false;
     if (!CalculateTargetKickLaunch(TargetLocation, HorizontalSpeed, MinTravelTime,
         MaxTravelTime, false, LaunchVelocity, TravelTime, BaseSpeed, bShortGround)) return false;
-
-    const FVector Start = GetActorLocation();
-    const FVector Outward = (Start - Capsule->GetComponentLocation()).GetSafeNormal2D();
-    const FVector Direction = LaunchVelocity.GetSafeNormal2D();
-    if (Direction.IsNearlyZero()) return false;
-    // Do not prohibit a normal outward/tangential touch just because a
-    // running player could catch it later. KickDiag2 still owns that contact.
-    if (!Outward.IsNearlyZero() && FVector::DotProduct(Outward, Direction) >= -0.10f)
-        return false;
-
-    // Same capsule and ball scale as the passive detector. A small tolerance
-    // avoids cancelling grazing paths on the basis of an approximate forecast.
-    const float Radius = FMath::Max(1.f, GetBallRadiusCm() *
-        FMath::Clamp(PassiveCharacterBodyBallRadiusScale, 0.50f, 1.25f) - 2.f);
-    FVector AxisStart, AxisEnd;
-    GetCapsuleAxisSegment(Capsule, AxisStart, AxisEnd);
-    const float StartDistance = FVector::Dist(Start, ClosestPointOnSegment(Start, AxisStart, AxisEnd));
-    const bool bStartsInside = IsPointInsideExpandedCapsule(Start, Capsule, Radius);
-    FVector Previous = Start;
-    // Very short launch-only preview. The current capsule is the reference;
-    // no future locomotion, bounce or collision is assumed here.
-    for (int32 Step = 1; Step <= 3; ++Step)
-    {
-        const float T = 0.04f * Step;
-        FVector Next = Start + LaunchVelocity * T;
-        if (!bShortGround) Next.Z += 0.5f * GetWorld()->GetGravityZ() * T * T;
-        if (bStartsInside)
-        {
-            // An overlap that is exiting is legal. Only deeper penetration
-            // counts, not the initial overlap itself.
-            const float Distance = FVector::Dist(Next, ClosestPointOnSegment(Next, AxisStart, AxisEnd));
-            if (Distance + 2.f < StartDistance) return true;
-        }
-        else
-        {
-            float Alpha = 0.f;
-            FVector Location, Normal;
-            if (FindFirstSegmentCapsuleContact(Previous, Next, Capsule, Radius,
-                Alpha, Location, Normal)) return true;
-        }
-        Previous = Next;
-    }
-    return false;
+    const FOwnBodyPreview23 Preview = EvaluateOwnBodyPath23(Kicker, LaunchVelocity,
+        Kicker->GetVelocity(), bShortGround);
+    const bool bPredictiveOnly = bUseKickDiag23PredictiveGuard &&
+        Preview.bRelativeBlocked && !Preview.bStaticBlocked;
+    if (bOutPredictiveOnly) *bOutPredictiveOnly = bPredictiveOnly;
+    return Preview.bStaticBlocked || bPredictiveOnly;
 }
 
 void ASoccerBall::KickToTarget(
@@ -3427,6 +3551,25 @@ void ASoccerBall::RecordKickDiag1(ASoccerAICharacter* Kicker,
         Sample.Id, PlayerVelocity.Size2D(), BallVelocity.Size2D(), BallVelocity.Z);
     UE_LOG(LogTemp, Display, TEXT("[KickDiag] REQ id=%u v=%.0f via=%s time=%.2f"),
         Sample.Id, RequestedSpeed, Method, Sample.StartTime);
+    if (bLogKickDiag23 && (Intent == ESoccerKickIntentDiag1::Drib || Intent == ESoccerKickIntentDiag1::Auto))
+    {
+        // Post-launch audit using applied velocity and current capsule. It is
+        // intentionally read-only: don't cancel after possession/rules changed.
+        const bool bShortGround = FMath::IsNearlyZero(BallVelocity.Z, 1.f);
+        const FOwnBodyPreview23 Preview = EvaluateOwnBodyPath23(Kicker, BallVelocity,
+            PlayerVelocity, bShortGround);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag23] CHECK id=%u ok=%d st=%d rel=%d"),
+            Sample.Id, Preview.bValid ? 1 : 0, Preview.bStaticBlocked ? 1 : 0,
+            Preview.bRelativeBlocked ? 1 : 0);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag23] MODE id=%u guard=%d pred=%d via=%s"),
+            Sample.Id, Kicker->IsAutoPassOwnBodyGuard22Enabled() ? 1 : 0,
+            bUseKickDiag23PredictiveGuard ? 1 : 0, Method);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag23] GAP id=%u in=%d s=%.1f min=%.1f"),
+            Sample.Id, Preview.bStartsInside ? 1 : 0, Preview.StartGap, Preview.MinRelativeGap);
+        if (Preview.bRelativeBlocked)
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag23] RISK id=%u ms=%.0f app=%.0f"),
+                Sample.Id, Preview.RelativeHitMs, Preview.RelativeApproach);
+    }
 }
 
 void ASoccerBall::NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool bPhysical, bool bEngineHit)
@@ -3585,6 +3728,16 @@ void ASoccerBall::LogKickDiag21SelfSweep(ASoccerCharacterBase* Character,
         if (Sample.bDiag21History)
         {
             LogVector(TEXT("DOBS"), ObservedDelta);
+            if (bLogKickDiag23)
+            {
+                const FVector PreShift = Sample.Diag21PreviousCapsule - Sample.Diag21LaunchCapsule;
+                UE_LOG(LogTemp, Display, TEXT("[KickDiag23] HIST id=%u prems=%.1f pd=%.1f bd=%.1f"),
+                    Id, (Sample.Diag21PreviousTime - Sample.StartTime) * 1000.f,
+                    PreShift.Size(), FVector::Dist(Sample.Diag21PreviousBall, Sample.BallStart));
+                const FVector PreRelative = Sample.Diag21PreviousBall - Sample.Diag21PreviousCapsule;
+                UE_LOG(LogTemp, Display, TEXT("[KickDiag23] PREL id=%u x=%.1f y=%.1f z=%.1f"),
+                    Id, PreRelative.X, PreRelative.Y, PreRelative.Z);
+            }
             LogVector(TEXT("LPOS"), Sample.BallStart - Sample.Diag21LaunchCapsule);
             LogVector(TEXT("LBV"), Sample.Diag21LaunchBallVelocity);
             LogVector(TEXT("LPV"), Sample.Diag21LaunchPlayerVelocity);

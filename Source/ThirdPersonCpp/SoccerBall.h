@@ -97,10 +97,12 @@ public:
         float MinTravelTime, float MaxTravelTime, bool bAirTarget, float MaxPredictionTime,
         float SampleInterval, TArray<FSoccerBallTrajectorySample>& OutSamples) const;
 
-    // KickDiag2.2: conservative, read-only test for a short inward foot touch.
+    // KickDiag2.2/2.3: read-only static and moving-capsule launch preview.
+    // PredictiveOnly identifies a rejection introduced by the new guard.
     bool WouldTargetKickCrossOwnBody22(const ASoccerAICharacter* Kicker,
         const FVector& TargetLocation, float HorizontalSpeed,
-        float MinTravelTime, float MaxTravelTime) const;
+        float MinTravelTime, float MaxTravelTime, bool* bOutPredictiveOnly = nullptr) const;
+    bool IsKickDiag23PredictiveGuardEnabled() const { return bUseKickDiag23PredictiveGuard; }
 
     void KickToTarget(
         const FVector& TargetLocation,
@@ -196,6 +198,22 @@ private:
     // KickDiag2.1: diagnostic snapshots only; never used by gameplay.
     UPROPERTY(EditAnywhere, Category = "Ball|Debug|KickDiag2.1")
         bool bLogKickDiag21 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Ball|Character Body Contact|KickDiag2.3")
+        bool bUseKickDiag23PredictiveGuard = true;
+    UPROPERTY(EditAnywhere, Category = "Ball|Debug|KickDiag2.3")
+        bool bLogKickDiag23 = true;
+
+    struct FOwnBodyPreview23
+    {
+        bool bValid = false, bStaticBlocked = false, bRelativeBlocked = false;
+        bool bStartsInside = false;
+        float StartGap = 0.f, RelativeHitMs = -1.f, RelativeApproach = 0.f;
+        float MinRelativeGap = 0.f;
+    };
+    FOwnBodyPreview23 EvaluateOwnBodyPath23(const ASoccerAICharacter* Kicker,
+        const FVector& LaunchVelocity, const FVector& PlayerVelocity,
+        bool bShortGround) const;
 
     struct FKickSampleDiag1
     {

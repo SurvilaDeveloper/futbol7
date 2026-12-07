@@ -1769,13 +1769,15 @@ bool ASoccerAIController::CheckAutoPassPreparation22(ASoccerAICharacter* SoccerC
     if (!IsValid(SoccerCharacter) || !IsValid(MatchManager) || !GetWorld() ||
         MatchManager->GetMatchPlayState() != ESoccerMatchPlayState::Playing) return false;
     ASoccerBall* Ball = SoccerCharacter->GetControlledAIBall();
-    if (!SoccerCharacter->WouldAutoPassCrossOwnBody22(Ball, Target, Speed, MinTime, MaxTime)) return false;
+    bool bPredictiveOnly22 = false;
+    if (!SoccerCharacter->WouldAutoPassCrossOwnBody22(Ball, Target, Speed, MinTime, MaxTime, &bPredictiveOnly22)) return false;
 
     const float Now = GetWorld()->GetTimeSeconds();
     if (Ball->IsKickDiag1Enabled() && Now - AutoPassPrepLastLog22 >= 0.40f)
     {
         AutoPassPrepLastLog22 = Now;
-        UE_LOG(LogTemp, Display, TEXT("[KickDiag22] BLOCK phase=PLAN bot=%s"), *SoccerCharacter->GetName());
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag22] BLOCK phase=PLAN bot=%s mode=%s"),
+            *SoccerCharacter->GetName(), bPredictiveOnly22 ? TEXT("REL") : TEXT("STATIC"));
     }
     if (AutoPassPrepCharacter22.Get() == SoccerCharacter &&
         AutoPassPrepSequence22 == SoccerCharacter->GetAIPossessionSequence())

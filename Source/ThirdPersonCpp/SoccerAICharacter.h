@@ -110,7 +110,8 @@ public:
 
     // Raw tactical preflight must not consume profile random numbers.
     bool WouldAutoPassCrossOwnBody22(const ASoccerBall* Ball, const FVector& Target,
-        float Speed, float MinTime, float MaxTime) const;
+        float Speed, float MinTime, float MaxTime, bool* bOutPredictiveOnly = nullptr) const;
+    bool IsAutoPassOwnBodyGuard22Enabled() const { return bUseAutoPassOwnBodyGuard22; }
     // Defensive contact: sample the execution target/speed exactly once,
     // before the referee or the previous carrier is notified.
     bool PrepareDefensiveAutoPass22(const ASoccerBall* Ball, FVector& InOutTarget,
