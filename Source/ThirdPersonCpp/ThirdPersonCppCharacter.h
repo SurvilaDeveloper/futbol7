@@ -18,6 +18,7 @@ class UStaticMeshComponent;
 
 class ASoccerAICharacter;
 class ASoccerMatchManager;
+class USoccerLocomotionContact34223Component;
 
 enum class ESoccerPlayerControlState : uint8
 {
@@ -149,6 +150,10 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+
+    // Observer only; no contact authorization or movement changes.
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Soccer|Locomotion Contact 34223")
+    USoccerLocomotionContact34223Component* LocomotionContact34223 = nullptr;
 
 	virtual bool ResolveAerialActiveHeaderTarget(
 		FVector& OutTargetLocation

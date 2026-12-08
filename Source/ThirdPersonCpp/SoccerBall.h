@@ -55,6 +55,9 @@ struct FHumanKickSnapshot34222
     float Left = -1.f, Right = -1.f, Reach = -1.f, SelectedSpeed = -1.f;
     float Center = -1.f, Height = -1.f;
     bool bFoot = true;
+    // -2: observer unavailable/disabled; -1: no recent window; 0/1: callback age.
+    int32 LocoLeftAge34223 = -2, LocoRightAge34223 = -2;
+    uint64 LocoFrame34223 = 0;
 };
 
 // Dedicated game-thread tick: only the passive contact sweep and its samples.

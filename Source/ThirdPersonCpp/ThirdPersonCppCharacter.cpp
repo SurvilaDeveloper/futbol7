@@ -25,6 +25,7 @@
 #include "AnimNotify_SoccerTurnContact34.h"
 #include "SoccerTurnPhysics341.h"
 #include "SoccerTurnGeometry3421.h"
+#include "SoccerLocomotionContact34223Component.h"
 
 #include "SoccerAICharacter.h"
 #include "SoccerMatchManager.h"
@@ -68,6 +69,7 @@ namespace
 
 AThirdPersonCppCharacter::AThirdPersonCppCharacter()
 {
+    LocomotionContact34223 = CreateDefaultSubobject<USoccerLocomotionContact34223Component>(TEXT("LocomotionContact34223"));
 	SelectedMovementSpeed = JogSpeed;
 	GetCharacterMovement()->MaxWalkSpeed = SelectedMovementSpeed;
 
@@ -802,6 +804,16 @@ bool AThirdPersonCppCharacter::GetHumanJumpHeaderHUDStatus(
 void AThirdPersonCppCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+    if (LocomotionContact34223 && LocomotionContact34223->bLogLocomotionContact34223)
+    {
+        ASoccerBall* Ball34223 = ControlledBall;
+        if (!IsValid(Ball34223))
+        {
+            if (auto* Rondo34223 = ASoccerRondoGameMode::Find(this)) Ball34223 = Rondo34223->GetBall();
+            else if (IsValid(MatchManager)) Ball34223 = MatchManager->GetSoccerBall();
+        }
+        LocomotionContact34223->SetObservedBall34223(IsValid(Ball34223) ? Ball34223 : nullptr);
+    }
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     if (bLogHumanTurnGeometry3421 && !bHumanTurnGeometryReported3421 &&
         IsLocallyControlled() && Cast<APlayerController>(GetController()))

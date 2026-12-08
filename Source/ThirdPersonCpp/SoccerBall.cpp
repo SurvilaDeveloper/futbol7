@@ -2,6 +2,7 @@
 
 #include "SoccerBall.h"
 #include "SoccerPredictionRolling34222.h"
+#include "SoccerLocomotionContact34223Component.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -4216,6 +4217,13 @@ FHumanKickSnapshot34222 ASoccerBall::CaptureHumanKick34222() const
     S.Reach = Context->Reach;
     S.SelectedSpeed = Context->SelectedSpeed;
     S.bFoot = FCString::Strcmp(S.Intent, TEXT("HAND")) != 0;
+    if (S.bFoot)
+    {
+        S.LocoFrame34223 = GFrameCounter;
+        const auto* Loco34223 = Human34222->FindComponentByClass<USoccerLocomotionContact34223Component>();
+        if (Loco34223 && Loco34223->bLogLocomotionContact34223)
+            Loco34223->ReadWindowEvidence34223(S.LocoLeftAge34223, S.LocoRightAge34223);
+    }
     S.BallPosition = GetActorLocation();
     S.BallVelocity = GetBallPhysicsVelocity();
     S.PlayerPosition = Human34222->GetActorLocation();
@@ -4260,6 +4268,8 @@ void ASoccerBall::RecordHumanKick34222(const FHumanKickSnapshot34222& S,
     UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] MONT id=%u %s"), Id, *S.MontageName);
     UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] GEO id=%u d=%.1f h=%.1f max=%.1f"), Id,S.Center,S.Height,S.Reach);
     UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] FOOT id=%u L=%.1f R=%.1f rad=%.1f"), Id,S.Left,S.Right,GetBallRadiusCm());
+    if (S.bFoot)
+        UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] LOCO id=%u L=%d R=%d f=%llu"), Id, S.LocoLeftAge34223, S.LocoRightAge34223, static_cast<unsigned long long>(S.LocoFrame34223));
     const FVector BallOut34222 = GetBallPhysicsVelocity();
     const FVector Direction34222 = BallOut34222.GetSafeNormal2D();
     const float Angle34222 = Direction34222.IsNearlyZero() ? -1.f : FMath::RadiansToDegrees(FMath::Acos(
