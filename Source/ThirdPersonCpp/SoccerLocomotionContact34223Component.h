@@ -3,9 +3,11 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "AnimNotifyState_SoccerLocomotionContact.h"
+#include "SoccerLocomotionGeometry34224.h"
 #include "SoccerLocomotionContact34223Component.generated.h"
 
 class ASoccerBall;
+class ACharacter;
 class USkeletalMeshComponent;
 class UAnimSequenceBase;
 
@@ -22,6 +24,16 @@ public:
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Locomotion Contact 34223", meta=(ClampMin="50.0"))
     float LogBallDistance34223 = 400.f;
+
+    // Shadow calibration only. Existing 34223 diagnostics remain independently useful.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Locomotion Geometry 34224")
+    bool bLogLocomotionGeometry34224 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Locomotion Geometry 34224", meta=(ClampMin="0.1", ClampMax="1.0"))
+    float ForecastInterval34224 = .20f;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Locomotion Geometry 34224", meta=(ClampMin="0.25", ClampMax="2.0"))
+    float AssumedPlayRate34224 = 1.f;
 
     void SetObservedBall34223(ASoccerBall* InBall);
     void ObserveWindow34223(USkeletalMeshComponent* InMesh, UAnimSequenceBase* Animation,
@@ -59,6 +71,35 @@ private:
         float Time = 0.f;
         bool bValid = false;
     };
+    struct FSweepHistory34224
+    {
+        FVector Foot = FVector::ZeroVector, Toe = FVector::ZeroVector, Ball = FVector::ZeroVector;
+        uint64 Frame = 0;
+        float Time = 0.f;
+        int32 Revision = 0;
+        uint32 Window = 0;
+        bool bValid = false;
+    };
+    struct FForecast34224
+    {
+        uint32 Id = 0;
+        TWeakObjectPtr<UAnimSequenceBase> Source;
+        TArray<FSoccerBallTrajectorySample> BallSamples;
+        FTransform MeshWorld = FTransform::Identity;
+        FVector ActorPosition = FVector::ZeroVector, Velocity = FVector::ZeroVector;
+        float Time = 0.f, Phase = 0.f, Rate = 1.f;
+        int32 Revision = 0;
+        bool bValid = false;
+    };
+    FSweepHistory34224 SweepHistory34224[2];
+    FForecast34224 Forecast34224;
+    TArray<SoccerLocomotionGeometry34224::FClip> Clips34224;
+    TWeakObjectPtr<UAnimSequenceBase> RecentSource34224;
+    float RecentSourceTime34224 = -10.f, LastForecastTime34224 = -10.f;
+    uint32 ForecastSerial34224 = 0;
+    void ResetPrediction34224();
+    void ObservePrediction34224(ACharacter* Character34224, ASoccerBall* Ball34224,
+        USkeletalMeshComponent* InMesh, float Now, float FloorZ, bool bMontage);
     TWeakObjectPtr<USkeletalMeshComponent> ObservedMesh34223;
     TWeakObjectPtr<ASoccerBall> ObservedBall34223;
     TArray<FWindow34223> Windows34223;

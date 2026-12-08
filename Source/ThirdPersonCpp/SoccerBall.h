@@ -122,6 +122,13 @@ public:
         TArray<FSoccerBallTrajectorySample>& OutSamples
     ) const;
 
+    // Fresh diagnostic prediction; never reads or replaces the live trajectory cache.
+    bool BuildDiagnosticTrajectory34224(float MaxPredictionTime, float SampleInterval,
+        TArray<FSoccerBallTrajectorySample>& OutSamples) const
+    {
+        return BuildPredictedTrajectoryInternal(MaxPredictionTime, SampleInterval, OutSamples, nullptr, false);
+    }
+
     /* Compatibilidad con las etapas 1 y 2. Solo acepta inicio terrestre. */
     bool BuildPredictedGroundTrajectory(
         float MaxPredictionTime,
