@@ -1,0 +1,18 @@
+﻿#pragma once
+
+#include "CoreMinimal.h"
+#include "Animation/AnimNotifies/AnimNotify.h"
+#include "AnimNotify_SoccerTurnContact34.generated.h"
+
+// Place on the Montage itself (not its source animation sequence).
+// Native branching points carry the montage instance ID in UE4.27.
+UCLASS(meta = (DisplayName = "Soccer Turn Contact 34"))
+class THIRDPERSONCPP_API UAnimNotify_SoccerTurnContact34 : public UAnimNotify
+{
+    GENERATED_BODY()
+
+public:
+    UAnimNotify_SoccerTurnContact34(const FObjectInitializer& ObjectInitializer);
+    virtual FString GetNotifyName_Implementation() const override;
+    virtual void BranchingPointNotify(FBranchingPointNotifyPayload& BranchingPointPayload) override;
+};

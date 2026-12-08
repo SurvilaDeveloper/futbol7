@@ -11,6 +11,7 @@
 class UAnimMontage;
 class UAnimInstance;
 class UAnimSequence;
+class USkeletalMeshComponent;
 class UCurveTable;
 
 UENUM(BlueprintType)
@@ -838,6 +839,10 @@ public:
     bool UsesTurnPreparationContinuity32() const { return bUseTurnPreparationContinuity32; }
     void ObserveTurnPreparationOwner32(ASoccerCharacterBase* GlobalOwner);
 
+    // Only the native branching point of the actual running turn may request contact.
+    void HandleTurnContactNotify34(USkeletalMeshComponent* NotifyMesh,
+        UAnimMontage* NotifyMontage, int32 NotifyInstanceId);
+
 
 private:
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.1")
@@ -855,6 +860,25 @@ private:
     float TurnPreparationExtraPhysicsFrames32 = 1.f;
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.2")
     bool bLogTurnMontage32 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.4")
+    bool bUseTurnContactNotify34 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3.4")
+    bool bLogTurnContactNotify34 = true;
+
+    bool bTurnContactNotifyMode34 = false;
+    bool bTurnContactFromNotify34 = false;
+    int32 TurnContactInstanceId34 = INDEX_NONE;
+    uint32 TurnContactPossession34 = 0;
+    TWeakObjectPtr<UAnimInstance> TurnContactAnim34;
+    TWeakObjectPtr<UAnimMontage> TurnContactMontage34;
+    float ResolveTurnImpactDelay34(UAnimMontage* Montage, bool bStrong,
+        bool& bOutNotify, float& OutMarkerTime) const;
+    float GetTurnContactWatchdogMargin34() const;
+    bool IsTurnContactInstanceLive34() const;
+    const TCHAR* GetTurnContactCancelReason34() const;
+    void CancelTurnContactImpact34(const TCHAR* Reason);
+    void ResetTurnContact34();
 
     int32 TurnPrep32LastGlobalOwnerState = -1;
     TWeakObjectPtr<ASoccerCharacterBase> TurnPrep32LastGlobalOwner;

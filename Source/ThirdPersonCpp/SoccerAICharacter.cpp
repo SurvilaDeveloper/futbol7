@@ -1,6 +1,7 @@
 ﻿//SoccerAICharacter.cpp
 
 #include "SoccerAICharacter.h"
+#include "AnimNotify_SoccerTurnContact34.h"
 #include "Rondo/SoccerRondoGameMode.h"
 
 #include "GameFramework/CharacterMovementComponent.h"
@@ -214,6 +215,12 @@ void ASoccerAICharacter::BeginPlay()
 
 void ASoccerAICharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    ResetTurnContact34();
+    if (GetWorld())
+    {
+        GetWorldTimerManager().ClearTimer(AIDribbleTurnImpactTimerHandle);
+        GetWorldTimerManager().ClearTimer(AIDribbleTurnFinishTimerHandle);
+    }
     EndTurnMontageDiag32();
     Super::EndPlay(EndPlayReason);
 }
@@ -3630,6 +3637,142 @@ UAnimMontage* ASoccerAICharacter::SelectTurnCandidate31(const FVector& Target, f
     return SelectAIDribbleTurnMontageForDirection(OutDirection, SelectionSpeed, OutAngle, OutForced);
 }
 
+// KickDiag3.4: use exactly one native contact marker on the selected montage.
+// The authored delay is expressed in seconds at PlayAnimMontage rate 1,
+// including the asset's RateScale only on the new notify path. Legacy assets
+// retain their original timing and playback calculations.
+float ASoccerAICharacter::ResolveTurnImpactDelay34(UAnimMontage* Montage,
+    bool bStrong, bool& bOutNotify, float& OutMarkerTime) const
+{
+    bOutNotify = false;
+    OutMarkerTime = -1.f;
+    const float Legacy = bStrong ? AIStrongRunDribbleTurnImpactDelay : AINormalRunDribbleTurnImpactDelay;
+    if (!bUseTurnContactNotify34 || !IsValid(Montage) ||
+        !FMath::IsFinite(Montage->RateScale) || Montage->RateScale <= KINDA_SMALL_NUMBER)
+        return Legacy;
+    int32 MarkerCount = 0;
+    float MarkerTime = -1.f;
+    for (const FAnimNotifyEvent& Event : Montage->Notifies)
+    {
+        if (Cast<UAnimNotify_SoccerTurnContact34>(Event.Notify))
+        {
+            ++MarkerCount;
+            MarkerTime = Event.GetTriggerTime();
+        }
+    }
+    // A marker at zero can run before the montage instance is captured.
+    // Reject ambiguous, non-finite and end-of-montage markers as well.
+    if (MarkerCount != 1 || !FMath::IsFinite(MarkerTime) ||
+        MarkerTime < 0.020f || MarkerTime >= Montage->GetPlayLength() - 0.005f)
+        return Legacy;
+    OutMarkerTime = MarkerTime;
+    bOutNotify = true;
+    return MarkerTime / Montage->RateScale;
+}
+
+float ASoccerAICharacter::GetTurnContactWatchdogMargin34() const
+{
+    // Wait one recent frame before a backup timer can compete with a notify.
+    // The same extra interval is reserved by the preparation predictor.
+    const float RecentFrame = GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f;
+    return FMath::Clamp(RecentFrame, 0.025f, 0.3334f);
+}
+
+void ASoccerAICharacter::ResetTurnContact34()
+{
+    bTurnContactNotifyMode34 = false;
+    bTurnContactFromNotify34 = false;
+    TurnContactInstanceId34 = INDEX_NONE;
+    TurnContactPossession34 = 0;
+    TurnContactAnim34.Reset();
+    TurnContactMontage34.Reset();
+}
+
+bool ASoccerAICharacter::IsTurnContactInstanceLive34() const
+{
+    UAnimInstance* Anim34 = TurnContactAnim34.Get();
+    UAnimMontage* Montage34 = TurnContactMontage34.Get();
+    if (!GetMesh() || !IsValid(Anim34) || GetMesh()->GetAnimInstance() != Anim34 ||
+        !IsValid(Montage34) || TurnContactInstanceId34 == INDEX_NONE) return false;
+    FAnimMontageInstance* Instance34 = Anim34->GetActiveInstanceForMontage(Montage34);
+    return Instance34 && Instance34->GetInstanceID() == TurnContactInstanceId34 &&
+        Anim34->Montage_IsPlaying(Montage34);
+}
+
+const TCHAR* ASoccerAICharacter::GetTurnContactCancelReason34() const
+{
+    if (!bAIIsPossessingBall || !IsValid(ControlledBall) || !TurnDiagBall.IsValid() ||
+        ControlledBall != TurnDiagBall.Get() || AIPossessionSequence != TurnContactPossession34)
+        return TEXT("LOST_CONTROL");
+    if (IsTackleActive() || IsTackleEvasionActive() || IsTackleFallReactionActive() ||
+        IsAerialActionQueuedOrPlaying() || bAIKickMontageActive)
+        return TEXT("ACTION");
+    if (!GetWorld()) return TEXT("WORLD");
+    // No MatchManager exists in training/rondo. In a match do not allow an
+    // old turn to launch the protected restart ball or another carrier's ball.
+    for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
+    {
+        ASoccerMatchManager* TurnManager34 = *It;
+        if (!IsValid(TurnManager34)) continue;
+        if (TurnManager34->GetSoccerBall() != ControlledBall ||
+            TurnManager34->GetMatchPlayState() != ESoccerMatchPlayState::Playing ||
+            !TurnManager34->IsMatchPeriodGameplayActive() ||
+            TurnManager34->IsHalfTimeFieldTransitionActive() ||
+            TurnManager34->IsOffsideRestartActive() || TurnManager34->IsPenaltyKickRestartActive() ||
+            TurnManager34->IsGoalLineRestartActive() || TurnManager34->IsThrowInRestartActive() ||
+            !TurnManager34->CanCharacterTouchBallNow(this)) return TEXT("RULE");
+        const ASoccerCharacterBase* Owner34 = TurnManager34->GetPossessingCharacter();
+        if (IsValid(Owner34) && Owner34 != this) return TEXT("OTHER_OWNER");
+        break;
+    }
+    return nullptr;
+}
+
+void ASoccerAICharacter::CancelTurnContactImpact34(const TCHAR* Reason)
+{
+    const bool bLost34 = FCString::Strcmp(Reason, TEXT("LOST_CONTROL")) == 0;
+    // Mark even a cancelled attempt handled: finish must never retry it.
+    bAIDribbleTurnAutoPassHasImpactedBall = true;
+    GetWorldTimerManager().ClearTimer(AIDribbleTurnImpactTimerHandle);
+    ResultTurnDiag3(bLost34 ? TEXT("LOST_CONTROL") : TEXT("NOTIFY_CANCEL"));
+    if (bLogTurnContactNotify34 && TurnDiag3Id != 0)
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag34] CANCEL turn=%u why=%s"), TurnDiag3Id, Reason);
+    if (!bTurnDiagMissLogged && TurnDiagBall.IsValid())
+    {
+        TurnDiagBall->LogKickMissDiag1(this, PendingTurnIntentDiag1,
+            bLost34 ? TEXT("TURN_LOST_CONTROL") : TEXT("TURN_NOTIFY_CANCEL"));
+        bTurnDiagMissLogged = true;
+    }
+    RequestAIMovementReevaluation();
+}
+
+void ASoccerAICharacter::HandleTurnContactNotify34(USkeletalMeshComponent* NotifyMesh,
+    UAnimMontage* NotifyMontage, int32 NotifyInstanceId)
+{
+    if (!bTurnContactNotifyMode34 || !bAIDribbleTurnAutoPassActive) return;
+    const TCHAR* Drop34 = nullptr;
+    if (bAIDribbleTurnAutoPassHasImpactedBall || bTurnContactFromNotify34) Drop34 = TEXT("HANDLED");
+    else if (NotifyMesh != GetMesh() || NotifyMontage != TurnContactMontage34.Get()) Drop34 = TEXT("ASSET");
+    else if (NotifyInstanceId == INDEX_NONE || NotifyInstanceId != TurnContactInstanceId34) Drop34 = TEXT("INSTANCE");
+    else if (!IsTurnContactInstanceLive34()) Drop34 = TEXT("NOT_PLAYING");
+    if (Drop34)
+    {
+        if (bLogTurnContactNotify34 && TurnDiag3Id != 0)
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag34] DROP turn=%u why=%s"), TurnDiag3Id, Drop34);
+        return;
+    }
+    if (bLogTurnContactNotify34 && TurnDiag3Id != 0)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag34] NOTIFY turn=%u inst=%d"), TurnDiag3Id, NotifyInstanceId);
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag34] FRAME turn=%u f=%llu"), TurnDiag3Id,
+            static_cast<unsigned long long>(GFrameCounter));
+    }
+    GetWorldTimerManager().ClearTimer(AIDribbleTurnImpactTimerHandle);
+    bTurnContactFromNotify34 = true;
+    PerformAIDribbleTurnAutoPassImpact();
+    bTurnContactFromNotify34 = false;
+}
+
 bool ASoccerAICharacter::IsTurnWindowViable31(UAnimMontage* Montage, float ForcedSpeed,
     float& OutDelay, float& OutMargin, float& OutPredictedDistance) const
 {
@@ -3638,9 +3781,12 @@ bool ASoccerAICharacter::IsTurnWindowViable31(UAnimMontage* Montage, float Force
     OutPredictedDistance = -1.f;
     if (!IsValid(Montage) || !IsValid(ControlledBall) || !GetWorld()) return false;
     const bool bStrong = ForcedSpeed >= AIStrongRunDribbleTurnForcedSpeed - 1.f;
-    const float Authored = bStrong ? AIStrongRunDribbleTurnImpactDelay : AINormalRunDribbleTurnImpactDelay;
+    bool bNotify34 = false;
+    float Marker34 = -1.f;
+    const float Authored = ResolveTurnImpactDelay34(Montage, bStrong, bNotify34, Marker34);
     const float Rate = FMath::Max(1.f, BuildAIKickMontagePhysicalPlayRate(ControlledBall, Authored, false));
-    OutDelay = FMath::Clamp(Authored / Rate, 0.f, Montage->GetPlayLength() / Rate);
+    const float Scale34 = bNotify34 ? Montage->RateScale : 1.f;
+    OutDelay = FMath::Clamp(Authored / Rate, 0.f, Montage->GetPlayLength() / (Rate * Scale34));
     if (OutDelay <= KINDA_SMALL_NUMBER) return false;
     // The timer is serviced after physics, at frame granularity. Reserve one
     // recent frame (including the launch frame), never extend physical reach.
@@ -3650,6 +3796,7 @@ bool ASoccerAICharacter::IsTurnWindowViable31(UAnimMontage* Montage, float Force
     // fires after physics. Reserve an extra frame of ball travel as well.
     if (bUseTurnPreparationContinuity32)
         OutMargin += RecentFrame * FMath::Clamp(TurnPreparationExtraPhysicsFrames32, 0.f, 2.f);
+    if (bNotify34) OutMargin += GetTurnContactWatchdogMargin34();
     const FVector Relative = ControlledBall->GetActorLocation() - GetActorLocation();
     const FVector Velocity = ControlledBall->GetBallPhysicsVelocity();
     const float Reach = FMath::Max(1.f, AIPendingKickMaxPhysicalContactDistance);
@@ -3901,6 +4048,8 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 	PendingTurnIntentDiag1 = FSoccerKickDiagScope1::Resolve(this, ESoccerKickIntentDiag1::Auto);
     TurnDiagBall = ControlledBall;
     bTurnDiagMissLogged = false;
+    ResetTurnContact34();
+    TurnContactPossession34 = AIPossessionSequence;
 	bAIDribbleTurnAutoPassActive = true;
 	bAIDribbleTurnAutoPassHasImpactedBall = false;
 	if (bTrainingDribbleTurn6AM10)
@@ -3966,9 +4115,17 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 
 	const bool bStrongTurn =
 		ForcedLocomotionSpeed >= AIStrongRunDribbleTurnForcedSpeed - 1.0f;
-	const float AuthoredTurnImpactDelay = bStrongTurn
-		? AIStrongRunDribbleTurnImpactDelay
-		: AINormalRunDribbleTurnImpactDelay;
+    float Marker34 = -1.f;
+    const float AuthoredTurnImpactDelay = ResolveTurnImpactDelay34(TurnMontage,
+        bStrongTurn, bTurnContactNotifyMode34, Marker34);
+    if (bTurnContactNotifyMode34) TurnContactMontage34 = TurnMontage;
+    if (bLogTurnContactNotify34 && TurnDiag3Id != 0)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag34] MODE turn=%u via=%s"), TurnDiag3Id,
+            bTurnContactNotifyMode34 ? TEXT("NOTIFY") : TEXT("LEGACY"));
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag34] MARK turn=%u ms=%.1f scale=%.2f"),
+            TurnDiag3Id, Marker34 < 0.f ? -1.f : Marker34 * 1000.f, TurnMontage->RateScale);
+    }
 	const float TurnMontagePlayRate = BuildAIKickMontagePhysicalPlayRate(
 		ControlledBall,
 		AuthoredTurnImpactDelay,
@@ -3986,6 +4143,18 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
     BeginTurnMontageDiag32(TurnMontage, TurnMontagePlayRate);
 	const float MontagePlayResult =
 		PlayAnimMontage(TurnMontage, TurnMontagePlayRate);
+    if (bTurnContactNotifyMode34 && MontagePlayResult > 0.f)
+    {
+        UAnimInstance* Anim34 = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+        if (IsValid(Anim34))
+        {
+            TurnContactAnim34 = Anim34;
+            if (FAnimMontageInstance* Instance34 = Anim34->GetActiveInstanceForMontage(TurnMontage))
+                TurnContactInstanceId34 = Instance34->GetInstanceID();
+        }
+        if (bLogTurnContactNotify34 && TurnDiag3Id != 0)
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag34] ARM turn=%u inst=%d"), TurnDiag3Id, TurnContactInstanceId34);
+    }
     SampleTurnMontageDiag32(TEXT("PLAY"));
     if (bTurnDiag32Observing)
     {
@@ -4015,14 +4184,16 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 		{
 			UE_LOG(LogTemp, Warning, TEXT("[Training6AM10] TURN MONTAGE FAILED montage=%s"), *GetNameSafe(TurnMontage));
 		}
-		PerformAIDribbleTurnAutoPassImpact();
+        if (bTurnContactNotifyMode34) CancelTurnContactImpact34(TEXT("PLAY_FAIL"));
+        else PerformAIDribbleTurnAutoPassImpact();
 		FinishAIDribbleTurnAutoPassAnimation();
 		return;
 	}
 
+    const float TurnAssetScale34 = bTurnContactNotifyMode34 ? TurnMontage->RateScale : 1.f;
 	const float MontageDuration =
 		TurnMontage->GetPlayLength() /
-		FMath::Max(1.0f, TurnMontagePlayRate);
+		(FMath::Max(1.0f, TurnMontagePlayRate) * TurnAssetScale34);
 
 	const float ImpactDelay =
 		AuthoredTurnImpactDelay /
@@ -4060,11 +4231,19 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 			MontageDuration
 		);
 
+    const float BackupDelay34 = SafeImpactDelay +
+        (bTurnContactNotifyMode34 ? GetTurnContactWatchdogMargin34() : 0.f);
+    const float FinishDelay34 = bTurnContactNotifyMode34
+        ? FMath::Max(MontageDuration + FinishExtraDelay, BackupDelay34 + 0.01f)
+        : MontageDuration + FinishExtraDelay;
+    if (bLogTurnContactNotify34 && TurnDiag3Id != 0 && bTurnContactNotifyMode34)
+        UE_LOG(LogTemp, Display, TEXT("[KickDiag34] PLAN turn=%u hit=%.1f backup=%.1f"),
+            TurnDiag3Id, SafeImpactDelay * 1000.f, BackupDelay34 * 1000.f);
     if (TurnDiag3Id != 0)
     {
         TurnDiag3ExpectedDelay = SafeImpactDelay;
         UE_LOG(LogTemp, Display, TEXT("[KickDiag3] PLAN id=%u hit=%.1f end=%.1f"),
-            TurnDiag3Id, SafeImpactDelay * 1000.0f, (MontageDuration + FinishExtraDelay) * 1000.0f);
+            TurnDiag3Id, SafeImpactDelay * 1000.0f, FinishDelay34 * 1000.0f);
         UE_LOG(LogTemp, Display, TEXT("[KickDiag3] ROT id=%u yaw=%.1f dur=%.1f"),
             TurnDiag3Id, AIDribbleTurnActorTotalYawDelta, ActorRotationDuration * 1000.0f);
     }
@@ -4072,7 +4251,7 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 		AIDribbleTurnImpactTimerHandle,
 		this,
 		&ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact,
-		SafeImpactDelay,
+		BackupDelay34,
 		false
 	);
 
@@ -4080,7 +4259,7 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 		AIDribbleTurnFinishTimerHandle,
 		this,
 		&ASoccerAICharacter::FinishAIDribbleTurnAutoPassAnimation,
-		MontageDuration + FinishExtraDelay,
+		FinishDelay34,
 		false
 	);
 
@@ -4097,6 +4276,7 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 
 void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 {
+    if (!bAIDribbleTurnAutoPassActive || bAIDribbleTurnAutoPassHasImpactedBall) return;
     FSoccerKickDiagScope1 KickDiagScope(this, PendingTurnIntentDiag1);
 
 	// The timer may execute between character/controller ticks.
@@ -4114,14 +4294,33 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
     {
         ++TurnDiag3Attempt;
         const float Elapsed = GetWorld() ? GetWorld()->GetTimeSeconds() - TurnDiag3StartTime : 0.0f;
-        const TCHAR* DiagSource = bTurnDiag3PlayFailed ? TEXT("PLAY_FAIL") :
-            (bTurnDiag3FinishFallback ? TEXT("FINISH") : TEXT("TIMER"));
+        const TCHAR* DiagSource = bTurnContactFromNotify34 ? TEXT("NOTIFY") :
+            (bTurnDiag3PlayFailed ? TEXT("PLAY_FAIL") :
+            (bTurnDiag3FinishFallback ? TEXT("FINISH") :
+            (bTurnContactNotifyMode34 ? TEXT("WATCHDOG") : TEXT("TIMER"))));
         UE_LOG(LogTemp, Display, TEXT("[KickDiag3] IMPACT id=%u n=%u via=%s"),
             TurnDiag3Id, TurnDiag3Attempt, DiagSource);
         UE_LOG(LogTemp, Display, TEXT("[KickDiag3] TIME id=%u ms=%.1f late=%.1f"),
             TurnDiag3Id, Elapsed * 1000.0f,
             TurnDiag3ExpectedDelay >= 0.0f ? (Elapsed - TurnDiag3ExpectedDelay) * 1000.0f : -1.0f);
         SampleTurnDiag3(TEXT("HIT"), IsValid(ControlledBall) ? ControlledBall : TurnDiagBall.Get(), true);
+    }
+    if (bTurnContactNotifyMode34)
+    {
+        if (const TCHAR* Reason34 = GetTurnContactCancelReason34())
+        {
+            CancelTurnContactImpact34(Reason34);
+            return;
+        }
+        // Backup is only legal while the exact montage instance still plays.
+        // An interrupted/finished montage must not kick belatedly from a timer.
+        if (!IsTurnContactInstanceLive34())
+        {
+            CancelTurnContactImpact34(TEXT("NO_LIVE_MONTAGE"));
+            return;
+        }
+        if (!bTurnContactFromNotify34 && bLogTurnContactNotify34 && TurnDiag3Id != 0)
+            UE_LOG(LogTemp, Display, TEXT("[KickDiag34] BACKUP turn=%u inst=%d"), TurnDiag3Id, TurnContactInstanceId34);
     }
 	if (!bAIIsPossessingBall || !IsValid(ControlledBall))
 	{
@@ -4164,6 +4363,7 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 
 void ASoccerAICharacter::FinishAIDribbleTurnAutoPassAnimation()
 {
+    if (!bAIDribbleTurnAutoPassActive) return;
 	if (!bAIDribbleTurnAutoPassHasImpactedBall)
 	{
         bTurnDiag3FinishFallback = true;
@@ -4172,6 +4372,7 @@ void ASoccerAICharacter::FinishAIDribbleTurnAutoPassAnimation()
 	}
 
     EndTurnDiag3();
+    ResetTurnContact34();
 	TurnDiagBall.Reset();
     bAIDribbleTurnAutoPassActive = false;
 	bAIDribbleTurnAutoPassHasImpactedBall = false;
