@@ -15,6 +15,47 @@ class ASoccerMatchManager;
 class USoundBase;
 class USoundAttenuation;
 class ASoccerBall;
+class AThirdPersonCppCharacter;
+
+// Explicit game-thread launch context, scoped to a single human call.
+// Never infer the kicker from a previous possession or rule touch.
+struct FSoccerHumanKickScope34222
+{
+    FSoccerHumanKickScope34222(AThirdPersonCppCharacter* InKicker, ASoccerBall* InBall,
+        const TCHAR* InIntent, const TCHAR* InRoute, float InReach, float InSelectedSpeed)
+        : Kicker(InKicker), Ball(InBall), Intent(InIntent), Route(InRoute), Reach(InReach),
+          SelectedSpeed(InSelectedSpeed), Previous(Current()) { Current() = this; }
+    ~FSoccerHumanKickScope34222() { Current() = Previous; }
+    FSoccerHumanKickScope34222(const FSoccerHumanKickScope34222&) = delete;
+    FSoccerHumanKickScope34222& operator=(const FSoccerHumanKickScope34222&) = delete;
+    static const FSoccerHumanKickScope34222* Get() { return Current(); }
+    AThirdPersonCppCharacter* const Kicker;
+    ASoccerBall* const Ball;
+    const TCHAR* const Intent;
+    const TCHAR* const Route;
+    const float Reach, SelectedSpeed;
+private:
+    const FSoccerHumanKickScope34222* const Previous;
+    static const FSoccerHumanKickScope34222*& Current()
+    {
+        static const FSoccerHumanKickScope34222* Active = nullptr;
+        return Active;
+    }
+};
+
+struct FHumanKickSnapshot34222
+{
+    TWeakObjectPtr<AThirdPersonCppCharacter> Kicker;
+    const TCHAR* Intent = TEXT("OTHER");
+    const TCHAR* Route = TEXT("UNKNOWN");
+    FString MontageName;
+    FVector BallPosition = FVector::ZeroVector, PlayerPosition = FVector::ZeroVector;
+    FVector BallVelocity = FVector::ZeroVector, PlayerVelocity = FVector::ZeroVector;
+    FVector Forward = FVector::ZeroVector;
+    float Left = -1.f, Right = -1.f, Reach = -1.f, SelectedSpeed = -1.f;
+    float Center = -1.f, Height = -1.f;
+    bool bFoot = true;
+};
 
 // Dedicated game-thread tick: only the passive contact sweep and its samples.
 USTRUCT()
@@ -45,6 +86,15 @@ public:
 
     virtual void Tick(float DeltaTime) override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+    // Observer only: one pre-impact turn window, tied to owner and turn id.
+    void BeginTurnBallTrace34221(AActor* Owner, uint32 Id, const TCHAR* Intent,
+        float StartTime, float ExpectedHit, const TArray<FSoccerBallTrajectorySample>& Baseline);
+    void EndTurnBallTrace34221(const AActor* Owner, uint32 Id, const TCHAR* Reason);
+
+    FHumanKickSnapshot34222 CaptureHumanKick34222() const;
+    void RecordHumanKick34222(const FHumanKickSnapshot34222& Snapshot,
+        float RequestedSpeed, bool bLaunchCalled, const TCHAR* Method);
 
     bool IsKickDiag1Enabled() const { return bLogKickDiag1; }
     void LogKickMissDiag1(const ASoccerAICharacter* Kicker, ESoccerKickIntentDiag1 Intent,
@@ -232,6 +282,41 @@ private:
     uint64 KickDiag24LaunchFrame = 0;
     uint64 KickDiag24LastPrimaryFrame = MAX_uint64, KickDiag24LastPostFrame = MAX_uint64;
     void TickPassiveContactPostPhysics24(float DeltaTime);
+
+    struct FTurnBallTrace34221
+    {
+        bool bActive = false;
+        TWeakObjectPtr<AActor> Owner;
+        uint32 Id = 0;
+        float Start = 0.f, Hit = 0.f, LastTime = 0.f, RefreshTime = 0.f;
+        uint64 LastFrame = MAX_uint64;
+        FVector LastPosition = FVector::ZeroVector, LastVelocity = FVector::ZeroVector;
+        int32 LastRevision = 0, Samples = 0, BodyHits = 0, EngineHits = 0, Revisions = 0;
+        TArray<FSoccerBallTrajectorySample> Baseline, Refreshed;
+    };
+    FTurnBallTrace34221 TurnBallTrace34221;
+    // Last actual DribbleTouch, retained even before the trace is armed.
+    float LastDribbleTime34221 = -1000.f, LastDribbleInput34221 = 0.f;
+    float LastDribbleScale34221 = 0.f, LastDribbleActual34221 = 0.f;
+    int32 LastDribbleRevision34221 = 0;
+    void SampleTurnBallTrace34221(const TCHAR* Phase, bool bRefresh);
+    void TraceTurnBallEvent34221(const TCHAR* Kind, const AActor* Other,
+        const FVector& Before, const FVector& After);
+
+    // Human foot-kick observer (including immediate/locomotion kicks).
+    UPROPERTY(EditAnywhere, Category = "Ball|Debug|HumanKick34222")
+        bool bLogHumanKickDiag34222 = true;
+    struct FHumanKickSample34222
+    {
+        TWeakObjectPtr<AThirdPersonCppCharacter> Kicker;
+        FVector BallStart = FVector::ZeroVector, PlayerStart = FVector::ZeroVector;
+        float Start = 0.f;
+        uint32 Id = 0, Next = 0, Self = 0, Other = 0;
+        int32 Revision = 0;
+    };
+    uint32 HumanKickSerial34222 = 0;
+    TArray<FHumanKickSample34222> HumanKickSamples34222;
+    void UpdateHumanKickSamples34222(bool bClosing = false);
 
     // Observer only: one independent window per launched bot kick.
     UPROPERTY(EditAnywhere, Category = "Ball|Debug|KickDiag1")
@@ -484,7 +569,8 @@ private:
         float MinTravelTime, float MaxTravelTime, bool bAirTarget, FVector& OutLaunchVelocity,
         float& OutTravelTime, float& OutBaseHorizontalSpeed, bool& bOutShortGround) const;
     bool BuildPredictedTrajectoryInternal(float MaxPredictionTime, float SampleInterval,
-        TArray<FSoccerBallTrajectorySample>& OutSamples, const FVector* HypotheticalLaunchVelocity) const;
+        TArray<FSoccerBallTrajectorySample>& OutSamples, const FVector* HypotheticalLaunchVelocity,
+        bool bUseLiveCache = true) const;
 
     bool CalculateDampingAwareLaunchVelocity(
         const FVector& StartLocation,
@@ -586,6 +672,10 @@ private:
         meta = (ClampMin = "100.0", UIMin = "100.0", UIMax = "10000.0")
     )
     float PredictionGroundProbeDistance = 5000.0f;
+
+    // Prediction only: steady ground support is not a succession of rebounds.
+    UPROPERTY(EditAnywhere, Category = "Ball|Prediction|Bounce")
+    bool bUsePredictionRollingContact34222 = true;
 
     /* Retencion vertical de un rebote contra suelo. */
     UPROPERTY(

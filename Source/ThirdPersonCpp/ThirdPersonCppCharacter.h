@@ -1050,6 +1050,8 @@ private:
         bool bLogHumanTurnPlanner3422 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Planner 3422", meta=(ClampMin="0.0", ClampMax="20.0"))
         float HumanTurnPlannerFootExtra3422 = 10.f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Planner 3422")
+        bool bLogHumanTurnBallTrace34221 = true;
     SoccerTurnPlanner3422::FSnapshot HumanTurnPlan3422;
     void CaptureHumanTurnPlan3422(UAnimMontage* Montage, bool bStrong, float Marker,
         float Rate, float ImpactDelay, const FVector& Direction);

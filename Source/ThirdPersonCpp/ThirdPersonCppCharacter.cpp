@@ -4280,13 +4280,18 @@ bool AThirdPersonCppCharacter::ReleaseHeldThrowInBallToAirTarget(
 	BallToRelease->StopBallKeepingPhysics();
 	bHumanThrowInHoldingBall = false;
 
-	BallToRelease->KickToAirTarget(
-		TargetLocation,
-		HorizontalSpeed,
-		MinTravelTime,
-		MaxTravelTime,
-		false // Hand release, not a foot kick
-	);
+	{
+		const FSoccerHumanKickScope34222 HumanKickScope34222(this, BallToRelease,
+			TEXT("HAND"),
+			TEXT("HAND_RELEASE"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+		BallToRelease->KickToAirTarget(
+			TargetLocation,
+			HorizontalSpeed,
+			MinTravelTime,
+			MaxTravelTime,
+			false // Hand release, not a foot kick
+		);
+	}
 
 	HideAutoPassTargetMarker();
 	HideReleaseTargetMarker();
@@ -4573,11 +4578,16 @@ void AThirdPersonCppCharacter::RedirectAutoPassBallTowardTargetIfNeeded(float Di
 	);
 
 	ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Dribble, ControlledBall->GetActorLocation());
-	ControlledBall->DribbleTouch(
-		DirectionToTarget,
-		DesiredRedirectSpeed,
-		0.0f
-	);
+	{
+		const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
+			TEXT("AUTO"),
+			TEXT("AUTO_REDIRECT"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+		ControlledBall->DribbleTouch(
+			DirectionToTarget,
+			DesiredRedirectSpeed,
+			0.0f
+		);
+	}
 
 	LastAutoPassRedirectTime = CurrentTime;
 
@@ -4662,11 +4672,16 @@ void AThirdPersonCppCharacter::StartControlledReceptionCarry(
 	// Reception always starts from the ball's real rigid-body location. The
 	// controlled touch changes only its physical velocity; no location is set.
 	ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Dribble, ControlledBall->GetActorLocation());
-	ControlledBall->DribbleTouch(
-		Forward,
-		FMath::Max(0.0f, SoftTouchSpeed),
-		0.0f
-	);
+	{
+		const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
+			TEXT("DRIB"),
+			TEXT("RECEPTION"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+		ControlledBall->DribbleTouch(
+			Forward,
+			FMath::Max(0.0f, SoftTouchSpeed),
+			0.0f
+		);
+	}
 	LogHumanPossessionDebugEvent(
 		TEXT("TOUCH_APPLIED"),
 		ReceptionReason,
@@ -5355,11 +5370,16 @@ void AThirdPersonCppCharacter::UpdatePhysicalDribbleControl()
 
 		LastPhysicalDribbleCommandedSpeed6E = TouchSpeedToUse;
 		ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Dribble, ControlledBall->GetActorLocation());
-		ControlledBall->DribbleTouch(
-			CurrentDribbleDirection,
-			TouchSpeedToUse,
-			DribbleTouchUpwardSpeed
-		);
+		{
+			const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
+				TEXT("DRIB"),
+				bSkipRedundantTurnMontage ? TEXT("DRIB_PREPARED") : TEXT("DRIB_DIRECT"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+			ControlledBall->DribbleTouch(
+				CurrentDribbleDirection,
+				TouchSpeedToUse,
+				DribbleTouchUpwardSpeed
+			);
+		}
 		LogHumanPossessionDebugEvent(
 			TEXT("TOUCH_APPLIED"),
 			bSkipRedundantTurnMontage
@@ -5490,13 +5510,25 @@ void AThirdPersonCppCharacter::CaptureHumanTurnPlan3422(UAnimMontage* Montage,
         FMath::Max(1.f, HumanKickMontageMaximumPhysicalPlayRate)) : 1.f;
     Input.ContactDistance = ControlledBall->GetBallRadiusCm() + FMath::Clamp(HumanTurnPlannerFootExtra3422,0.f,20.f);
     Input.bStrong = bStrong;
-    SoccerTurnPlanner3422::Capture(HumanTurnPlan3422, this, GetMesh(), Montage, Marker,
+    const bool bCaptured34221 = SoccerTurnPlanner3422::Capture(HumanTurnPlan3422, this, GetMesh(), Montage, Marker,
         ControlledBall, HumanTurnId34, Input);
+    if (bCaptured34221 && bLogHumanTurnBallTrace34221)
+    {
+        const TCHAR* Intent34221 = TEXT("DRIB");
+        if (bStrong && bActiveStrongRunDribbleTurnShouldKickToTarget)
+            Intent34221 = ActiveStrongRunDribbleTurnKickMode == ESoccerPendingKickMode::KickAndFollow
+                ? TEXT("AUTO") : ((bActiveStrongRunDribbleTurnUsesChargedTrajectory ||
+                    IsPlayerProfileShotTarget(ActiveStrongRunDribbleTurnKickTarget)) ? TEXT("SHOT") : TEXT("KICK"));
+        ControlledBall->BeginTurnBallTrace34221(this, HumanTurnId34, Intent34221,
+            HumanTurnStartTime34, HumanTurnExpectedHit341, HumanTurnPlan3422.Samples);
+    }
 #endif
 }
 
 void AThirdPersonCppCharacter::ResetHumanTurnContact34()
 {
+    if (ASoccerBall* TraceBall34221 = HumanTurnBall34.Get())
+        TraceBall34221->EndTurnBallTrace34221(this, HumanTurnId34, TEXT("RESET"));
     HumanTurnPlan3422 = SoccerTurnPlanner3422::FSnapshot();
     bHumanTurnPhysicsActive341 = false;
     bHumanTurnContactSucceeded341 = false;
@@ -5564,6 +5596,8 @@ void AThirdPersonCppCharacter::CancelHumanTurnContact34(const TCHAR* Reason)
     if (bHandled) return;
     bHandled = true;
     bMissed = true;
+    if (ASoccerBall* TraceBall34221 = HumanTurnBall34.Get())
+        TraceBall34221->EndTurnBallTrace34221(this, HumanTurnId34, Reason);
     GetWorldTimerManager().ClearTimer(bHumanTurnStrong34 ? StrongRunDribbleTurnImpactTimerHandle : NormalRunDribbleTurnImpactTimerHandle);
     if (bLogHumanTurnContactNotify34)
         UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] CANCEL id=%u why=%s"), HumanTurnId34, Reason);
@@ -5622,6 +5656,8 @@ bool AThirdPersonCppCharacter::GuardHumanTurnImpact34(bool bStrong)
         return false;
     }
     GetWorldTimerManager().ClearTimer(bStrong ? StrongRunDribbleTurnImpactTimerHandle : NormalRunDribbleTurnImpactTimerHandle);
+    // Close before any contact validation/impulse: no kick is part of this prediction window.
+    ControlledBall->EndTurnBallTrace34221(this, HumanTurnId34, TEXT("IMPACT"));
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     if (bLogHumanTurnPlanner3422 && GetWorld())
         SoccerTurnPlanner3422::ReportImpact(HumanTurnPlan3422, this, ControlledBall, HumanTurnId34,
@@ -6188,20 +6224,30 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 		if (bActiveStrongRunDribbleTurnUsesChargedTrajectory)
 		{
 			ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Kick, ControlledBall->GetActorLocation());
-			ControlledBall->ChargedKickToTarget(
-				ExecutedKickTarget,
-				ExecutedKickHorizontalSpeed
-			);
+			{
+				const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
+					ActiveStrongRunDribbleTurnKickMode == ESoccerPendingKickMode::KickAndFollow ? TEXT("AUTO") : ((bActiveStrongRunDribbleTurnUsesChargedTrajectory || IsPlayerProfileShotTarget(ExecutedKickTarget)) ? TEXT("SHOT") : TEXT("PASS")),
+					TEXT("TURN_STRONG"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+				ControlledBall->ChargedKickToTarget(
+					ExecutedKickTarget,
+					ExecutedKickHorizontalSpeed
+				);
+			}
 		}
 		else
 		{
 			ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Kick, ControlledBall->GetActorLocation());
-			ControlledBall->KickToTarget(
-				ExecutedKickTarget,
-				ExecutedKickHorizontalSpeed,
-				TargetKickMinTravelTime,
-				TargetKickMaxTravelTime
-			);
+			{
+				const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
+					ActiveStrongRunDribbleTurnKickMode == ESoccerPendingKickMode::KickAndFollow ? TEXT("AUTO") : ((bActiveStrongRunDribbleTurnUsesChargedTrajectory || IsPlayerProfileShotTarget(ExecutedKickTarget)) ? TEXT("SHOT") : TEXT("PASS")),
+					TEXT("TURN_STRONG"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+				ControlledBall->KickToTarget(
+					ExecutedKickTarget,
+					ExecutedKickHorizontalSpeed,
+					TargetKickMinTravelTime,
+					TargetKickMaxTravelTime
+				);
+			}
 		}
         MarkHumanTurnSucceeded341();
         LogHumanTurnResult34(TEXT("AUTO_OK"));
@@ -6255,12 +6301,17 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 	DesiredDribbleDirection = ExecutedTurnDirection;
 
 	ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Dribble, ControlledBall->GetActorLocation());
-	ControlledBall->DribbleTouch(
-		ExecutedTurnDirection,
-		ExecutedTurnTouchSpeed,
-		ActiveStrongRunDribbleTurnUpwardSpeed,
-		false
-	);
+	{
+		const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
+			TEXT("DRIB"),
+			TEXT("TURN_STRONG"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+		ControlledBall->DribbleTouch(
+			ExecutedTurnDirection,
+			ExecutedTurnTouchSpeed,
+			ActiveStrongRunDribbleTurnUpwardSpeed,
+			false
+		);
+	}
     MarkHumanTurnSucceeded341();
     LogHumanTurnResult34(TEXT("DRIB_OK"));
 	LogHumanPossessionDebugEvent(
@@ -6965,12 +7016,17 @@ void AThirdPersonCppCharacter::PerformNormalRunDribbleTurnImpact()
 	DesiredDribbleDirection = ExecutedTurnDirection;
 
 	ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Dribble, ControlledBall->GetActorLocation());
-	ControlledBall->DribbleTouch(
-		ExecutedTurnDirection,
-		ExecutedTurnTouchSpeed,
-		ActiveNormalRunDribbleTurnUpwardSpeed,
-		false
-	);
+	{
+		const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
+			TEXT("DRIB"),
+			TEXT("TURN_NORMAL"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+		ControlledBall->DribbleTouch(
+			ExecutedTurnDirection,
+			ExecutedTurnTouchSpeed,
+			ActiveNormalRunDribbleTurnUpwardSpeed,
+			false
+		);
+	}
     MarkHumanTurnSucceeded341();
     LogHumanTurnResult34(TEXT("DRIB_OK"));
 	LogHumanPossessionDebugEvent(
@@ -8827,10 +8883,15 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 				UE_LOG(LogTemp, Display, TEXT("[HumanShot6AO54] IMMEDIATE montage=None delay=0.000"));
 			}
 			ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Kick, ControlledBall->GetActorLocation());
-			ControlledBall->ChargedKickToTarget(
-				ExecutedTarget,
-				HorizontalSpeedToUse
-			);
+			{
+				const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
+					bHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bUseChargedTrajectory || IsPlayerProfileShotTarget(ExecutedTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
+					bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+				ControlledBall->ChargedKickToTarget(
+					ExecutedTarget,
+					HorizontalSpeedToUse
+				);
+			}
 			if (RondoReleasedKickDeadline10 >= 0.f)
 			{
 				RondoReleasedKickDeadline10 = -1.f;
@@ -8841,12 +8902,17 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 		else
 		{
 			ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Kick, ControlledBall->GetActorLocation());
-			ControlledBall->KickToTarget(
-				ExecutedTarget,
-				HorizontalSpeedToUse,
-				TargetKickMinTravelTime,
-				TargetKickMaxTravelTime
-			);
+			{
+				const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
+					bHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bUseChargedTrajectory || IsPlayerProfileShotTarget(ExecutedTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
+					bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+				ControlledBall->KickToTarget(
+					ExecutedTarget,
+					HorizontalSpeedToUse,
+					TargetKickMinTravelTime,
+					TargetKickMaxTravelTime
+				);
+			}
 		}
         if (ASoccerTrainingMovementGameMode6B* GroundPassTraining = Cast<ASoccerTrainingMovementGameMode6B>(GetWorld()->GetAuthGameMode()))
         {
@@ -9204,10 +9270,15 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 	if (bActiveKickUsesChargedTrajectory)
 	{
 		ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Kick, ControlledBall->GetActorLocation());
-		ControlledBall->ChargedKickToTarget(
-			ExecutedKickTarget,
-			ExecutedKickHorizontalSpeed
-		);
+		{
+			const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
+				bActiveKickWasHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bActiveKickUsesChargedTrajectory || IsPlayerProfileShotTarget(ExecutedKickTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
+				TEXT("KICK_MONTAGE"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+			ControlledBall->ChargedKickToTarget(
+				ExecutedKickTarget,
+				ExecutedKickHorizontalSpeed
+			);
+		}
 		if (RondoReleasedKickDeadline10 >= 0.f)
 		{
 			RondoReleasedKickDeadline10 = -1.f;
@@ -9218,12 +9289,17 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 	else
 	{
 		ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Kick, ControlledBall->GetActorLocation());
-		ControlledBall->KickToTarget(
-			ExecutedKickTarget,
-			ExecutedKickHorizontalSpeed,
-			TargetKickMinTravelTime,
-			TargetKickMaxTravelTime
-		);
+		{
+			const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
+				bActiveKickWasHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bActiveKickUsesChargedTrajectory || IsPlayerProfileShotTarget(ExecutedKickTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
+				TEXT("KICK_MONTAGE"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+			ControlledBall->KickToTarget(
+				ExecutedKickTarget,
+				ExecutedKickHorizontalSpeed,
+				TargetKickMinTravelTime,
+				TargetKickMaxTravelTime
+			);
+		}
 	}
     if (ASoccerTrainingMovementGameMode6B* GroundPassTraining = Cast<ASoccerTrainingMovementGameMode6B>(GetWorld()->GetAuthGameMode()))
     {

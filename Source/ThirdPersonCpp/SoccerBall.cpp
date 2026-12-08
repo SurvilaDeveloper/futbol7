@@ -1,6 +1,10 @@
 //SoccerBall.cpp
 
 #include "SoccerBall.h"
+#include "SoccerPredictionRolling34222.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "SoccerPassShared.h"
 #include "Rondo/SoccerRondoGameMode.h"
 
@@ -32,6 +36,7 @@ namespace
         FScopedBallLaunchDiag1(ASoccerBall& InBall, float InRequested, const TCHAR* InMethod)
             : Ball(InBall), Requested(InRequested), Method(InMethod)
         {
+            HumanSnapshot = Ball.CaptureHumanKick34222();
             // The explicit launch owner is also needed when logging is off.
             if (const auto* Scope = FSoccerKickDiagScope1::Get())
             {
@@ -50,6 +55,7 @@ namespace
                 Ball.BeginKickDiag2RelativeSweep(Kicker.Get(), Intent);
             Ball.RecordKickDiag1(Kicker.Get(), Intent, Requested,
                 PlayerLocation, PlayerVelocity, bLaunchCalled, Method);
+            Ball.RecordHumanKick34222(HumanSnapshot, Requested, bLaunchCalled, Method);
         }
         void MarkLaunch() { bLaunchCalled = true; }
     private:
@@ -60,6 +66,7 @@ namespace
         ESoccerKickIntentDiag1 Intent = ESoccerKickIntentDiag1::Other;
         FVector PlayerLocation = FVector::ZeroVector, PlayerVelocity = FVector::ZeroVector;
         bool bLaunchCalled = false;
+        FHumanKickSnapshot34222 HumanSnapshot;
     };
 
     void ClearAccumulatedPhysicsForcesUE427(
@@ -987,6 +994,13 @@ void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
     NotifyKickContactDiag1(BestCharacter, true);
     KickDiag2Kicker.Reset();
     bKickDiag24FirstSamplePending = false;
+    if (TurnBallTrace34221.bActive)
+    {
+        ++TurnBallTrace34221.BodyHits;
+        TraceTurnBallEvent34221(TEXT("BODY"), BestCharacter, IncomingBallVelocity, OutgoingBallVelocity);
+        UE_LOG(LogTemp, Display, TEXT("[TurnBall34221] BODY_POS id=%u jump=%.1f"),
+            TurnBallTrace34221.Id, FVector::Dist(SweepEnd, ContactBallLocation));
+    }
     LastPassiveCharacterBodyContact = BestCharacter;
     LastPassiveCharacterBodyContactWorldTime = CurrentWorldTime;
     PreviousPassiveCharacterBodyBallLocation = ContactBallLocation;
@@ -1098,6 +1112,11 @@ void ASoccerBall::MarkTrajectoryChanged()
     CachedTrajectoryRevision = 0;
     bCachedTrajectoryValid = false;
     CachedTrajectorySamples.Reset();
+    if (TurnBallTrace34221.bActive)
+    {
+        ++TurnBallTrace34221.Revisions;
+        TraceTurnBallEvent34221(TEXT("REV"), nullptr, TurnBallTrace34221.LastVelocity, GetBallPhysicsVelocity());
+    }
 }
 
 bool ASoccerBall::BuildPredictedGroundTrajectory(
@@ -1142,7 +1161,8 @@ bool ASoccerBall::BuildPredictedTrajectory(
 
 bool ASoccerBall::BuildPredictedTrajectoryInternal(
     float MaxPredictionTime, float SampleInterval,
-    TArray<FSoccerBallTrajectorySample>& OutSamples, const FVector* HypotheticalLaunchVelocity) const
+    TArray<FSoccerBallTrajectorySample>& OutSamples, const FVector* HypotheticalLaunchVelocity,
+    bool bUseLiveCache) const
 {
     OutSamples.Reset();
     const bool bPreview = HypotheticalLaunchVelocity != nullptr;
@@ -1197,7 +1217,7 @@ bool ASoccerBall::BuildPredictedTrajectoryInternal(
         FMath::Clamp(SampleInterval, 0.02f, 0.50f);
 
     const bool bCanReuseCachedTrajectory =
-        !bPreview && CachedTrajectoryFrame == GFrameCounter &&
+        bUseLiveCache && !bPreview && CachedTrajectoryFrame == GFrameCounter &&
         CachedTrajectoryRevision == TrajectoryRevision &&
         FMath::IsNearlyEqual(
             CachedTrajectoryMaxTime,
@@ -1521,11 +1541,9 @@ bool ASoccerBall::BuildPredictedTrajectoryInternal(
 
                                 SimulatedVelocity =
                                     TangentialVelocity *
-                                    FMath::Clamp(
-                                        PredictionGroundTangentialVelocityRetention,
-                                        0.0f,
-                                        1.0f
-                                    ) +
+                                    SoccerPredictionRolling34222::TangentialRetention(
+                                        bUsePredictionRollingContact34222, bProducedBounce,
+                                        PredictionGroundTangentialVelocityRetention) +
                                     NewNormalVelocity;
                             }
                             else
@@ -1592,18 +1610,13 @@ bool ASoccerBall::BuildPredictedTrajectoryInternal(
                     {
                         const float DownwardSpeed = -SimulatedVelocity.Z;
 
-                        SimulatedVelocity.X *=
-                            FMath::Clamp(
-                                PredictionGroundTangentialVelocityRetention,
-                                0.0f,
-                                1.0f
-                            );
-                        SimulatedVelocity.Y *=
-                            FMath::Clamp(
-                                PredictionGroundTangentialVelocityRetention,
-                                0.0f,
-                                1.0f
-                            );
+                        const bool bGroundBounce34222 = SoccerPredictionRolling34222::IsBounce(
+                            DownwardSpeed, PredictionMinimumVerticalBounceSpeed);
+                        const float TangentialRetention34222 = SoccerPredictionRolling34222::TangentialRetention(
+                            bUsePredictionRollingContact34222, bGroundBounce34222,
+                            PredictionGroundTangentialVelocityRetention);
+                        SimulatedVelocity.X *= TangentialRetention34222;
+                        SimulatedVelocity.Y *= TangentialRetention34222;
 
                         if (
                             DownwardSpeed >=
@@ -1687,7 +1700,7 @@ bool ASoccerBall::BuildPredictedTrajectoryInternal(
         NextSampleTime += SafeSampleInterval;
     }
 
-    if (bPreview)
+    if (bPreview || !bUseLiveCache)
     {
         return OutSamples.Num() > 0;
     }
@@ -1719,6 +1732,8 @@ void ASoccerBall::TickPassiveContactPostPhysics24(float DeltaTime)
 
     // Both the contact counters and 0.2-s sample now see resolved physics.
     UpdateKickSamplesDiag1();
+    UpdateHumanKickSamples34222();
+    SampleTurnBallTrace34221(TEXT("POST"), true);
 }
 
 void ASoccerBall::Tick(float DeltaTime)
@@ -1726,7 +1741,10 @@ void ASoccerBall::Tick(float DeltaTime)
     Super::Tick(DeltaTime);
     KickDiag24LastPrimaryFrame = GFrameCounter;
     if (!bKickDiag24PostPhysicsActive)
+    {
         UpdateKickSamplesDiag1();
+        UpdateHumanKickSamples34222();
+    }
 
     if (BallMesh == nullptr)
     {
@@ -1737,6 +1755,7 @@ void ASoccerBall::Tick(float DeltaTime)
     if (!BallMesh->IsSimulatingPhysics())
     {
         ResetPassiveCharacterBodyContactTracking(false);
+        if (!bKickDiag24PostPhysicsActive) SampleTurnBallTrace34221(TEXT("PRIMARY"), true);
         return;
     }
 
@@ -1885,7 +1904,10 @@ void ASoccerBall::Tick(float DeltaTime)
             );
 
         BallMesh->WakeAllRigidBodies();
+        if (TurnBallTrace34221.bActive)
+            TraceTurnBallEvent34221(TEXT("STOP"), nullptr, LinearVelocity, FVector::ZeroVector);
     }
+    if (!bKickDiag24PostPhysicsActive) SampleTurnBallTrace34221(TEXT("PRIMARY"), true);
 }
 
 bool ASoccerBall::
@@ -2398,11 +2420,19 @@ void ASoccerBall::OnBallHit(
         HitNormalSpeed >=
             TrajectoryRevisionMinimumHitNormalSpeed;
 
-    if (bLogKickDiag1 && bMeaningfulTrajectoryChange)
+    if (TurnBallTrace34221.bActive && (bMeaningfulTrajectoryChange || Cast<ASoccerCharacterBase>(OtherActor)))
+    {
+        ++TurnBallTrace34221.EngineHits;
+        // OnBallHit is a resolved event: pre-contact velocity is not provided by UE.
+        TraceTurnBallEvent34221(TEXT("ENGINE"), OtherActor, TurnBallTrace34221.LastVelocity, CurrentVelocity);
+        UE_LOG(LogTemp, Display, TEXT("[TurnBall34221] HIT id=%u impulse=%.1f nz=%.2f"),
+            TurnBallTrace34221.Id, NormalImpulse.Size(), SafeImpactNormal.Z);
+    }
+    if (bMeaningfulTrajectoryChange)
     {
         if (auto* Character = Cast<ASoccerCharacterBase>(OtherActor))
             NotifyKickContactDiag1(Character, true, true);
-        else if (SafeImpactNormal.Z < 0.55f || IsGoalNetComponent(OtherComp))
+        else if (bLogKickDiag1 && (SafeImpactNormal.Z < 0.55f || IsGoalNetComponent(OtherComp)))
             for (auto& Sample : KickSamplesDiag1) ++Sample.Obstacle;
     }
     if (bMeaningfulTrajectoryChange)
@@ -2768,6 +2798,9 @@ void ASoccerBall::SetPossessed(bool bNewPossessed)
     if (bNewPossessed && bLogKickDiag1)
         for (auto& Sample : KickSamplesDiag1) ++Sample.Hold;
     bPredictionPossessed = bNewPossessed;
+    if (TurnBallTrace34221.bActive)
+        TraceTurnBallEvent34221(bNewPossessed ? TEXT("HOLD") : TEXT("FREE"), nullptr,
+            GetBallPhysicsVelocity(), GetBallPhysicsVelocity());
 
     if (bNewPossessed)
     {
@@ -3590,6 +3623,14 @@ void ASoccerBall::DribbleTouch(
 
     KickDiagLaunch.MarkLaunch();
     MarkTrajectoryChanged();
+    LastDribbleTime34221 = GetWorld() ? GetWorld()->GetTimeSeconds() : -1000.f;
+    LastDribbleInput34221 = TouchSpeed;
+    LastDribbleScale34221 = FMath::Max(0.f, SessionDribbleHorizontalScale >= 0.f
+        ? SessionDribbleHorizontalScale : HorizontalLaunchSpeedScale);
+    LastDribbleActual34221 = GetBallPhysicsVelocity().Size2D();
+    LastDribbleRevision34221 = GetTrajectoryRevision();
+    if (TurnBallTrace34221.bActive)
+        TraceTurnBallEvent34221(TEXT("DRIB_TOUCH"), nullptr, TurnBallTrace34221.LastVelocity, GetBallPhysicsVelocity());
     if (const auto* Rondo = ASoccerRondoGameMode::Find(this))
     {
         if (Rondo->IsOurBall(this))
@@ -3712,6 +3753,12 @@ void ASoccerBall::RecordKickDiag1(ASoccerAICharacter* Kicker,
 
 void ASoccerBall::NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool bPhysical, bool bEngineHit)
 {
+    if (bLogHumanKickDiag34222 && bPhysical && IsValid(Character))
+        for (auto& Sample : HumanKickSamples34222)
+        {
+            if (Sample.Kicker.Get() == Character) ++Sample.Self;
+            else ++Sample.Other;
+        }
     if (!bLogKickDiag1 || !IsValid(Character)) return;
     for (auto& Sample : KickSamplesDiag1)
     {
@@ -3963,11 +4010,297 @@ void ASoccerBall::UpdateKickSamplesDiag1(bool bClosing)
 
 void ASoccerBall::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    TurnBallTrace34221 = FTurnBallTrace34221();
     if (PostPhysicsContactTick24.IsTickFunctionRegistered())
         PostPhysicsContactTick24.UnRegisterTickFunction();
     PostPhysicsContactTick24.RemovePrerequisite(this, PrimaryActorTick);
     PostPhysicsContactTick24.Target = nullptr;
     bKickDiag24PostPhysicsActive = false;
     UpdateKickSamplesDiag1(true);
+    UpdateHumanKickSamples34222(true);
     Super::EndPlay(EndPlayReason);
+}
+
+// HumanTurn34.2.2.1: observational comparison of the shared ball predictor
+// against the resolved live trajectory. Never writes ball/character movement.
+namespace
+{
+    bool SampleTurnTrajectory34221(const TArray<FSoccerBallTrajectorySample>& Path,
+        float Time, FVector& Position, FVector& Speed, bool& bObstacle, bool& bBounce)
+    {
+        if (Path.Num() == 0 || !FMath::IsFinite(Time) || Time < -.0001f ||
+            Time > Path.Last().TimeFromNow + .0001f) return false;
+        for (int32 I = 0; I < Path.Num(); ++I)
+        {
+            const auto& B = Path[I];
+            if (Time > B.TimeFromNow + .0001f) continue;
+            if (I == 0)
+            {
+                Position = B.Location;
+                Speed = B.Velocity;
+            }
+            else
+            {
+                const auto& A = Path[I-1];
+                const float Span = B.TimeFromNow - A.TimeFromNow;
+                if (Span <= KINDA_SMALL_NUMBER) return false;
+                const float Alpha = FMath::Clamp((Time-A.TimeFromNow)/Span,0.f,1.f);
+                Position = FMath::Lerp(A.Location,B.Location,Alpha);
+                Speed = FMath::Lerp(A.Velocity,B.Velocity,Alpha);
+            }
+            bObstacle = B.bHitObstacle;
+            bBounce = B.bAfterBounce;
+            return !Position.ContainsNaN() && !Speed.ContainsNaN();
+        }
+        return false;
+    }
+}
+
+void ASoccerBall::BeginTurnBallTrace34221(AActor* TraceOwner34221, uint32 Id, const TCHAR* Intent,
+    float StartTime, float ExpectedHit, const TArray<FSoccerBallTrajectorySample>& Baseline)
+{
+    if (!IsValid(TraceOwner34221) || !GetWorld() || !BallMesh || Baseline.Num() == 0) return;
+    if (TurnBallTrace34221.bActive)
+        EndTurnBallTrace34221(TurnBallTrace34221.Owner.Get(),TurnBallTrace34221.Id,TEXT("REPLACED"));
+    TurnBallTrace34221 = FTurnBallTrace34221();
+    auto& S = TurnBallTrace34221;
+    S.bActive = true;
+    S.Owner = TraceOwner34221;
+    S.Id = Id;
+    S.Start = StartTime;
+    S.Hit = ExpectedHit;
+    S.LastTime = S.RefreshTime = GetWorld()->GetTimeSeconds();
+    S.LastPosition = GetActorLocation();
+    S.LastVelocity = GetBallPhysicsVelocity();
+    S.LastRevision = GetTrajectoryRevision();
+    S.Baseline = Baseline;
+    S.Refreshed = Baseline;
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] ROLL id=%u fix=%d step=%.2f"),
+        Id,bUsePredictionRollingContact34222?1:0,PredictionSimulationStep*1000.f);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] START id=%u type=%s hit=%.1f post=%d"),
+        Id,Intent,ExpectedHit*1000.f,bKickDiag24PostPhysicsActive?1:0);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] SCALE id=%u launch=%.3f session=%.3f drib=%.3f"),Id,
+        HorizontalLaunchSpeedScale,SessionDribbleHorizontalScale,FMath::Max(0.f,
+            SessionDribbleHorizontalScale>=0.f?SessionDribbleHorizontalScale:HorizontalLaunchSpeedScale));
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] DAMP id=%u real=%.2f ground=%.2f air=%.2f"),
+        Id,BallMesh->GetLinearDamping(),GroundLinearDamping,AirLinearDamping);
+    if (LastDribbleTime34221 >= 0.f && LastDribbleTime34221 <= S.LastTime)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] LAST id=%u age=%.1f req=%.1f scale=%.3f actual=%.1f"),
+            Id,(S.LastTime-LastDribbleTime34221)*1000.f,LastDribbleInput34221,
+            LastDribbleScale34221,LastDribbleActual34221);
+        UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] LAST_REV id=%u touch=%d now=%d"),
+            Id,LastDribbleRevision34221,S.LastRevision);
+    }
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] V0 id=%u x=%.1f y=%.1f z=%.1f"),
+        Id,S.LastVelocity.X,S.LastVelocity.Y,S.LastVelocity.Z);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] P0 id=%u x=%.1f y=%.1f z=%.1f"),
+        Id,S.LastPosition.X,S.LastPosition.Y,S.LastPosition.Z);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] PV0 id=%u x=%.1f y=%.1f z=%.1f"),Id,
+        Baseline[0].Velocity.X,Baseline[0].Velocity.Y,Baseline[0].Velocity.Z);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] PP0 id=%u x=%.1f y=%.1f z=%.1f"),Id,
+        Baseline[0].Location.X,Baseline[0].Location.Y,Baseline[0].Location.Z);
+}
+
+void ASoccerBall::TraceTurnBallEvent34221(const TCHAR* Kind, const AActor* Other,
+    const FVector& Before, const FVector& After)
+{
+    const auto& S = TurnBallTrace34221;
+    if (!S.bActive || !GetWorld()) return;
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] EVENT id=%u %s ms=%.1f self=%d rev=%d"),
+        S.Id,Kind,(GetWorld()->GetTimeSeconds()-S.Start)*1000.f,
+        Other && Other==S.Owner.Get()?1:0,GetTrajectoryRevision());
+    if (Other)
+        UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] ACTOR id=%u %s"),S.Id,*GetNameSafe(Other));
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] CHANGE id=%u v0=%.1f v1=%.1f dv=%.1f"),
+        S.Id,Before.Size2D(),After.Size2D(),(After-Before).Size());
+}
+
+void ASoccerBall::SampleTurnBallTrace34221(const TCHAR* Phase, bool bRefresh)
+{
+    auto& S = TurnBallTrace34221;
+    if (!S.bActive || !BallMesh || !GetWorld()) return;
+    const float Now = GetWorld()->GetTimeSeconds();
+    const float Elapsed = Now-S.Start;
+    if (bRefresh && (!S.Owner.IsValid() || Elapsed>1.5f || Elapsed<0.f))
+    {
+        UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] END id=%u why=EXPIRED n=%d"),S.Id,S.Samples);
+        S = FTurnBallTrace34221();
+        return;
+    }
+    const float Dt = Now-S.LastTime;
+    // One sample per resolved tick. START may share the same game timestamp
+    // with the first POST; record the displacement, but do not divide by zero.
+    if (bRefresh && S.LastFrame == GFrameCounter) return;
+    if (bRefresh) S.LastFrame = GFrameCounter;
+    const FVector Position = GetActorLocation();
+    const FVector Velocity = GetBallPhysicsVelocity();
+    FVector PredPosition, PredVelocity;
+    bool bObstacle=false, bBounce=false;
+    const bool bPred = SampleTurnTrajectory34221(S.Baseline,Elapsed,PredPosition,PredVelocity,bObstacle,bBounce);
+    const float Error = bPred ? FVector::Dist(Position,PredPosition) : -1.f;
+    FVector RefreshPosition, RefreshVelocity;
+    bool bRefreshObstacle=false, bRefreshBounce=false;
+    const bool bRef = SampleTurnTrajectory34221(S.Refreshed,Now-S.RefreshTime,
+        RefreshPosition,RefreshVelocity,bRefreshObstacle,bRefreshBounce);
+    const float RefError = bRef ? FVector::Dist(Position,RefreshPosition) : -1.f;
+    const FVector Displacement = Position-S.LastPosition;
+    const float Effective = Dt>KINDA_SMALL_NUMBER ? Displacement.Size2D()/Dt : -1.f;
+    const float MeanSpeed = (S.LastVelocity.Size2D()+Velocity.Size2D())*.5f;
+    const float Ratio = Effective>=0.f && MeanSpeed>1.f ? Effective/MeanSpeed : -1.f;
+    ++S.Samples;
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] FRAME id=%u %s ms=%.1f dt=%.1f"),
+        S.Id,Phase,Elapsed*1000.f,Dt*1000.f);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] CLOCK id=%u f=%llu worlddt=%.1f"),
+        S.Id,static_cast<unsigned long long>(GFrameCounter),GetWorld()->GetDeltaSeconds()*1000.f);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] V id=%u x=%.1f y=%.1f z=%.1f"),S.Id,Velocity.X,Velocity.Y,Velocity.Z);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] MOVE id=%u d=%.1f eff=%.1f ratio=%.2f"),
+        S.Id,Displacement.Size2D(),Effective,Ratio);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] P id=%u x=%.1f y=%.1f z=%.1f"),S.Id,Position.X,Position.Y,Position.Z);
+    if (bPred)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] PV id=%u x=%.1f y=%.1f z=%.1f"),S.Id,PredVelocity.X,PredVelocity.Y,PredVelocity.Z);
+        UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] PP id=%u x=%.1f y=%.1f z=%.1f"),S.Id,PredPosition.X,PredPosition.Y,PredPosition.Z);
+    }
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] ERR id=%u base=%.1f ref=%.1f dv=%.1f"),
+        S.Id,Error,RefError,bPred?(Velocity-PredVelocity).Size():-1.f);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] STATE id=%u damp=%.2f sim=%d rev=%d delta=%d"),
+        S.Id,BallMesh->GetLinearDamping(),BallMesh->IsSimulatingPhysics()?1:0,
+        GetTrajectoryRevision(),GetTrajectoryRevision()!=S.LastRevision?1:0);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] FLAGS id=%u obs=%d bounce=%d ground=%d"),
+        S.Id,bObstacle?1:0,bBounce?1:0,bCachedBallIsNearGround?1:0);
+    S.LastTime=Now; S.LastPosition=Position; S.LastVelocity=Velocity; S.LastRevision=GetTrajectoryRevision();
+    // Fresh prediction from the current resolved state, not fed back to gameplay.
+    // Include the nominal hit plus margin for discrete Notify delivery.
+    if (bRefresh && Dt > KINDA_SMALL_NUMBER)
+    {
+        TArray<FSoccerBallTrajectorySample> Fresh;
+        const float Horizon=FMath::Clamp(S.Hit-Elapsed+.15f,.15f,1.5f);
+        if (BuildPredictedTrajectoryInternal(Horizon,.02f,Fresh,nullptr,false))
+        {
+            S.Refreshed=MoveTemp(Fresh); S.RefreshTime=Now;
+            FVector UpdatedAtHit, UpdatedVelocity, OriginalAtHit, OriginalVelocity;
+            bool bObs=false,bBnc=false;
+            const float Remaining=S.Hit-Elapsed;
+            if (Remaining>=0.f && SampleTurnTrajectory34221(S.Refreshed,Remaining,UpdatedAtHit,UpdatedVelocity,bObs,bBnc) &&
+                SampleTurnTrajectory34221(S.Baseline,S.Hit,OriginalAtHit,OriginalVelocity,bObs,bBnc))
+                UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] REF id=%u remain=%.1f shift=%.1f"),
+                    S.Id,Remaining*1000.f,FVector::Dist(UpdatedAtHit,OriginalAtHit));
+        }
+    }
+}
+
+void ASoccerBall::EndTurnBallTrace34221(const AActor* TraceOwner34221, uint32 Id, const TCHAR* Reason)
+{
+    auto& S=TurnBallTrace34221;
+    if (!S.bActive || S.Id!=Id || S.Owner.Get()!=TraceOwner34221) return;
+    SampleTurnBallTrace34221(TEXT("END"),false);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] END id=%u why=%s n=%d"),Id,Reason,S.Samples);
+    UE_LOG(LogTemp,Display,TEXT("[TurnBall34221] TOTAL id=%u body=%d engine=%d rev=%d"),
+        Id,S.BodyHits,S.EngineHits,S.Revisions);
+    S=FTurnBallTrace34221();
+}
+
+
+// HumanKickDiag34222 -- explicit attribution and geometry BEFORE the launch.
+FHumanKickSnapshot34222 ASoccerBall::CaptureHumanKick34222() const
+{
+    FHumanKickSnapshot34222 S;
+    const auto* Context = FSoccerHumanKickScope34222::Get();
+    if (!bLogHumanKickDiag34222 || !Context || Context->Ball != this ||
+        !IsValid(Context->Kicker) || Context->Kicker->GetWorld() != GetWorld()) return S;
+    AThirdPersonCppCharacter* Human34222 = Context->Kicker;
+    S.Kicker = Human34222;
+    S.Intent = Context->Intent;
+    S.Route = Context->Route;
+    S.Reach = Context->Reach;
+    S.SelectedSpeed = Context->SelectedSpeed;
+    S.bFoot = FCString::Strcmp(S.Intent, TEXT("HAND")) != 0;
+    S.BallPosition = GetActorLocation();
+    S.BallVelocity = GetBallPhysicsVelocity();
+    S.PlayerPosition = Human34222->GetActorLocation();
+    S.PlayerVelocity = Human34222->GetVelocity();
+    S.Forward = Human34222->GetActorForwardVector();
+    S.Center = FVector::Dist2D(S.BallPosition, S.PlayerPosition);
+    if (const UCapsuleComponent* HumanCapsule34222 = Human34222->GetCapsuleComponent())
+        S.Height = S.BallPosition.Z - (HumanCapsule34222->GetComponentLocation().Z - HumanCapsule34222->GetScaledCapsuleHalfHeight());
+    if (USkeletalMeshComponent* HumanMesh34222 = Human34222->GetMesh())
+    {
+        UAnimInstance* HumanAnim34222 = HumanMesh34222->GetAnimInstance();
+        S.MontageName = GetNameSafe(HumanAnim34222 ? HumanAnim34222->GetCurrentActiveMontage() : nullptr);
+        auto DistanceToFoot = [&](const TCHAR* Foot, const TCHAR* Toe, const TCHAR* FootAlt, const TCHAR* ToeAlt)
+        {
+            FName FootName(Foot), ToeName(Toe);
+            if (HumanMesh34222->GetBoneIndex(FootName) == INDEX_NONE) FootName = FName(FootAlt);
+            if (HumanMesh34222->GetBoneIndex(ToeName) == INDEX_NONE) ToeName = FName(ToeAlt);
+            if (HumanMesh34222->GetBoneIndex(FootName) == INDEX_NONE || HumanMesh34222->GetBoneIndex(ToeName) == INDEX_NONE) return -1.f;
+            return FVector::Dist(S.BallPosition, ClosestPointOnSegment(S.BallPosition,
+                HumanMesh34222->GetBoneLocation(FootName), HumanMesh34222->GetBoneLocation(ToeName)));
+        };
+        if (S.bFoot)
+        {
+            S.Left = DistanceToFoot(TEXT("LeftFoot"), TEXT("LeftToeBase"), TEXT("foot_l"), TEXT("ball_l"));
+            S.Right = DistanceToFoot(TEXT("RightFoot"), TEXT("RightToeBase"), TEXT("foot_r"), TEXT("ball_r"));
+        }
+    }
+    return S;
+}
+
+void ASoccerBall::RecordHumanKick34222(const FHumanKickSnapshot34222& S,
+    float RequestedSpeed, bool bLaunchCalled, const TCHAR* Method)
+{
+    if (!bLogHumanKickDiag34222 || !GetWorld()) return;
+    if (bLaunchCalled)
+        for (auto& Pending : HumanKickSamples34222) ++Pending.Next;
+    if (!S.Kicker.IsValid()) return;
+    const uint32 Id = ++HumanKickSerial34222;
+    const bool bApplied = bLaunchCalled && BallMesh && BallMesh->IsSimulatingPhysics();
+    UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] %s id=%u type=%s via=%s"),
+        bApplied ? TEXT("KICK") : TEXT("MISS"), Id, S.Intent, S.Route);
+    UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] MONT id=%u %s"), Id, *S.MontageName);
+    UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] GEO id=%u d=%.1f h=%.1f max=%.1f"), Id,S.Center,S.Height,S.Reach);
+    UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] FOOT id=%u L=%.1f R=%.1f rad=%.1f"), Id,S.Left,S.Right,GetBallRadiusCm());
+    const FVector BallOut34222 = GetBallPhysicsVelocity();
+    const FVector Direction34222 = BallOut34222.GetSafeNormal2D();
+    const float Angle34222 = Direction34222.IsNearlyZero() ? -1.f : FMath::RadiansToDegrees(FMath::Acos(
+        FMath::Clamp(FVector::DotProduct(Direction34222,S.Forward.GetSafeNormal2D()),-1.f,1.f)));
+    UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] V0 id=%u p=%.1f in=%.1f b=%.1f z=%.1f"),
+        Id,S.PlayerVelocity.Size2D(),S.BallVelocity.Size2D(),BallOut34222.Size2D(),BallOut34222.Z);
+    UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] REQ id=%u v=%.1f mode=%.0f ang=%.1f"),
+        Id,RequestedSpeed,S.SelectedSpeed,Angle34222);
+    const float TravelAngle34222 = Direction34222.IsNearlyZero() || S.PlayerVelocity.Size2D() < 1.f
+        ? -1.f : FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(
+            FVector::DotProduct(Direction34222,S.PlayerVelocity.GetSafeNormal2D()),-1.f,1.f)));
+    UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] DIR id=%u moveAng=%.1f"), Id, TravelAngle34222);
+    UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] METHOD id=%u %s t=%.3f"), Id,Method,GetWorld()->GetTimeSeconds());
+    if (!bApplied) return;
+    FHumanKickSample34222 Sample;
+    Sample.Id=Id; Sample.Kicker=S.Kicker; Sample.Start=GetWorld()->GetTimeSeconds();
+    Sample.BallStart=GetActorLocation(); Sample.PlayerStart=S.PlayerPosition;
+    Sample.Revision=GetTrajectoryRevision();
+    HumanKickSamples34222.Add(Sample);
+}
+
+void ASoccerBall::UpdateHumanKickSamples34222(bool bClosing)
+{
+    if (!bLogHumanKickDiag34222 || !GetWorld()) { HumanKickSamples34222.Reset(); return; }
+    const float Now34222=GetWorld()->GetTimeSeconds();
+    for (int32 I=HumanKickSamples34222.Num()-1; I>=0; --I)
+    {
+        const auto& S=HumanKickSamples34222[I];
+        const float Age=Now34222-S.Start;
+        if (!bClosing && Age<.2f) continue;
+        const auto* Human34222=S.Kicker.Get();
+        const FVector BallV34222=GetBallPhysicsVelocity();
+        UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] V2 id=%u dt=%.3f p=%.1f b=%.1f z=%.1f"),
+            S.Id,Age,IsValid(Human34222)?Human34222->GetVelocity().Size2D():-1.f,BallV34222.Size2D(),BallV34222.Z);
+        UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] D2 id=%u p=%.1f b=%.1f ok=%d"),
+            S.Id,IsValid(Human34222)?FVector::Dist2D(Human34222->GetActorLocation(),S.PlayerStart):-1.f,
+            FVector::Dist2D(GetActorLocation(),S.BallStart),Age>=.2f&&IsValid(Human34222)?1:0);
+        UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] MOD id=%u next=%u rev=%d sim=%d"),
+            S.Id,S.Next,GetTrajectoryRevision()!=S.Revision?1:0,BallMesh&&BallMesh->IsSimulatingPhysics()?1:0);
+        UE_LOG(LogTemp, Display, TEXT("[HumanKick34222] CT id=%u self=%u other=%u post=%d"),
+            S.Id,S.Self,S.Other,bKickDiag24PostPhysicsActive?1:0);
+        HumanKickSamples34222.RemoveAtSwap(I,1,false);
+    }
 }
