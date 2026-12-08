@@ -120,9 +120,13 @@ public:
 
     // KickDiag2.2/2.3: read-only static and moving-capsule launch preview.
     // PredictiveOnly identifies a rejection introduced by the new guard.
-    bool WouldTargetKickCrossOwnBody22(const ASoccerAICharacter* Kicker,
+    bool WouldTargetKickCrossOwnBody22(const ASoccerCharacterBase* Kicker,
         const FVector& TargetLocation, float HorizontalSpeed,
         float MinTravelTime, float MaxTravelTime, bool* bOutPredictiveOnly = nullptr) const;
+    bool WouldDribbleTouchCrossOwnBody341(const ASoccerCharacterBase* Kicker,
+        const FVector& Direction, float TouchSpeed, float UpwardSpeed) const;
+    bool WouldChargedKickCrossOwnBody341(const ASoccerCharacterBase* Kicker,
+        const FVector& Target, float HorizontalSpeed) const;
     bool IsKickDiag23PredictiveGuardEnabled() const { return bUseKickDiag23PredictiveGuard; }
 
     void KickToTarget(
@@ -249,7 +253,7 @@ private:
         float StartGap = 0.f, RelativeHitMs = -1.f, RelativeApproach = 0.f;
         float MinRelativeGap = 0.f;
     };
-    FOwnBodyPreview23 EvaluateOwnBodyPath23(const ASoccerAICharacter* Kicker,
+    FOwnBodyPreview23 EvaluateOwnBodyPath23(const ASoccerCharacterBase* Kicker,
         const FVector& LaunchVelocity, const FVector& PlayerVelocity,
         bool bShortGround) const;
 

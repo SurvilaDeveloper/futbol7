@@ -3010,7 +3010,7 @@ bool ASoccerBall::BuildPredictedTargetKickTrajectory(
 }
 
 ASoccerBall::FOwnBodyPreview23 ASoccerBall::EvaluateOwnBodyPath23(
-    const ASoccerAICharacter* Kicker, const FVector& LaunchVelocity,
+    const ASoccerCharacterBase* Kicker, const FVector& LaunchVelocity,
     const FVector& PlayerVelocity, bool bShortGround) const
 {
     FOwnBodyPreview23 Result;
@@ -3172,7 +3172,7 @@ ASoccerBall::FOwnBodyPreview23 ASoccerBall::EvaluateOwnBodyPath23(
     return Result;
 }
 
-bool ASoccerBall::WouldTargetKickCrossOwnBody22(const ASoccerAICharacter* Kicker,
+bool ASoccerBall::WouldTargetKickCrossOwnBody22(const ASoccerCharacterBase* Kicker,
     const FVector& TargetLocation, float HorizontalSpeed,
     float MinTravelTime, float MaxTravelTime, bool* bOutPredictiveOnly) const
 {
@@ -3190,6 +3190,32 @@ bool ASoccerBall::WouldTargetKickCrossOwnBody22(const ASoccerAICharacter* Kicker
         Preview.bRelativeBlocked && !Preview.bStaticBlocked;
     if (bOutPredictiveOnly) *bOutPredictiveOnly = bPredictiveOnly;
     return Preview.bStaticBlocked || bPredictiveOnly;
+}
+
+// Use the exact horizontal scaling of the corresponding live launch. Read-only.
+bool ASoccerBall::WouldDribbleTouchCrossOwnBody341(const ASoccerCharacterBase* Kicker,
+    const FVector& Direction, float TouchSpeed, float UpwardSpeed) const
+{
+    if (!IsValid(Kicker) || !GetWorld()) return true;
+    FVector Launch = Direction.GetSafeNormal2D() * GetScaledHorizontalLaunchSpeed(TouchSpeed, 0.f, SessionDribbleHorizontalScale);
+    Launch.Z = UpwardSpeed;
+    const FOwnBodyPreview23 Preview = EvaluateOwnBodyPath23(Kicker, Launch, Kicker->GetVelocity(), false);
+    return !Preview.bValid || Preview.bStaticBlocked || (bUseKickDiag23PredictiveGuard && Preview.bRelativeBlocked);
+}
+
+bool ASoccerBall::WouldChargedKickCrossOwnBody341(const ASoccerCharacterBase* Kicker,
+    const FVector& Target, float HorizontalSpeed) const
+{
+    if (!IsValid(Kicker) || !GetWorld() || Target.ContainsNaN()) return true;
+    const FVector Delta = Target - GetActorLocation();
+    const float Distance = Delta.Size2D();
+    if (Distance < 10.f) return true;
+    const float Speed = GetScaledHorizontalLaunchSpeed(HorizontalSpeed, 100.f);
+    const float Time = Distance / Speed;
+    FVector Launch = Delta.GetSafeNormal2D() * Speed;
+    Launch.Z = -.5f * GetWorld()->GetGravityZ() * Time;
+    const FOwnBodyPreview23 Preview = EvaluateOwnBodyPath23(Kicker, Launch, Kicker->GetVelocity(), false);
+    return !Preview.bValid || Preview.bStaticBlocked || (bUseKickDiag23PredictiveGuard && Preview.bRelativeBlocked);
 }
 
 void ASoccerBall::KickToTarget(

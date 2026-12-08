@@ -10,6 +10,8 @@ class ASoccerBall;
 class USpringArmComponent;
 class UCameraComponent;
 class UAnimMontage;
+class UAnimInstance;
+class USkeletalMeshComponent;
 class AActor;
 class UStaticMeshComponent;
 
@@ -42,6 +44,10 @@ public:
 	void BindRondoBall(ASoccerBall* NewBall);
 
 	virtual void Tick(float DeltaTime) override;
+
+    // Same native branching point already installed in the bot turn montages.
+    void HandleHumanTurnContactNotify34(USkeletalMeshComponent* NotifyMesh,
+        UAnimMontage* NotifyMontage, int32 NotifyInstanceId);
 
 	void AddScore(int32 Amount);
 
@@ -1030,6 +1036,52 @@ private:
 
 	float ForcedDribbleTurnLocomotionEndTime = 0.0f;
 	
+    UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Human Notify 34")
+        bool bUseHumanTurnContactNotify34 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Human Notify 34")
+        bool bLogHumanTurnContactNotify34 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Geometry 3421")
+        bool bLogHumanTurnGeometry3421 = true;
+    bool bHumanTurnGeometryReported3421 = false;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Human Physics 341")
+        bool bUseHumanTurnPhysics341 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Human Physics 341", meta=(ClampMin="1.0", ClampMax="2.1"))
+        float HumanTurnMaxPlayRate341 = 1.6f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Human Physics 341", meta=(ClampMin="0.0", ClampMax="40.0"))
+        float HumanTurnFootRescueDistance341 = 30.f;
+    bool bHumanTurnPhysicsActive341 = false;
+    bool bHumanTurnContactSucceeded341 = false;
+    float HumanTurnExpectedHit341 = 0.f;
+    float HumanTurnHitElapsed341 = 0.f;
+    float ChooseHumanTurnRate341(const ASoccerBall* Ball, const FVector& Direction,
+        UAnimMontage* Montage, bool bStrong, float Authored) const;
+    bool IsHumanTurnContactAllowed341(const ASoccerBall* Ball, const FVector& Direction) const;
+    bool UpdateHumanTurnMovement341(bool bStrong);
+    void MarkHumanTurnSucceeded341();
+    float ResolveHumanTurnImpactDelay34(UAnimMontage* Montage, bool bStrong,
+        bool& bOutNotify, float& OutMarkerTime) const;
+    void ArmHumanTurnContact34(UAnimMontage* Montage, bool bStrong, bool bNotify,
+        float MarkerTime, float PlayRate);
+    void ResetHumanTurnContact34();
+    void AbortHumanTurnContact34();
+    void CancelHumanTurnContact34(const TCHAR* Reason);
+    bool IsHumanTurnInstanceLive34() const;
+    bool GuardHumanTurnImpact34(bool bStrong);
+    void LogHumanTurnResult34(const TCHAR* Result) const;
+    bool bHumanTurnNotifyMode34 = false;
+    bool bHumanTurnStrong34 = false;
+    bool bHumanTurnFromNotify34 = false;
+    bool bHumanTurnAborting34 = false;
+    int32 HumanTurnInstance34 = INDEX_NONE;
+    uint32 HumanTurnId34 = 0;
+    float HumanTurnMarker34 = -1.f;
+    float HumanTurnStartTime34 = 0.f;
+    TWeakObjectPtr<UAnimMontage> HumanTurnMontage34;
+    TWeakObjectPtr<UAnimInstance> HumanTurnAnim34;
+    TWeakObjectPtr<ASoccerBall> HumanTurnBall34;
+
 	UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Strong Run Animations")
 		UAnimMontage* StrongRunDribbleTurnLeft45To90Montage = nullptr;
 

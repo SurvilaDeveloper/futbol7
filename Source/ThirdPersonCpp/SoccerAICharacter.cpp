@@ -2,6 +2,7 @@
 
 #include "SoccerAICharacter.h"
 #include "AnimNotify_SoccerTurnContact34.h"
+#include "SoccerTurnPhysics341.h"
 #include "Rondo/SoccerRondoGameMode.h"
 
 #include "GameFramework/CharacterMovementComponent.h"
@@ -3066,16 +3067,9 @@ bool ASoccerAICharacter::IsBallWithinAIKickPhysicalContact(
 		SoccerBall->GetActorLocation()
 	);
 
-	return
-		HorizontalDistance <= FMath::Max(
-			1.0f,
-			AIPendingKickMaxPhysicalContactDistance
-		) &&
-		BallHeight >= AIPendingKickMinimumPhysicalContactHeight &&
-		BallHeight <= FMath::Max(
-			AIPendingKickMinimumPhysicalContactHeight,
-			AIPendingKickMaximumPhysicalContactHeight
-		);
+	return SoccerTurnPhysics341::WithinEnvelope(HorizontalDistance, BallHeight,
+        AIPendingKickMaxPhysicalContactDistance, AIPendingKickMinimumPhysicalContactHeight,
+        AIPendingKickMaximumPhysicalContactHeight);
 }
 
 float ASoccerAICharacter::BuildAIKickMontagePhysicalPlayRate(
@@ -3644,30 +3638,10 @@ UAnimMontage* ASoccerAICharacter::SelectTurnCandidate31(const FVector& Target, f
 float ASoccerAICharacter::ResolveTurnImpactDelay34(UAnimMontage* Montage,
     bool bStrong, bool& bOutNotify, float& OutMarkerTime) const
 {
-    bOutNotify = false;
-    OutMarkerTime = -1.f;
-    const float Legacy = bStrong ? AIStrongRunDribbleTurnImpactDelay : AINormalRunDribbleTurnImpactDelay;
-    if (!bUseTurnContactNotify34 || !IsValid(Montage) ||
-        !FMath::IsFinite(Montage->RateScale) || Montage->RateScale <= KINDA_SMALL_NUMBER)
-        return Legacy;
-    int32 MarkerCount = 0;
-    float MarkerTime = -1.f;
-    for (const FAnimNotifyEvent& Event : Montage->Notifies)
-    {
-        if (Cast<UAnimNotify_SoccerTurnContact34>(Event.Notify))
-        {
-            ++MarkerCount;
-            MarkerTime = Event.GetTriggerTime();
-        }
-    }
-    // A marker at zero can run before the montage instance is captured.
-    // Reject ambiguous, non-finite and end-of-montage markers as well.
-    if (MarkerCount != 1 || !FMath::IsFinite(MarkerTime) ||
-        MarkerTime < 0.020f || MarkerTime >= Montage->GetPlayLength() - 0.005f)
-        return Legacy;
-    OutMarkerTime = MarkerTime;
-    bOutNotify = true;
-    return MarkerTime / Montage->RateScale;
+    return UAnimNotify_SoccerTurnContact34::ResolveImpactDelay(
+        Montage, bUseTurnContactNotify34,
+        bStrong ? AIStrongRunDribbleTurnImpactDelay : AINormalRunDribbleTurnImpactDelay,
+        bOutNotify, OutMarkerTime);
 }
 
 float ASoccerAICharacter::GetTurnContactWatchdogMargin34() const

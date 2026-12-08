@@ -22,6 +22,9 @@
 #include "TimerManager.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "AnimNotify_SoccerTurnContact34.h"
+#include "SoccerTurnPhysics341.h"
+#include "SoccerTurnGeometry3421.h"
 
 #include "SoccerAICharacter.h"
 #include "SoccerMatchManager.h"
@@ -799,6 +802,27 @@ bool AThirdPersonCppCharacter::GetHumanJumpHeaderHUDStatus(
 void AThirdPersonCppCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (bLogHumanTurnGeometry3421 && !bHumanTurnGeometryReported3421 &&
+        IsLocallyControlled() && Cast<APlayerController>(GetController()))
+    {
+        bHumanTurnGeometryReported3421 = true;
+        UAnimMontage* Montages3421[] = {
+            NormalRunDribbleTurnLeft45To90Montage, NormalRunDribbleTurnRight45To90Montage,
+            NormalRunDribbleTurnLeftOver90Montage, NormalRunDribbleTurnRightOver90Montage,
+            StrongRunDribbleTurnLeft45To90Montage, StrongRunDribbleTurnRight45To90Montage,
+            StrongRunDribbleTurnLeftOver90Montage, StrongRunDribbleTurnRightOver90Montage
+        };
+        int32 Valid3421 = 0;
+        UE_LOG(LogTemp, Display, TEXT("[TurnGeo3421] BEGIN actor=%s"), *GetName());
+        for (int32 Index3421 = 0; Index3421 < UE_ARRAY_COUNT(Montages3421); ++Index3421)
+            if (SoccerTurnGeometry3421::ReportMontage(this, GetMesh(), Montages3421[Index3421], Index3421+1))
+                ++Valid3421;
+        UE_LOG(LogTemp, Display, TEXT("[TurnGeo3421] REPORT valid=%d total=8"), Valid3421);
+    }
+#endif
+    if (bHumanTurnNotifyMode34 && SoccerControlState != ESoccerPlayerControlState::DribbleTurning)
+        AbortHumanTurnContact34();
 	if ((bFreeShotPlanValid6AO5 || bFreeShotPrepared6AO5 || FreeShotDetourPhase6AO5 != 0) &&
 		(SoccerControlState != ESoccerPlayerControlState::ChasingBall ||
 		 PendingKickMode != ESoccerPendingKickMode::KickAndRelease ||
@@ -2066,6 +2090,7 @@ void AThirdPersonCppCharacter::OnAerialBallContactResolved(
 
 void AThirdPersonCppCharacter::EnterManualControl()
 {
+    AbortHumanTurnContact34();
 	ResetFreeShotPlan6AO5();
 	bFreeChargedShotFastRun6AO3 = false;
 	if (
@@ -2104,6 +2129,7 @@ void AThirdPersonCppCharacter::EnterManualControl()
 
 void AThirdPersonCppCharacter::EnterChasingBall()
 {
+    AbortHumanTurnContact34();
 	ResetFreeShotPlan6AO5();
 	bFreeChargedShotFastRun6AO3 = false;
 	if (
@@ -3853,6 +3879,7 @@ void AThirdPersonCppCharacter::PossessBall()
 
 void AThirdPersonCppCharacter::ReleaseBallForAISteal()
 {
+    AbortHumanTurnContact34();
 	const bool bResumeRondoShot = HasRondoReleasedKick10();
 	const FVector SavedRondoTarget = PendingKickTarget;
 	const float SavedRondoPower = PendingKickHorizontalSpeedOverride;
@@ -3937,6 +3964,8 @@ void AThirdPersonCppCharacter::ReleaseBallForMatchRestart(bool bShowFeedback)
 
 void AThirdPersonCppCharacter::ClearBallActionsForMatchRestriction()
 {
+    if (bHumanTurnNotifyMode34) CancelHumanTurnContact34(TEXT("RESTART_CLEANUP"));
+    ResetHumanTurnContact34();
 	ResetFreeShotPlan6AO5();
 	const bool bWasKickOrDribbleTurn =
 		SoccerControlState == ESoccerPlayerControlState::Kicking ||
@@ -5346,6 +5375,285 @@ void AThirdPersonCppCharacter::UpdatePhysicalDribbleControl()
 	}
 }
 
+// HumanTurn34.1: search the lowest viable montage rate, instead of assuming
+// constant player velocity. The same braking model is used at runtime and in preflight.
+float AThirdPersonCppCharacter::ChooseHumanTurnRate341(const ASoccerBall* Ball,
+    const FVector& Direction, UAnimMontage* Montage, bool bStrong, float Authored) const
+{
+    const float MaxRate = FMath::Clamp(HumanTurnMaxPlayRate341, 1.f,
+        FMath::Max(1.f, HumanKickMontageMaximumPhysicalPlayRate));
+    if (!bUseHumanKickMontagePhysicalTiming) return 1.f;
+    for (int32 Step = 0; Step <= 12; ++Step)
+    {
+        const float Rate = FMath::Min(MaxRate, 1.f + 0.1f * Step);
+        if (CanHumanDribbleTurnMaintainContactAtImpact(Ball, Direction, Montage, bStrong, Authored, Rate))
+            return Rate;
+        if (Rate >= MaxRate) break;
+    }
+    return MaxRate; // caller's preflight rejects and repositions if still unsafe
+}
+
+bool AThirdPersonCppCharacter::IsHumanTurnContactAllowed341(const ASoccerBall* Ball,
+    const FVector& Direction) const
+{
+    const bool bOriginal = IsBallWithinHumanDribbleTurnContact(Ball, Direction);
+    if (!bHumanTurnPhysicsActive341) return bOriginal;
+    if (!IsBallWithinHumanFootPhysicalContact(Ball)) return false;
+    // Preserve the normal radial/height bounds. A close sampled foot can
+    // justify a directional exception, but never bypass the own-body preview.
+    USkeletalMeshComponent* TurnContactMesh341 = GetMesh();
+    const FVector BallLocation = Ball->GetActorLocation();
+    float Nearest = -1.f;
+    if (TurnContactMesh341)
+    {
+        const FName Primary[] = { FName(TEXT("LeftFoot")), FName(TEXT("RightFoot")) };
+        const FName Alternate[] = { FName(TEXT("foot_l")), FName(TEXT("foot_r")) };
+        for (int32 Index = 0; Index < 2; ++Index)
+        {
+            const FName Bone = TurnContactMesh341->GetBoneIndex(Primary[Index]) != INDEX_NONE ? Primary[Index] : Alternate[Index];
+            if (TurnContactMesh341->GetBoneIndex(Bone) == INDEX_NONE) continue;
+            const float D = FVector::Dist(TurnContactMesh341->GetBoneLocation(Bone), BallLocation);
+            Nearest = Nearest < 0.f ? D : FMath::Min(Nearest, D);
+        }
+    }
+    const bool bFoot = !bOriginal && HumanTurnFootRescueDistance341 > 0.f && Nearest >= 0.f &&
+        Nearest <= FMath::Clamp(HumanTurnFootRescueDistance341, 0.f, 40.f);
+    if (bLogHumanTurnContactNotify34)
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn341] CONTACT id=%u dir=%d foot=%d near=%.1f"),
+            HumanTurnId34, bOriginal ? 1 : 0, bFoot ? 1 : 0, Nearest);
+    return bOriginal || bFoot;
+}
+
+void AThirdPersonCppCharacter::MarkHumanTurnSucceeded341()
+{
+    if (!bHumanTurnPhysicsActive341) return;
+    bHumanTurnContactSucceeded341 = true;
+    HumanTurnHitElapsed341 = FMath::Max(0.f, GetWorld()->GetTimeSeconds() - HumanTurnStartTime34);
+}
+
+bool AThirdPersonCppCharacter::UpdateHumanTurnMovement341(bool bStrong)
+{
+    if (!bHumanTurnPhysicsActive341 || bStrong != bHumanTurnStrong34) return false;
+    UCharacterMovementComponent* Move = GetCharacterMovement();
+    if (!Move || !GetWorld()) return true;
+    const float Elapsed = FMath::Max(0.f, GetWorld()->GetTimeSeconds() - HumanTurnStartTime34);
+    const float Initial = bStrong ? ActiveStrongRunDribbleTurnInitialSpeed : ActiveNormalRunDribbleTurnInitialSpeed;
+    const float Resume = bStrong ? ActiveStrongRunDribbleTurnResumeSpeed : ActiveNormalRunDribbleTurnResumeSpeed;
+    const float Total = bStrong ? ActiveStrongRunDribbleTurnDuration : ActiveNormalRunDribbleTurnDuration;
+    const float Brake = SoccerTurnPhysics341::BrakeDuration(
+        bStrong ? StrongRunDribbleTurnZeroSpeedTime : NormalRunDribbleTurnZeroSpeedTime, HumanTurnExpectedHit341);
+    float Speed = SoccerTurnPhysics341::BrakeSpeed(Initial, Elapsed, Brake, bStrong);
+    FVector Direction = bStrong ? ActiveStrongRunDribbleTurnInitialDirection : ActiveNormalRunDribbleTurnInitialDirection;
+    if (bHumanTurnContactSucceeded341)
+    {
+        Direction = bStrong ? ActiveStrongRunDribbleTurnDirection : ActiveNormalRunDribbleTurnDirection;
+        Speed = SoccerTurnPhysics341::AccelSpeed(Resume, Elapsed - HumanTurnHitElapsed341,
+            Total - HumanTurnHitElapsed341, bStrong);
+    }
+    // No new forward movement before successful contact. Do not pin the ball.
+    ConsumeMovementInputVector();
+    const FVector Velocity = Direction.GetSafeNormal2D() * Speed;
+    Move->Velocity = FVector(Velocity.X, Velocity.Y, Move->Velocity.Z);
+    return true;
+}
+
+// Human turn contact: reuse the bot montage marker, while preserving human movement.
+float AThirdPersonCppCharacter::ResolveHumanTurnImpactDelay34(UAnimMontage* Montage,
+    bool bStrong, bool& bOutNotify, float& OutMarkerTime) const
+{
+    return UAnimNotify_SoccerTurnContact34::ResolveImpactDelay(Montage,
+        bUseHumanTurnContactNotify34, bStrong ? StrongRunDribbleTurnImpactDelay : NormalRunDribbleTurnImpactDelay,
+        bOutNotify, OutMarkerTime);
+}
+
+void AThirdPersonCppCharacter::ResetHumanTurnContact34()
+{
+    bHumanTurnPhysicsActive341 = false;
+    bHumanTurnContactSucceeded341 = false;
+    HumanTurnExpectedHit341 = 0.f;
+    HumanTurnHitElapsed341 = 0.f;
+    bHumanTurnNotifyMode34 = false;
+    bHumanTurnStrong34 = false;
+    bHumanTurnFromNotify34 = false;
+    bHumanTurnAborting34 = false;
+    HumanTurnInstance34 = INDEX_NONE;
+    HumanTurnMarker34 = -1.f;
+    HumanTurnMontage34.Reset();
+    HumanTurnAnim34.Reset();
+    HumanTurnBall34.Reset();
+}
+
+void AThirdPersonCppCharacter::ArmHumanTurnContact34(UAnimMontage* Montage, bool bStrong,
+    bool bNotify, float MarkerTime, float PlayRate)
+{
+    ResetHumanTurnContact34();
+    ++HumanTurnId34;
+    bHumanTurnStrong34 = bStrong;
+    bHumanTurnNotifyMode34 = bNotify;
+    bHumanTurnPhysicsActive341 = bNotify && bUseHumanTurnPhysics341;
+    HumanTurnMarker34 = MarkerTime;
+    HumanTurnStartTime34 = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+    HumanTurnMontage34 = Montage;
+    HumanTurnBall34 = ControlledBall;
+    UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+    HumanTurnAnim34 = Anim;
+    if (IsValid(Anim) && IsValid(Montage))
+        if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Montage))
+            HumanTurnInstance34 = Instance->GetInstanceID();
+    if (bLogHumanTurnContactNotify34)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] START id=%u fast=%d via=%s"),
+            HumanTurnId34, bStrong ? 1 : 0, bNotify ? TEXT("NOTIFY") : TEXT("LEGACY"));
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] MONT id=%u %s"), HumanTurnId34, *GetNameSafe(Montage));
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] MARK id=%u ms=%.1f rate=%.2f inst=%d"),
+            HumanTurnId34, MarkerTime * 1000.f, PlayRate, HumanTurnInstance34);
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] SPEED id=%u p=%.1f"), HumanTurnId34, GetVelocity().Size2D());
+    }
+}
+
+bool AThirdPersonCppCharacter::IsHumanTurnInstanceLive34() const
+{
+    UAnimInstance* Anim = HumanTurnAnim34.Get();
+    UAnimMontage* Montage = HumanTurnMontage34.Get();
+    if (!GetMesh() || !IsValid(Anim) || GetMesh()->GetAnimInstance() != Anim ||
+        !IsValid(Montage) || HumanTurnInstance34 == INDEX_NONE) return false;
+    FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Montage);
+    return Instance && Instance->GetInstanceID() == HumanTurnInstance34 && Anim->Montage_IsPlaying(Montage);
+}
+
+void AThirdPersonCppCharacter::LogHumanTurnResult34(const TCHAR* Result) const
+{
+    if (bLogHumanTurnContactNotify34)
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] RESULT id=%u %s"), HumanTurnId34, Result);
+}
+
+void AThirdPersonCppCharacter::CancelHumanTurnContact34(const TCHAR* Reason)
+{
+    bool& bHandled = bHumanTurnStrong34 ? bActiveStrongRunDribbleTurnHasImpactedBall : bActiveNormalRunDribbleTurnHasImpactedBall;
+    bool& bMissed = bHumanTurnStrong34 ? bActiveStrongRunDribbleTurnPhysicalContactMissed : bActiveNormalRunDribbleTurnPhysicalContactMissed;
+    if (bHandled) return;
+    bHandled = true;
+    bMissed = true;
+    GetWorldTimerManager().ClearTimer(bHumanTurnStrong34 ? StrongRunDribbleTurnImpactTimerHandle : NormalRunDribbleTurnImpactTimerHandle);
+    if (bLogHumanTurnContactNotify34)
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] CANCEL id=%u why=%s"), HumanTurnId34, Reason);
+}
+
+void AThirdPersonCppCharacter::AbortHumanTurnContact34()
+{
+    // Existing legacy actions keep their old behavior. For notify-driven actions,
+    // consume the pending contact and clear the finish timer before another action starts.
+    if (!bHumanTurnNotifyMode34 || bHumanTurnAborting34) return;
+    bHumanTurnAborting34 = true;
+    CancelHumanTurnContact34(TEXT("CONTROL_EXIT"));
+    if (bHumanTurnStrong34) FinishStrongRunDribbleTurnAnimation();
+    else FinishNormalRunDribbleTurnAnimation();
+}
+
+bool AThirdPersonCppCharacter::GuardHumanTurnImpact34(bool bStrong)
+{
+    if (!bHumanTurnNotifyMode34) return true;
+    if (bStrong != bHumanTurnStrong34) return false;
+    if (bStrong ? bActiveStrongRunDribbleTurnHasImpactedBall : bActiveNormalRunDribbleTurnHasImpactedBall) return false;
+    const TCHAR* Reason = nullptr;
+    if (SoccerControlState != ESoccerPlayerControlState::DribbleTurning ||
+        (!HasHumanLogicalBallControl() && !(bStrong && bActiveStrongRunDribbleTurnShouldKickToTarget && HasActiveHumanBallClaim())))
+        Reason = TEXT("LOST_CONTROL");
+    else if (!IsValid(ControlledBall) || ControlledBall != HumanTurnBall34.Get()) Reason = TEXT("BALL_CHANGED");
+    else if (IsTackleActive() || IsTackleFallReactionActive() || IsAerialActionQueuedOrPlaying()) Reason = TEXT("ACTION");
+    else if (!IsHumanBallActionAllowedNow()) Reason = TEXT("RULE");
+    else if (IsValid(MatchManager) && (MatchManager->GetSoccerBall() != ControlledBall ||
+        MatchManager->GetMatchPlayState() != ESoccerMatchPlayState::Playing ||
+        !MatchManager->IsMatchPeriodGameplayActive() || MatchManager->IsHalfTimeFieldTransitionActive() ||
+        MatchManager->IsOffsideRestartActive() || MatchManager->IsPenaltyKickRestartActive() ||
+        MatchManager->IsGoalLineRestartActive() || MatchManager->IsThrowInRestartActive() ||
+        !MatchManager->CanCharacterTouchBallNow(this))) Reason = TEXT("RULE");
+    else if (IsValid(MatchManager) && IsValid(MatchManager->GetPossessingCharacter()) &&
+        MatchManager->GetPossessingCharacter() != this) Reason = TEXT("OTHER_OWNER");
+    if (!Reason)
+        if (auto* Rondo = ASoccerRondoGameMode::Find(this))
+            if (!Rondo->CanHumanClaim(this)) Reason = TEXT("RONDO_RULE");
+    if (!Reason && !IsHumanTurnInstanceLive34()) Reason = TEXT("NO_LIVE_MONTAGE");
+    // A backup must not strike before the marker or after the animation has stopped.
+    if (!Reason && !bHumanTurnFromNotify34)
+    {
+        UAnimInstance* Anim = HumanTurnAnim34.Get();
+        UAnimMontage* Montage = HumanTurnMontage34.Get();
+        const float Position = Anim->Montage_GetPosition(Montage);
+        const float RecentFrame = GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f;
+        const float Margin = FMath::Clamp(RecentFrame, 0.025f, 0.060f) *
+            FMath::Max(1.f, Anim->Montage_GetPlayRate(Montage) * Montage->RateScale);
+        if (Position + 0.001f < HumanTurnMarker34 || Position > HumanTurnMarker34 + Margin)
+            Reason = TEXT("BACKUP_OUTSIDE_MARKER");
+    }
+    if (Reason)
+    {
+        CancelHumanTurnContact34(Reason);
+        return false;
+    }
+    GetWorldTimerManager().ClearTimer(bStrong ? StrongRunDribbleTurnImpactTimerHandle : NormalRunDribbleTurnImpactTimerHandle);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (bLogHumanTurnGeometry3421 && bHumanTurnFromNotify34)
+        SoccerTurnGeometry3421::ReportImpact(this, GetMesh(), HumanTurnMontage34.Get(),
+            HumanTurnMarker34, HumanTurnId34, ControlledBall->GetActorLocation());
+#endif
+    if (bLogHumanTurnContactNotify34)
+    {
+        const float Elapsed = GetWorld() ? GetWorld()->GetTimeSeconds() - HumanTurnStartTime34 : 0.f;
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] HIT id=%u via=%s ms=%.1f"), HumanTurnId34,
+            bHumanTurnFromNotify34 ? TEXT("NOTIFY") : TEXT("BACKUP"), Elapsed * 1000.f);
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] GEO id=%u d=%.1f b=%.1f"), HumanTurnId34,
+            FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()), ControlledBall->GetBallPhysicsVelocity().Size2D());
+        USkeletalMeshComponent* Mesh34 = GetMesh();
+        float Left = -1.f, Right = -1.f;
+        if (Mesh34)
+        {
+            const FVector BallLocation = ControlledBall->GetActorLocation();
+            const FName LeftPrimary(TEXT("LeftFoot")), RightPrimary(TEXT("RightFoot"));
+            const FName LeftBone = Mesh34->GetBoneIndex(LeftPrimary) != INDEX_NONE ? LeftPrimary : FName(TEXT("foot_l"));
+            const FName RightBone = Mesh34->GetBoneIndex(RightPrimary) != INDEX_NONE ? RightPrimary : FName(TEXT("foot_r"));
+            if (Mesh34->GetBoneIndex(LeftBone) != INDEX_NONE) Left = FVector::Dist(Mesh34->GetBoneLocation(LeftBone), BallLocation);
+            if (Mesh34->GetBoneIndex(RightBone) != INDEX_NONE) Right = FVector::Dist(Mesh34->GetBoneLocation(RightBone), BallLocation);
+        }
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] FOOT id=%u l=%.1f r=%.1f"), HumanTurnId34, Left, Right);
+        if (bHumanTurnPhysicsActive341)
+        {
+            const FVector Dir = (bStrong ? ActiveStrongRunDribbleTurnDirection : ActiveNormalRunDribbleTurnDirection).GetSafeNormal2D();
+            const FVector Rel = ControlledBall->GetActorLocation() - GetActorLocation();
+            const float Height = Rel.Z + (GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.f);
+            UE_LOG(LogTemp, Display, TEXT("[HumanTurn341] POS id=%u f=%.1f l=%.1f h=%.1f"), HumanTurnId34,
+                FVector::DotProduct(Rel, Dir), FVector::DotProduct(Rel, FVector::CrossProduct(FVector::UpVector, Dir)), Height);
+            UE_LOG(LogTemp, Display, TEXT("[HumanTurn341] TIME id=%u late=%.1f pos=%.1f p=%.1f"), HumanTurnId34,
+                (Elapsed-HumanTurnExpectedHit341)*1000.f, HumanTurnAnim34->Montage_GetPosition(HumanTurnMontage34.Get())*1000.f,
+                GetVelocity().Size2D());
+        }
+    }
+    return true;
+}
+
+void AThirdPersonCppCharacter::HandleHumanTurnContactNotify34(USkeletalMeshComponent* NotifyMesh,
+    UAnimMontage* NotifyMontage, int32 NotifyInstanceId)
+{
+    if (!bHumanTurnNotifyMode34) return;
+    const TCHAR* Drop = nullptr;
+    if (bHumanTurnStrong34 ? bActiveStrongRunDribbleTurnHasImpactedBall : bActiveNormalRunDribbleTurnHasImpactedBall) Drop = TEXT("HANDLED");
+    else if (NotifyMesh != GetMesh() || NotifyMontage != HumanTurnMontage34.Get()) Drop = TEXT("ASSET");
+    else if (NotifyInstanceId == INDEX_NONE || NotifyInstanceId != HumanTurnInstance34) Drop = TEXT("INSTANCE");
+    else if (!IsHumanTurnInstanceLive34()) Drop = TEXT("NOT_PLAYING");
+    if (Drop)
+    {
+        if (bLogHumanTurnContactNotify34)
+            UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] DROP id=%u why=%s"), HumanTurnId34, Drop);
+        return;
+    }
+    if (bLogHumanTurnContactNotify34)
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] NOTIFY id=%u inst=%d"), HumanTurnId34, NotifyInstanceId);
+    bHumanTurnFromNotify34 = true;
+    if (bHumanTurnStrong34) PerformStrongRunDribbleTurnImpact();
+    else PerformNormalRunDribbleTurnImpact();
+    bHumanTurnFromNotify34 = false;
+}
+
 UAnimMontage* AThirdPersonCppCharacter::SelectStrongRunDribbleTurnMontageForDirection(
 	const FVector& DesiredDirection,
 	float& OutAngleDegrees
@@ -5450,12 +5758,19 @@ bool AThirdPersonCppCharacter::TryStartStrongRunDribbleTurnForDirection(
 		return false;
 	}
 
+    bool bMarker34 = false;
+    float MarkerTime34 = -1.f;
+    const float ImpactDelay34 = ResolveHumanTurnImpactDelay34(TurnMontage, true, bMarker34, MarkerTime34);
+
 	float PhysicalMontagePlayRate =
 		BuildHumanKickMontagePhysicalPlayRate(
 			ControlledBall,
-			StrongRunDribbleTurnImpactDelay,
+			ImpactDelay34,
 			false
 		);
+
+    if (bMarker34 && bUseHumanTurnPhysics341)
+        PhysicalMontagePlayRate = ChooseHumanTurnRate341(ControlledBall, SafeDesiredDirection, TurnMontage, true, ImpactDelay34);
 
 	if (
 		bUseHumanKickMontagePhysicalTiming &&
@@ -5464,22 +5779,21 @@ bool AThirdPersonCppCharacter::TryStartStrongRunDribbleTurnForDirection(
 			SafeDesiredDirection,
 			TurnMontage,
 			true,
-			StrongRunDribbleTurnImpactDelay,
+			ImpactDelay34,
 			PhysicalMontagePlayRate
 		)
 	)
 	{
-		const float FastestPhysicalPlayRate = FMath::Max(
-			1.0f,
-			HumanKickMontageMaximumPhysicalPlayRate
-		);
+		const float FastestPhysicalPlayRate = (bMarker34 && bUseHumanTurnPhysics341)
+            ? FMath::Clamp(HumanTurnMaxPlayRate341, 1.f, FMath::Max(1.f, HumanKickMontageMaximumPhysicalPlayRate))
+            : FMath::Max(1.f, HumanKickMontageMaximumPhysicalPlayRate);
 
 		if (CanHumanDribbleTurnMaintainContactAtImpact(
 			ControlledBall,
 			SafeDesiredDirection,
 			TurnMontage,
 			true,
-			StrongRunDribbleTurnImpactDelay,
+			ImpactDelay34,
 			FastestPhysicalPlayRate
 		))
 		{
@@ -5487,6 +5801,13 @@ bool AThirdPersonCppCharacter::TryStartStrongRunDribbleTurnForDirection(
 		}
 		else
 		{
+            if (bLogHumanTurnContactNotify34)
+            {
+                UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] PRECHECK reject=%s p=%.1f"),
+                    TEXT("StrongTurnPredictedContactLoss"), PlayerSpeed2D);
+                UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] CANDIDATE %s hit=%.1f"),
+                    *GetNameSafe(TurnMontage), ImpactDelay34 * 1000.f);
+            }
 			StartHumanDribbleReposition(
 				SafeDesiredDirection,
 				ControlledBall->GetActorLocation(),
@@ -5545,6 +5866,19 @@ void AThirdPersonCppCharacter::StartStrongRunDribbleTurn(
 		return;
 	}
 
+    AbortHumanTurnContact34();
+    bool bMarker34 = false;
+    float MarkerTime34 = -1.f;
+    const float ImpactDelay34 = ResolveHumanTurnImpactDelay34(TurnMontage, true, bMarker34, MarkerTime34);
+    if (bMarker34)
+    {
+        // A legacy turn interrupted earlier may still have an opposite-mode timer.
+        GetWorldTimerManager().ClearTimer(NormalRunDribbleTurnImpactTimerHandle);
+        GetWorldTimerManager().ClearTimer(NormalRunDribbleTurnFinishTimerHandle);
+        ActiveNormalRunDribbleTurnDuration = 0.f;
+        ActiveNormalRunDribbleTurnElapsedTime = 0.f;
+        bIsNormalRunDribbleTurnActorRotating = false;
+    }
 	ClearHumanDribbleRepositionState();
 
 	ActiveStrongRunDribbleTurnDirection = SafeDesiredDirection;
@@ -5611,11 +5945,14 @@ void AThirdPersonCppCharacter::StartStrongRunDribbleTurn(
 		0.05f,
 		TurnMontage->GetPlayLength()
 	);
-	const float TurnMontagePlayRate = FMath::Clamp(
+	const float TurnMontagePlayRate = (bMarker34 && bUseHumanTurnPhysics341)
+        ? FMath::Clamp(MinimumPhysicalMontagePlayRate, 1.f, FMath::Clamp(HumanTurnMaxPlayRate341, 1.f,
+            FMath::Max(1.f, HumanKickMontageMaximumPhysicalPlayRate)))
+        : FMath::Clamp(
 		FMath::Max(
 			BuildHumanKickMontagePhysicalPlayRate(
 				ControlledBall,
-				StrongRunDribbleTurnImpactDelay,
+				ImpactDelay34,
 				false
 			),
 			MinimumPhysicalMontagePlayRate
@@ -5628,14 +5965,18 @@ void AThirdPersonCppCharacter::StartStrongRunDribbleTurn(
 		TurnMontagePlayRate
 	);
 	const float MontageDuration =
-		AuthoredMontageLength / FMath::Max(1.0f, TurnMontagePlayRate);
+		AuthoredMontageLength / (FMath::Max(1.0f, TurnMontagePlayRate) *
+            (bMarker34 ? TurnMontage->RateScale : 1.f));
+
+    ArmHumanTurnContact34(TurnMontage, true, bMarker34, MarkerTime34, TurnMontagePlayRate);
 
 	ActiveStrongRunDribbleTurnDuration = MontageDuration;
 	ActiveStrongRunDribbleTurnElapsedTime = 0.0f;
 
 	if (MontagePlayResult <= 0.0f)
 	{
-		PerformStrongRunDribbleTurnImpact();
+        if (bMarker34) CancelHumanTurnContact34(TEXT("PLAY_FAILED"));
+        else PerformStrongRunDribbleTurnImpact();
 		FinishStrongRunDribbleTurnAnimation();
 		return;
 	}
@@ -5658,17 +5999,31 @@ void AThirdPersonCppCharacter::StartStrongRunDribbleTurn(
 	GetWorldTimerManager().ClearTimer(StrongRunDribbleTurnFinishTimerHandle);
 
 	const float SafeImpactDelay = FMath::Clamp(
-		StrongRunDribbleTurnImpactDelay /
+		ImpactDelay34 /
 			FMath::Max(1.0f, TurnMontagePlayRate),
 		0.0f,
 		MontageDuration
 	);
 
+    if (bHumanTurnPhysicsActive341)
+    {
+        HumanTurnExpectedHit341 = SafeImpactDelay;
+        if (bLogHumanTurnContactNotify34)
+            UE_LOG(LogTemp, Display, TEXT("[HumanTurn341] BRAKE id=%u ms=%.1f"), HumanTurnId34,
+                SoccerTurnPhysics341::BrakeDuration(bHumanTurnStrong34 ? StrongRunDribbleTurnZeroSpeedTime : NormalRunDribbleTurnZeroSpeedTime,
+                    SafeImpactDelay)*1000.f);
+    }
+    const float ImpactTimerDelay34 = bMarker34
+        ? SafeImpactDelay + FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.025f, 0.3334f)
+        : SafeImpactDelay;
+    if (bLogHumanTurnContactNotify34)
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] PLAN id=%u hit=%.1f timer=%.1f"),
+            HumanTurnId34, SafeImpactDelay * 1000.f, ImpactTimerDelay34 * 1000.f);
 	GetWorldTimerManager().SetTimer(
 		StrongRunDribbleTurnImpactTimerHandle,
 		this,
 		&AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact,
-		SafeImpactDelay,
+		ImpactTimerDelay34,
 		false
 	);
 
@@ -5683,11 +6038,13 @@ void AThirdPersonCppCharacter::StartStrongRunDribbleTurn(
 
 void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 {
+    if (!GuardHumanTurnImpact34(true)) return;
 	if (ControlledBall == nullptr)
 	{
 		bActiveStrongRunDribbleTurnHasImpactedBall = true;
 		bActiveStrongRunDribbleTurnPhysicalContactMissed = true;
-		ReleaseHumanPhysicalPossession(
+		LogHumanTurnResult34(TEXT("StrongTurnBallMissingAtImpact"));
+        ReleaseHumanPhysicalPossession(
 			false,
 			TEXT("StrongTurnBallMissingAtImpact")
 		);
@@ -5707,17 +6064,19 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 	if (SafeDirection.IsNearlyZero())
 	{
 		bActiveStrongRunDribbleTurnPhysicalContactMissed = true;
-		ReleaseHumanPhysicalPossession(
+		LogHumanTurnResult34(TEXT("StrongTurnDirectionInvalidAtImpact"));
+        ReleaseHumanPhysicalPossession(
 			false,
 			TEXT("StrongTurnDirectionInvalidAtImpact")
 		);
 		return;
 	}
 
-	if (!IsBallWithinHumanDribbleTurnContact(ControlledBall, SafeDirection))
+	if (!IsHumanTurnContactAllowed341(ControlledBall, SafeDirection))
 	{
 		bActiveStrongRunDribbleTurnPhysicalContactMissed = true;
-		ReleaseHumanPhysicalPossession(
+		LogHumanTurnResult34(TEXT("StrongTurnDirectionalContactMiss"));
+        ReleaseHumanPhysicalPossession(
 			false,
 			TEXT("StrongTurnDirectionalContactMiss")
 		);
@@ -5730,12 +6089,13 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 
 	if (bActiveStrongRunDribbleTurnShouldKickToTarget)
 	{
-		if (!TryRegisterHumanKickTouchForRules())
+		if (!bHumanTurnPhysicsActive341 && !TryRegisterHumanKickTouchForRules())
 		{
 			bActiveStrongRunDribbleTurnPhysicalContactMissed = true;
 			bActiveStrongRunDribbleTurnShouldKickToTarget = false;
 			ActiveStrongRunDribbleTurnKickMode = ESoccerPendingKickMode::None;
-			ReleaseHumanPhysicalPossession(
+			LogHumanTurnResult34(TEXT("StrongTurnKickRejectedByMatchRules"));
+        ReleaseHumanPhysicalPossession(
 				false,
 				TEXT("StrongTurnKickRejectedByMatchRules")
 			);
@@ -5774,6 +6134,22 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 			);
 		}
 
+        if (bHumanTurnPhysicsActive341)
+        {
+            const bool bBlocked = bActiveStrongRunDribbleTurnUsesChargedTrajectory
+                ? ControlledBall->WouldChargedKickCrossOwnBody341(this, ExecutedKickTarget, ExecutedKickHorizontalSpeed)
+                : ControlledBall->WouldTargetKickCrossOwnBody22(this, ExecutedKickTarget, ExecutedKickHorizontalSpeed,
+                    TargetKickMinTravelTime, TargetKickMaxTravelTime);
+            if (bBlocked || !TryRegisterHumanKickTouchForRules())
+            {
+                bActiveStrongRunDribbleTurnPhysicalContactMissed = true;
+                bActiveStrongRunDribbleTurnShouldKickToTarget = false;
+                ActiveStrongRunDribbleTurnKickMode = ESoccerPendingKickMode::None;
+                LogHumanTurnResult34(bBlocked ? TEXT("SELF_PATH") : TEXT("RULE"));
+                ReleaseHumanPhysicalPossession(false, TEXT("HumanTurnKickRejected341"));
+                return;
+            }
+        }
 		if (bActiveStrongRunDribbleTurnUsesChargedTrajectory)
 		{
 			ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Kick, ControlledBall->GetActorLocation());
@@ -5792,6 +6168,8 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 				TargetKickMaxTravelTime
 			);
 		}
+        MarkHumanTurnSucceeded341();
+        LogHumanTurnResult34(TEXT("AUTO_OK"));
 		LogHumanPossessionDebugEvent(
 			TEXT("KICK_APPLIED"),
 			TEXT("StrongTurnKickImpact"),
@@ -5830,6 +6208,14 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 		false
 	);
 
+    if (bHumanTurnPhysicsActive341 && ControlledBall->WouldDribbleTouchCrossOwnBody341(this,
+        ExecutedTurnDirection, ExecutedTurnTouchSpeed, ActiveStrongRunDribbleTurnUpwardSpeed))
+    {
+        bActiveStrongRunDribbleTurnPhysicalContactMissed = true;
+        LogHumanTurnResult34(TEXT("SELF_PATH"));
+        ReleaseHumanPhysicalPossession(false, TEXT("HumanTurnSelfPath341"));
+        return;
+    }
 	CurrentDribbleDirection = ExecutedTurnDirection;
 	DesiredDribbleDirection = ExecutedTurnDirection;
 
@@ -5840,6 +6226,8 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 		ActiveStrongRunDribbleTurnUpwardSpeed,
 		false
 	);
+    MarkHumanTurnSucceeded341();
+    LogHumanTurnResult34(TEXT("DRIB_OK"));
 	LogHumanPossessionDebugEvent(
 		TEXT("TOUCH_APPLIED"),
 		TEXT("StrongTurnDribbleImpulse"),
@@ -5849,10 +6237,25 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 
 void AThirdPersonCppCharacter::FinishStrongRunDribbleTurnAnimation()
 {
-	if (!bActiveStrongRunDribbleTurnHasImpactedBall)
-	{
-		PerformStrongRunDribbleTurnImpact();
-	}
+    if (bHumanTurnNotifyMode34 && bHumanTurnStrong34 != true) return;
+    const bool bNotify34 = bHumanTurnNotifyMode34;
+    const bool bSameBall34 = !bNotify34 || (IsValid(ControlledBall) && ControlledBall == HumanTurnBall34.Get());
+    const bool bMayResume34 = !bNotify34 || (!bHumanTurnAborting34 &&
+        SoccerControlState == ESoccerPlayerControlState::DribbleTurning);
+    const bool bInterrupted34 = bNotify34 && (IsTackleActive() || IsTackleFallReactionActive() ||
+        IsAerialActionQueuedOrPlaying());
+    if (!bActiveStrongRunDribbleTurnHasImpactedBall)
+    {
+        if (bNotify34) CancelHumanTurnContact34(TEXT("FINISH_WITHOUT_CONTACT"));
+        else PerformStrongRunDribbleTurnImpact();
+    }
+    // Never retry an expired notify or let an old finish resume another action.
+    if (bNotify34)
+    {
+        GetWorldTimerManager().ClearTimer(StrongRunDribbleTurnImpactTimerHandle);
+        GetWorldTimerManager().ClearTimer(StrongRunDribbleTurnFinishTimerHandle);
+        ResetHumanTurnContact34();
+    }
 
 	const bool bShouldKickToTarget =
 		bActiveStrongRunDribbleTurnShouldKickToTarget;
@@ -5888,8 +6291,24 @@ void AThirdPersonCppCharacter::FinishStrongRunDribbleTurnAnimation()
 	StrongRunDribbleTurnActorRotationCurrentDuration = 0.0f;
 	StrongRunDribbleTurnActorTotalYawDelta = 0.0f;
 
+    if (!bMayResume34) return;
+    if (bInterrupted34 || !bSameBall34)
+    {
+        if (IsValid(MatchManager) && MatchManager->GetPossessingCharacter() == this)
+            MatchManager->ReleaseControlledBallPossession(this);
+        EnterManualControl();
+        return;
+    }
+    if (bNotify34 && !bShouldKickToTarget && IsValid(MatchManager) &&
+        IsValid(MatchManager->GetPossessingCharacter()) && MatchManager->GetPossessingCharacter() != this)
+    {
+        EnterManualControl();
+        return;
+    }
 	if (bPhysicalContactMissed)
 	{
+        if (bNotify34 && IsValid(MatchManager) && MatchManager->GetPossessingCharacter() == this)
+            MatchManager->ReleaseControlledBallPossession(this);
 		EnterManualControl();
 		return;
 	}
@@ -5973,12 +6392,19 @@ bool AThirdPersonCppCharacter::TryStartStrongRunDribbleTurnForPendingKick()
 		return false;
 	}
 
+    bool bMarker34 = false;
+    float MarkerTime34 = -1.f;
+    const float ImpactDelay34 = ResolveHumanTurnImpactDelay34(TurnMontage, true, bMarker34, MarkerTime34);
+
 	float PhysicalMontagePlayRate =
 		BuildHumanKickMontagePhysicalPlayRate(
 			ControlledBall,
-			StrongRunDribbleTurnImpactDelay,
+			ImpactDelay34,
 			false
 		);
+
+    if (bMarker34 && bUseHumanTurnPhysics341)
+        PhysicalMontagePlayRate = ChooseHumanTurnRate341(ControlledBall, DesiredKickDirection, TurnMontage, true, ImpactDelay34);
 
 	if (
 		bUseHumanKickMontagePhysicalTiming &&
@@ -5987,22 +6413,21 @@ bool AThirdPersonCppCharacter::TryStartStrongRunDribbleTurnForPendingKick()
 			DesiredKickDirection,
 			TurnMontage,
 			true,
-			StrongRunDribbleTurnImpactDelay,
+			ImpactDelay34,
 			PhysicalMontagePlayRate
 		)
 	)
 	{
-		const float FastestPhysicalPlayRate = FMath::Max(
-			1.0f,
-			HumanKickMontageMaximumPhysicalPlayRate
-		);
+		const float FastestPhysicalPlayRate = (bMarker34 && bUseHumanTurnPhysics341)
+            ? FMath::Clamp(HumanTurnMaxPlayRate341, 1.f, FMath::Max(1.f, HumanKickMontageMaximumPhysicalPlayRate))
+            : FMath::Max(1.f, HumanKickMontageMaximumPhysicalPlayRate);
 
 		if (CanHumanDribbleTurnMaintainContactAtImpact(
 			ControlledBall,
 			DesiredKickDirection,
 			TurnMontage,
 			true,
-			StrongRunDribbleTurnImpactDelay,
+			ImpactDelay34,
 			FastestPhysicalPlayRate
 		))
 		{
@@ -6012,6 +6437,13 @@ bool AThirdPersonCppCharacter::TryStartStrongRunDribbleTurnForPendingKick()
 		{
 			// Preserve PendingKickMode/Target. MoveTowardBall will now finish
 			// this live behind-ball setup before asking ExecutePendingKick again.
+            if (bLogHumanTurnContactNotify34)
+            {
+                UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] PRECHECK reject=%s p=%.1f"),
+                    TEXT("StrongTurnBeforeKickPredictedContactLoss"), PlayerSpeed2D);
+                UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] CANDIDATE %s hit=%.1f"),
+                    *GetNameSafe(TurnMontage), ImpactDelay34 * 1000.f);
+            }
 			StartHumanDribbleReposition(
 				DesiredKickDirection,
 				ControlledBall->GetActorLocation(),
@@ -6162,12 +6594,19 @@ bool AThirdPersonCppCharacter::TryStartNormalRunDribbleTurnForDirection(
 		return false;
 	}
 
+    bool bMarker34 = false;
+    float MarkerTime34 = -1.f;
+    const float ImpactDelay34 = ResolveHumanTurnImpactDelay34(TurnMontage, false, bMarker34, MarkerTime34);
+
 	float PhysicalMontagePlayRate =
 		BuildHumanKickMontagePhysicalPlayRate(
 			ControlledBall,
-			NormalRunDribbleTurnImpactDelay,
+			ImpactDelay34,
 			false
 		);
+
+    if (bMarker34 && bUseHumanTurnPhysics341)
+        PhysicalMontagePlayRate = ChooseHumanTurnRate341(ControlledBall, SafeDesiredDirection, TurnMontage, false, ImpactDelay34);
 
 	if (
 		bUseHumanKickMontagePhysicalTiming &&
@@ -6176,22 +6615,21 @@ bool AThirdPersonCppCharacter::TryStartNormalRunDribbleTurnForDirection(
 			SafeDesiredDirection,
 			TurnMontage,
 			false,
-			NormalRunDribbleTurnImpactDelay,
+			ImpactDelay34,
 			PhysicalMontagePlayRate
 		)
 	)
 	{
-		const float FastestPhysicalPlayRate = FMath::Max(
-			1.0f,
-			HumanKickMontageMaximumPhysicalPlayRate
-		);
+		const float FastestPhysicalPlayRate = (bMarker34 && bUseHumanTurnPhysics341)
+            ? FMath::Clamp(HumanTurnMaxPlayRate341, 1.f, FMath::Max(1.f, HumanKickMontageMaximumPhysicalPlayRate))
+            : FMath::Max(1.f, HumanKickMontageMaximumPhysicalPlayRate);
 
 		if (CanHumanDribbleTurnMaintainContactAtImpact(
 			ControlledBall,
 			SafeDesiredDirection,
 			TurnMontage,
 			false,
-			NormalRunDribbleTurnImpactDelay,
+			ImpactDelay34,
 			FastestPhysicalPlayRate
 		))
 		{
@@ -6199,6 +6637,13 @@ bool AThirdPersonCppCharacter::TryStartNormalRunDribbleTurnForDirection(
 		}
 		else
 		{
+            if (bLogHumanTurnContactNotify34)
+            {
+                UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] PRECHECK reject=%s p=%.1f"),
+                    TEXT("NormalTurnPredictedContactLoss"), PlayerSpeed2D);
+                UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] CANDIDATE %s hit=%.1f"),
+                    *GetNameSafe(TurnMontage), ImpactDelay34 * 1000.f);
+            }
 			StartHumanDribbleReposition(
 				SafeDesiredDirection,
 				ControlledBall->GetActorLocation(),
@@ -6247,6 +6692,19 @@ void AThirdPersonCppCharacter::StartNormalRunDribbleTurn(
 		return;
 	}
 
+    AbortHumanTurnContact34();
+    bool bMarker34 = false;
+    float MarkerTime34 = -1.f;
+    const float ImpactDelay34 = ResolveHumanTurnImpactDelay34(TurnMontage, false, bMarker34, MarkerTime34);
+    if (bMarker34)
+    {
+        // A legacy turn interrupted earlier may still have an opposite-mode timer.
+        GetWorldTimerManager().ClearTimer(StrongRunDribbleTurnImpactTimerHandle);
+        GetWorldTimerManager().ClearTimer(StrongRunDribbleTurnFinishTimerHandle);
+        ActiveStrongRunDribbleTurnDuration = 0.f;
+        ActiveStrongRunDribbleTurnElapsedTime = 0.f;
+        bIsStrongRunDribbleTurnActorRotating = false;
+    }
 	ClearHumanDribbleRepositionState();
 
 	const FVector CurrentVelocity = GetVelocity();
@@ -6302,11 +6760,14 @@ void AThirdPersonCppCharacter::StartNormalRunDribbleTurn(
 		0.05f,
 		TurnMontage->GetPlayLength()
 	);
-	const float TurnMontagePlayRate = FMath::Clamp(
+	const float TurnMontagePlayRate = (bMarker34 && bUseHumanTurnPhysics341)
+        ? FMath::Clamp(MinimumPhysicalMontagePlayRate, 1.f, FMath::Clamp(HumanTurnMaxPlayRate341, 1.f,
+            FMath::Max(1.f, HumanKickMontageMaximumPhysicalPlayRate)))
+        : FMath::Clamp(
 		FMath::Max(
 			BuildHumanKickMontagePhysicalPlayRate(
 				ControlledBall,
-				NormalRunDribbleTurnImpactDelay,
+				ImpactDelay34,
 				false
 			),
 			MinimumPhysicalMontagePlayRate
@@ -6319,14 +6780,18 @@ void AThirdPersonCppCharacter::StartNormalRunDribbleTurn(
 		TurnMontagePlayRate
 	);
 	const float MontageDuration =
-		AuthoredMontageLength / FMath::Max(1.0f, TurnMontagePlayRate);
+		AuthoredMontageLength / (FMath::Max(1.0f, TurnMontagePlayRate) *
+            (bMarker34 ? TurnMontage->RateScale : 1.f));
+
+    ArmHumanTurnContact34(TurnMontage, false, bMarker34, MarkerTime34, TurnMontagePlayRate);
 
 	ActiveNormalRunDribbleTurnDuration = MontageDuration;
 	ActiveNormalRunDribbleTurnElapsedTime = 0.0f;
 
 	if (MontagePlayResult <= 0.0f)
 	{
-		PerformNormalRunDribbleTurnImpact();
+        if (bMarker34) CancelHumanTurnContact34(TEXT("PLAY_FAILED"));
+        else PerformNormalRunDribbleTurnImpact();
 		FinishNormalRunDribbleTurnAnimation();
 		return;
 	}
@@ -6349,17 +6814,31 @@ void AThirdPersonCppCharacter::StartNormalRunDribbleTurn(
 	GetWorldTimerManager().ClearTimer(NormalRunDribbleTurnFinishTimerHandle);
 
 	const float SafeImpactDelay = FMath::Clamp(
-		NormalRunDribbleTurnImpactDelay /
+		ImpactDelay34 /
 			FMath::Max(1.0f, TurnMontagePlayRate),
 		0.0f,
 		MontageDuration
 	);
 
+    if (bHumanTurnPhysicsActive341)
+    {
+        HumanTurnExpectedHit341 = SafeImpactDelay;
+        if (bLogHumanTurnContactNotify34)
+            UE_LOG(LogTemp, Display, TEXT("[HumanTurn341] BRAKE id=%u ms=%.1f"), HumanTurnId34,
+                SoccerTurnPhysics341::BrakeDuration(bHumanTurnStrong34 ? StrongRunDribbleTurnZeroSpeedTime : NormalRunDribbleTurnZeroSpeedTime,
+                    SafeImpactDelay)*1000.f);
+    }
+    const float ImpactTimerDelay34 = bMarker34
+        ? SafeImpactDelay + FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.025f, 0.3334f)
+        : SafeImpactDelay;
+    if (bLogHumanTurnContactNotify34)
+        UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] PLAN id=%u hit=%.1f timer=%.1f"),
+            HumanTurnId34, SafeImpactDelay * 1000.f, ImpactTimerDelay34 * 1000.f);
 	GetWorldTimerManager().SetTimer(
 		NormalRunDribbleTurnImpactTimerHandle,
 		this,
 		&AThirdPersonCppCharacter::PerformNormalRunDribbleTurnImpact,
-		SafeImpactDelay,
+		ImpactTimerDelay34,
 		false
 	);
 
@@ -6374,11 +6853,13 @@ void AThirdPersonCppCharacter::StartNormalRunDribbleTurn(
 
 void AThirdPersonCppCharacter::PerformNormalRunDribbleTurnImpact()
 {
+    if (!GuardHumanTurnImpact34(false)) return;
 	if (ControlledBall == nullptr)
 	{
 		bActiveNormalRunDribbleTurnHasImpactedBall = true;
 		bActiveNormalRunDribbleTurnPhysicalContactMissed = true;
-		ReleaseHumanPhysicalPossession(
+		LogHumanTurnResult34(TEXT("NormalTurnBallMissingAtImpact"));
+        ReleaseHumanPhysicalPossession(
 			false,
 			TEXT("NormalTurnBallMissingAtImpact")
 		);
@@ -6398,17 +6879,19 @@ void AThirdPersonCppCharacter::PerformNormalRunDribbleTurnImpact()
 	if (SafeDirection.IsNearlyZero())
 	{
 		bActiveNormalRunDribbleTurnPhysicalContactMissed = true;
-		ReleaseHumanPhysicalPossession(
+		LogHumanTurnResult34(TEXT("NormalTurnDirectionInvalidAtImpact"));
+        ReleaseHumanPhysicalPossession(
 			false,
 			TEXT("NormalTurnDirectionInvalidAtImpact")
 		);
 		return;
 	}
 
-	if (!IsBallWithinHumanDribbleTurnContact(ControlledBall, SafeDirection))
+	if (!IsHumanTurnContactAllowed341(ControlledBall, SafeDirection))
 	{
 		bActiveNormalRunDribbleTurnPhysicalContactMissed = true;
-		ReleaseHumanPhysicalPossession(
+		LogHumanTurnResult34(TEXT("NormalTurnDirectionalContactMiss"));
+        ReleaseHumanPhysicalPossession(
 			false,
 			TEXT("NormalTurnDirectionalContactMiss")
 		);
@@ -6433,6 +6916,14 @@ void AThirdPersonCppCharacter::PerformNormalRunDribbleTurnImpact()
 		false
 	);
 
+    if (bHumanTurnPhysicsActive341 && ControlledBall->WouldDribbleTouchCrossOwnBody341(this,
+        ExecutedTurnDirection, ExecutedTurnTouchSpeed, ActiveNormalRunDribbleTurnUpwardSpeed))
+    {
+        bActiveNormalRunDribbleTurnPhysicalContactMissed = true;
+        LogHumanTurnResult34(TEXT("SELF_PATH"));
+        ReleaseHumanPhysicalPossession(false, TEXT("HumanTurnSelfPath341"));
+        return;
+    }
 	CurrentDribbleDirection = ExecutedTurnDirection;
 	DesiredDribbleDirection = ExecutedTurnDirection;
 
@@ -6443,6 +6934,8 @@ void AThirdPersonCppCharacter::PerformNormalRunDribbleTurnImpact()
 		ActiveNormalRunDribbleTurnUpwardSpeed,
 		false
 	);
+    MarkHumanTurnSucceeded341();
+    LogHumanTurnResult34(TEXT("DRIB_OK"));
 	LogHumanPossessionDebugEvent(
 		TEXT("TOUCH_APPLIED"),
 		TEXT("NormalTurnDribbleImpulse"),
@@ -6453,10 +6946,25 @@ void AThirdPersonCppCharacter::PerformNormalRunDribbleTurnImpact()
 
 void AThirdPersonCppCharacter::FinishNormalRunDribbleTurnAnimation()
 {
-	if (!bActiveNormalRunDribbleTurnHasImpactedBall)
-	{
-		PerformNormalRunDribbleTurnImpact();
-	}
+    if (bHumanTurnNotifyMode34 && bHumanTurnStrong34 != false) return;
+    const bool bNotify34 = bHumanTurnNotifyMode34;
+    const bool bSameBall34 = !bNotify34 || (IsValid(ControlledBall) && ControlledBall == HumanTurnBall34.Get());
+    const bool bMayResume34 = !bNotify34 || (!bHumanTurnAborting34 &&
+        SoccerControlState == ESoccerPlayerControlState::DribbleTurning);
+    const bool bInterrupted34 = bNotify34 && (IsTackleActive() || IsTackleFallReactionActive() ||
+        IsAerialActionQueuedOrPlaying());
+    if (!bActiveNormalRunDribbleTurnHasImpactedBall)
+    {
+        if (bNotify34) CancelHumanTurnContact34(TEXT("FINISH_WITHOUT_CONTACT"));
+        else PerformNormalRunDribbleTurnImpact();
+    }
+    // Never retry an expired notify or let an old finish resume another action.
+    if (bNotify34)
+    {
+        GetWorldTimerManager().ClearTimer(NormalRunDribbleTurnImpactTimerHandle);
+        GetWorldTimerManager().ClearTimer(NormalRunDribbleTurnFinishTimerHandle);
+        ResetHumanTurnContact34();
+    }
 
 	const FVector FinishedDirection = ActiveNormalRunDribbleTurnDirection;
 	const float FinishedResumeSpeed = ActiveNormalRunDribbleTurnResumeSpeed;
@@ -6479,8 +6987,24 @@ void AThirdPersonCppCharacter::FinishNormalRunDribbleTurnAnimation()
 	NormalRunDribbleTurnActorRotationCurrentDuration = 0.0f;
 	NormalRunDribbleTurnActorTotalYawDelta = 0.0f;
 
+    if (!bMayResume34) return;
+    if (bInterrupted34 || !bSameBall34)
+    {
+        if (IsValid(MatchManager) && MatchManager->GetPossessingCharacter() == this)
+            MatchManager->ReleaseControlledBallPossession(this);
+        EnterManualControl();
+        return;
+    }
+    if (bNotify34 && IsValid(MatchManager) &&
+        IsValid(MatchManager->GetPossessingCharacter()) && MatchManager->GetPossessingCharacter() != this)
+    {
+        EnterManualControl();
+        return;
+    }
 	if (bPhysicalContactMissed)
 	{
+        if (bNotify34 && IsValid(MatchManager) && MatchManager->GetPossessingCharacter() == this)
+            MatchManager->ReleaseControlledBallPossession(this);
 		EnterManualControl();
 		return;
 	}
@@ -6790,6 +7314,7 @@ void AThirdPersonCppCharacter::UpdateNormalRunDribbleTurnMovement(float DeltaTim
 	}
 
 	ActiveNormalRunDribbleTurnElapsedTime += DeltaTime;
+    if (UpdateHumanTurnMovement341(false)) return;
 
 	const float ZeroTime = FMath::Clamp(
 		NormalRunDribbleTurnZeroSpeedTime,
@@ -9190,6 +9715,7 @@ void AThirdPersonCppCharacter::UpdateStrongRunDribbleTurnMovement(float DeltaTim
 	}
 
 	ActiveStrongRunDribbleTurnElapsedTime += DeltaTime;
+    if (UpdateHumanTurnMovement341(true)) return;
 
 	const float ZeroTime = FMath::Clamp(
 		StrongRunDribbleTurnZeroSpeedTime,
@@ -9770,16 +10296,8 @@ bool AThirdPersonCppCharacter::IsBallWithinHumanFootPhysicalContact(
 		SoccerBall->GetActorLocation()
 	);
 
-	return
-		HorizontalDistance <= FMath::Max(
-			1.0f,
-			HumanFootContactMaxDistance
-		) &&
-		BallHeightFromGround >= HumanFootContactMinimumHeight &&
-		BallHeightFromGround <= FMath::Max(
-			HumanFootContactMinimumHeight,
-			HumanFootContactMaximumHeight
-		);
+	return SoccerTurnPhysics341::WithinEnvelope(HorizontalDistance, BallHeightFromGround,
+        HumanFootContactMaxDistance, HumanFootContactMinimumHeight, HumanFootContactMaximumHeight);
 }
 
 bool AThirdPersonCppCharacter::IsBallWithinHumanDribbleTurnContact(
@@ -9893,13 +10411,41 @@ bool AThirdPersonCppCharacter::CanHumanDribbleTurnMaintainContactAtImpact(
 	}
 
 	const float SafePlayRate = FMath::Max(1.0f, MontagePlayRate);
+    bool bMarker34 = false;
+    float MarkerTime34 = -1.f;
+    ResolveHumanTurnImpactDelay34(TurnMontage, bStrongRunTurn, bMarker34, MarkerTime34);
 	const float MontageDuration =
-		FMath::Max(0.05f, TurnMontage->GetPlayLength()) / SafePlayRate;
+		FMath::Max(0.05f, TurnMontage->GetPlayLength()) /
+        (SafePlayRate * (bMarker34 ? TurnMontage->RateScale : 1.f));
 	const float PredictedImpactTime = FMath::Clamp(
 		FMath::Max(0.0f, AuthoredImpactDelay) / SafePlayRate,
 		0.0f,
 		MontageDuration
 	);
+
+    if (bMarker34 && bUseHumanTurnPhysics341)
+    {
+        const float Brake = SoccerTurnPhysics341::BrakeDuration(
+            bStrongRunTurn ? StrongRunDribbleTurnZeroSpeedTime : NormalRunDribbleTurnZeroSpeedTime,
+            PredictedImpactTime);
+        const float Frame = GetWorld() ? FMath::Clamp(GetWorld()->GetDeltaSeconds(), .0f, .10f) : .025f;
+        const float Reach = FMath::Max(1.f, HumanFootContactMaxDistance - FMath::Max(0.f, HumanDribbleTurnPredictionSafetyMargin));
+        const FVector Right = FVector::CrossProduct(FVector::UpVector, SafeDirection).GetSafeNormal();
+        // Check nominal time plus one frame. No acceleration before actual contact.
+        // Linear ball extrapolation is an approximation; the live ball is not moved.
+        for (int32 Sample = 0; Sample < 2; ++Sample)
+        {
+            const float T = PredictedImpactTime + Sample * Frame;
+            const FVector Pred = RelativeLocation + BallVelocity*T - InitialPlayerDirection *
+                SoccerTurnPhysics341::BrakeDistance(InitialPlayerSpeed, T, Brake, bStrongRunTurn);
+            if (Pred.SizeSquared2D() > FMath::Square(Reach)) return false;
+            if (bRequireDirectionalDribbleTurnContact &&
+                (FVector::DotProduct(Pred, SafeDirection) < -FMath::Max(0.f, HumanDribbleTurnContactRearTolerance) ||
+                FMath::Abs(FVector::DotProduct(Pred, Right)) > FMath::Min(Reach, FMath::Max(1.f, HumanDribbleTurnContactMaxLateralOffset))))
+                return false;
+        }
+        return true;
+    }
 
 	const float DirectionDot = FMath::Clamp(
 		FVector::DotProduct(InitialPlayerDirection, SafeDirection),
