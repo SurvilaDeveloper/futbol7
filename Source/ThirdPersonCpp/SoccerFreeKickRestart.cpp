@@ -534,6 +534,11 @@ bool FSoccerFreeKickRestart::IsPreparationReady(ASoccerMatchManager& Manager)
                         Bot->GetPlayerRole() != ESoccerPlayerRole::Goalkeeper &&
                         !IsDefensiveWallMember(Bot) && !OpponentsCompletingMandatoryEscape.Contains(Bot) &&
                         !Manager.ActiveRestartEmergencyAssistedBots.Contains(Bot);
+                    const bool bReceiver332 = Bot == ReceiverAI && Bot != TakerAI && !bDefender &&
+                        Bot->GetPlayerRole() != ESoccerPlayerRole::Goalkeeper &&
+                        !IsDefensiveWallMember(Bot) && !OpponentsCompletingMandatoryEscape.Contains(Bot) &&
+                        !Manager.ActiveRestartEmergencyAssistedBots.Contains(Bot);
+                    const bool bCanReplace332 = bOrdinary || bReceiver332;
                     const bool bLocked = Bot->IsTackleActive() || Bot->IsTackleFallReactionActive() ||
                         Bot->IsTackleEvasionActive() || Bot->IsAerialActionQueuedOrPlaying() ||
                         Bot->ShouldAIKickMontageLockController() || Bot->IsAIDribbleTurnAutoPassActive() ||
@@ -658,7 +663,10 @@ bool FSoccerFreeKickRestart::IsPreparationReady(ASoccerMatchManager& Manager)
                         ++Probes;
                         if (!bDefender && bMayReplace)
                             Desired = Manager.ApplyOffsideSafetyToAttackMoveLocation(Bot, Desired, AttackOrder);
-                        if (IsValid(Manager.SoccerField)) Desired = Manager.SoccerField->ClampWorldLocationInsidePitch(Desired, 45.f);
+                        const UCapsuleComponent* ReceiverCapsule332 = bReceiver332 ? Bot->GetCapsuleComponent() : nullptr;
+                        const float CandidateInset332 = FMath::Max(45.f, ReceiverCapsule332 ? ReceiverCapsule332->GetScaledCapsuleRadius() + 10.f : 45.f);
+                        if (IsValid(Manager.SoccerField)) Desired = Manager.SoccerField->ClampWorldLocationInsidePitch(Desired, CandidateInset332);
+                        else if (bReceiver332) Desired = SoccerFieldDimensions::ClampLocationInsidePitch(Desired, CandidateInset332);
                         FNavLocation Projected;
                         if (!Nav->ProjectPointToNavigation(Desired, Projected, FVector(100.f,100.f,250.f))) return false;
                         const FVector Goal = Projected.Location;
@@ -668,9 +676,17 @@ bool FSoccerFreeKickRestart::IsPreparationReady(ASoccerMatchManager& Manager)
                         // Tiny acceptance radii (e.g. wall) can still retry the
                         // original point even if the conservative inset is zero.
                         const bool bReplace = FVector::Dist2D(Goal, Target) > FMath::Max(Within, 1.f);
-                        if (bReplace && (!bMayReplace || !bOrdinary ||
+                        if (bReplace && (!bMayReplace || !bCanReplace332 ||
                             FVector::Dist2D(Goal, R.bAlternate ? R.OriginalTarget : Target) > 900.f ||
                             FVector::Dist2D(Pos, Goal) <= FMath::Max(80.f, Radius + 20.f))) return false;
+                        if (bReceiver332)
+                        {
+                            const bool bInsideReceiver332 = IsValid(Manager.SoccerField)
+                                ? Manager.SoccerField->IsWorldLocationInsidePitch(Goal, CandidateInset332 - 1.f)
+                                : FVector::DistSquared2D(Goal, SoccerFieldDimensions::ClampLocationInsidePitch(Goal, CandidateInset332 - 1.f)) <= 1.f;
+                            if (!bInsideReceiver332 || FVector::Dist2D(Goal, RestartLocation) < 150.f ||
+                                FVector::Dist2D(Goal, Manager.ApplyOffsideSafetyToAttackMoveLocation(Bot, Goal, AttackOrder)) > 5.f) return false;
+                        }
                         if (bDefender && Bot->GetPlayerRole() != ESoccerPlayerRole::Goalkeeper &&
                             FVector::Dist2D(Goal, RestartLocation) < LegalRadius + GoalAcceptance + 5.f) return false;
                         if (Manager.IsLocationIllegalForActiveRestart(Goal, Bot->GetTeam()) &&
@@ -714,6 +730,16 @@ bool FSoccerFreeKickRestart::IsPreparationReady(ASoccerMatchManager& Manager)
                             if (!R.bAlternate) R.OriginalTarget = Target;
                             R.bAlternate = true; R.AlternateTarget = Goal; R.AlternateTarget.Z = Pos.Z;
                             R.ObservedTarget = R.AlternateTarget;
+                            if (bReceiver332)
+                            {
+                                // Update the actual receiver plan, not just a controller
+                                // override. Recaptures must preserve it and the taker
+                                // must orient the run-up to the same new receiver point.
+                                ReceiverHoldLocation = R.AlternateTarget;
+                                RecalculateRunUpGeometry(Manager);
+                                Manager.CaptureActiveRestartAITargetLocations(AreOpponentsClear(Manager));
+                                if (bLog) UE_LOG(LogTemp, Display, TEXT("[Restart332] RETARGET id=%u x=%.1f y=%.1f"), Id, Goal.X, Goal.Y);
+                            }
                             Manager.ActiveRestartAITargetLocations.Add(Bot, R.AlternateTarget);
                             Manager.ResetActiveRestartReadyHold();
                             if (bLog) UE_LOG(LogTemp, Display, TEXT("[Restart331] ALT id=%u x=%.1f y=%.1f"), Id, Goal.X, Goal.Y);
@@ -733,9 +759,9 @@ bool FSoccerFreeKickRestart::IsPreparationReady(ASoccerMatchManager& Manager)
                         const float Angle = 45.f * static_cast<float>((j + R.Attempts - 1) % 8);
                         bSent = TryCandidate(Target + Axis.RotateAngleAxis(Angle, FVector::UpVector) * (Within * 0.75f), false);
                     }
-                    // Only ordinary field players can receive a different tactical
-                    // target. Keep the radius unchanged and require a full route.
-                    if (!bSent && bOrdinary && R.Attempts >= 2)
+                    // Ordinary players and the fixed receiver may be reassigned
+                    // a verified target; preserve the taker, wall and escape roles.
+                    if (!bSent && bCanReplace332 && R.Attempts >= 2)
                     {
                         const FVector Base = R.bAlternate ? R.OriginalTarget : Target;
                         for (int32 Ring = 0; !bSent && Ring < 2; ++Ring)
@@ -1082,45 +1108,126 @@ void FSoccerFreeKickRestart::CommitLiveReceiver(
 
 FVector FSoccerFreeKickRestart::BuildReceiverDesiredMoveLocation(const ASoccerMatchManager& Manager) const
 {
-	if (!IsValid(ReceiverAI))
-	{
-		return RestartLocation;
-	}
+    if (!IsValid(ReceiverAI))
+    {
+        return RestartLocation;
+    }
 
-	FVector OwnGoalLocation = FVector::ZeroVector;
-	FVector AttackDirection = FVector::ZeroVector;
-	float FieldLength = 0.0f;
+    const FVector ReceiverPos = ReceiverAI->GetActorLocation();
+    const UCapsuleComponent* Capsule = ReceiverAI->GetCapsuleComponent();
+    const float Inset = FMath::Max(45.f, Capsule ? Capsule->GetScaledCapsuleRadius() + 10.f : 45.f);
+    const ESoccerAIOrder ReceiverOrder = Manager.GetDefaultRestartAttackOrderForCharacter(ReceiverAI);
+    auto ClampInside = [&](FVector P)
+    {
+        P = IsValid(Manager.SoccerField)
+            ? Manager.SoccerField->ClampWorldLocationInsidePitch(P, Inset)
+            : SoccerFieldDimensions::ClampLocationInsidePitch(P, Inset);
+        P.Z = ReceiverPos.Z;
+        return P;
+    };
+    auto Inside = [&](const FVector& P)
+    {
+        return IsValid(Manager.SoccerField)
+            ? Manager.SoccerField->IsWorldLocationInsidePitch(P, Inset - 1.f)
+            : FVector::DistSquared2D(P, SoccerFieldDimensions::ClampLocationInsidePitch(P, Inset - 1.f)) <= 1.f;
+    };
+    auto OffsideSafe = [&](const FVector& P)
+    {
+        return Manager.ApplyOffsideSafetyToAttackMoveLocation(ReceiverAI, P, ReceiverOrder);
+    };
 
-	if (!Manager.TryGetAttackFieldFrame(RestartTeam, OwnGoalLocation, AttackDirection, FieldLength))
-	{
-		return ReceiverAI->GetActorLocation();
-	}
+    FVector OwnGoalLocation = FVector::ZeroVector;
+    FVector AttackDirection = FVector::ZeroVector;
+    float FieldLength = 0.f;
+    if (!Manager.TryGetAttackFieldFrame(RestartTeam, OwnGoalLocation, AttackDirection, FieldLength))
+    {
+        AttackDirection = Manager.GetFieldAttackDirectionForTeam(RestartTeam);
+    }
+    AttackDirection.Z = 0.f;
+    if (!AttackDirection.Normalize()) AttackDirection = FVector::ForwardVector;
+    FVector LateralDirection = FVector::CrossProduct(FVector::UpVector, AttackDirection);
+    LateralDirection.Z = 0.f;
+    if (!LateralDirection.Normalize()) LateralDirection = FVector::RightVector;
 
-	FVector LateralDirection = FVector::CrossProduct(FVector::UpVector, AttackDirection);
-	LateralDirection.Z = 0.0f;
-	if (!LateralDirection.Normalize())
-	{
-		LateralDirection = FVector::RightVector;
-	}
+    // Measure the side in the attack frame, not world Y: the lateral axis
+    // reverses at half time and also follows a rotated pitch.
+    const float Side = FVector::DotProduct(ReceiverPos - RestartLocation, LateralDirection) >= 0.f ? 1.f : -1.f;
+    const FVector ForwardOffset = AttackDirection * Manager.OffsideRestartReceiverForwardDistance;
+    const FVector SideOffset = LateralDirection * Side * Manager.OffsideRestartReceiverLateralDistance;
+    const FVector Raw = RestartLocation + ForwardOffset + SideOffset;
+    const FVector Preferred = ClampInside(OffsideSafe(Raw));
+    UWorld* World = Manager.GetWorld();
+    UNavigationSystemV1* Nav = World ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(World) : nullptr;
+    const bool bLog = IsValid(Manager.SoccerBall) && Manager.SoccerBall->IsKickDiag1Enabled();
+    const uint32 Id = ReceiverAI->GetUniqueID();
+    int32 Probes = 0;
+    FVector Chosen = Preferred;
+    auto TryCandidate = [&](const FVector& Desired)
+    {
+        ++Probes;
+        if (!Nav || Desired.ContainsNaN()) return false;
+        const FVector Bounded = ClampInside(OffsideSafe(Desired));
+        FNavLocation Projected;
+        if (!Nav->ProjectPointToNavigation(Bounded, Projected, FVector(100.f, 100.f, 250.f))) return false;
+        FVector Goal = Projected.Location;
+        Goal.Z = ReceiverPos.Z;
+        // Projection can move the point across a touchline or offside limit.
+        // Do not clamp it again and accidentally lose its NavMesh guarantee.
+        if (Goal.ContainsNaN() || !Inside(Goal) || Goal.IsNearlyZero() ||
+            FVector::Dist2D(Goal, OffsideSafe(Goal)) > 5.f ||
+            FVector::Dist2D(Goal, RestartLocation) < 150.f) return false;
+        for (TActorIterator<ASoccerCharacterBase> It(World); It; ++It)
+        {
+            const ASoccerCharacterBase* Other = *It;
+            if (!IsValid(Other) || Other == ReceiverAI || Other->IsHidden()) continue;
+            const UCapsuleComponent* OtherCapsule = Other->GetCapsuleComponent();
+            const float Clearance = (Capsule ? Capsule->GetScaledCapsuleRadius() : 24.f) +
+                (OtherCapsule ? OtherCapsule->GetScaledCapsuleRadius() : 24.f) + 10.f;
+            if (FVector::Dist2D(Goal, Other->GetActorLocation()) < Clearance) return false;
+        }
+        // Use the actual receiver as the pathfinding context (agent settings).
+        // The small already-there case still requires valid navigation projection.
+        if (FVector::Dist2D(ReceiverPos, Goal) > 10.f)
+        {
+            UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(World, ReceiverPos, Projected.Location, ReceiverAI);
+            if (!IsValid(Path) || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.Num() < 2 ||
+                FVector::Dist2D(Path->PathPoints.Last(), Goal) > 15.f) return false;
+            for (const FVector& Point : Path->PathPoints)
+            {
+                if (Point.ContainsNaN()) return false;
+                if (IsValid(Manager.SoccerField) && !Manager.SoccerField->IsWorldLocationInsidePitch(Point)) return false;
+                if (!IsValid(Manager.SoccerField) && FVector::DistSquared2D(Point, SoccerFieldDimensions::ClampLocationInsidePitch(Point, 0.f)) > 1.f) return false;
+            }
+        }
+        Chosen = Goal;
+        return true;
+    };
 
-	const float ReceiverSide = ReceiverAI->GetActorLocation().Y >= RestartLocation.Y ? 1.0f : -1.0f;
-
-	FVector ReceiverLocation =
-		RestartLocation +
-		AttackDirection * Manager.OffsideRestartReceiverForwardDistance +
-		LateralDirection * ReceiverSide * Manager.OffsideRestartReceiverLateralDistance;
-	ReceiverLocation.Z = RestartLocation.Z;
-
-	const ESoccerAIOrder ReceiverOrder =
-		Manager.GetDefaultRestartAttackOrderForCharacter(ReceiverAI);
-
-	ReceiverLocation = Manager.ApplyOffsideSafetyToAttackMoveLocation(
-		ReceiverAI,
-		ReceiverLocation,
-		ReceiverOrder
-	);
-
-	return Manager.ProjectLocationToNavigation(ReceiverLocation, ReceiverAI);
+    // Preserve the tactical intention first; if blocked, try the other flank,
+    // shorter forward support, then nearby in-field points. No partial paths.
+    bool bFound = TryCandidate(Raw);
+    if (!bFound) bFound = TryCandidate(RestartLocation + ForwardOffset - SideOffset);
+    if (!bFound) bFound = TryCandidate(RestartLocation + ForwardOffset);
+    if (!bFound) bFound = TryCandidate(RestartLocation + ForwardOffset * 0.5f + SideOffset);
+    if (!bFound) bFound = TryCandidate(RestartLocation + ForwardOffset * 0.5f - SideOffset);
+    for (int32 Ring = 0; !bFound && Ring < 2; ++Ring)
+    {
+        for (int32 J = 0; !bFound && J < 8; ++J)
+        {
+            bFound = TryCandidate(Preferred + AttackDirection.RotateAngleAxis(45.f * J, FVector::UpVector) * (Ring == 0 ? 250.f : 500.f));
+        }
+    }
+    // A missing/disconnected NavMesh is not success. Keep a bounded tactical
+    // point and let the fixed-preparation recovery retry. Never declare ready.
+    if (bLog)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[Restart332] RECEIVER id=%u %s"), Id, *ReceiverAI->GetName());
+        UE_LOG(LogTemp, Display, TEXT("[Restart332] RAW id=%u x=%.1f y=%.1f"), Id, Raw.X, Raw.Y);
+        UE_LOG(LogTemp, Display, TEXT("[Restart332] GOAL id=%u x=%.1f y=%.1f"), Id, Chosen.X, Chosen.Y);
+        UE_LOG(LogTemp, Display, TEXT("[Restart332] CHECK id=%u route=%d probes=%d"), Id, bFound ? 1 : 0, Probes);
+        UE_LOG(LogTemp, Display, TEXT("[Restart332] CLAMP id=%u d=%.1f inset=%.1f"), Id, FVector::Dist2D(Raw, Preferred), Inset);
+    }
+    return Chosen;
 }
 
 bool FSoccerFreeKickRestart::IsCharacterTooClose(
