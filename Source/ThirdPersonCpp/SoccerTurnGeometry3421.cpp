@@ -155,6 +155,31 @@ namespace
 }
 #endif
 
+bool SoccerTurnGeometry3421::SampleContactLocal(const AActor* Owner, USkeletalMeshComponent* TurnMesh,
+    UAnimMontage* Montage, float Marker, FVector (&Out)[4])
+{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (!IsValid(Owner) || !IsValid(TurnMesh) || !IsValid(TurnMesh->SkeletalMesh)) return false;
+    FSource3421 Source;
+    if (ResolveSource3421(Montage, Marker, Source) ||
+        TurnMesh->SkeletalMesh->GetSkeleton() != Source.Sequence->GetSkeleton() ||
+        Source.Sequence->HasRootMotion() || Source.Sequence->bForceRootLock) return false;
+    const FReferenceSkeleton& Ref = Source.Sequence->GetSkeleton()->GetReferenceSkeleton();
+    const FTransform ActorWorld = Owner->GetActorTransform();
+    const FTransform MeshWorld = TurnMesh->GetComponentTransform();
+    for (int32 Point = 0; Point < 4; ++Point)
+    {
+        const FPoint3421 P = AuthoredPoint3421(Source, ResolveBone3421(Ref, TurnMesh, Point), Marker, MeshWorld);
+        if (!P.bValid) return false;
+        Out[Point] = ActorWorld.InverseTransformPosition(P.Position);
+        if (Out[Point].ContainsNaN()) return false;
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool SoccerTurnGeometry3421::ReportMontage(const AActor* Owner, USkeletalMeshComponent* TurnMesh,
     UAnimMontage* Montage, int32 Index)
 {

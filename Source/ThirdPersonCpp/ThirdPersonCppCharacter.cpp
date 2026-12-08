@@ -5466,8 +5466,38 @@ float AThirdPersonCppCharacter::ResolveHumanTurnImpactDelay34(UAnimMontage* Mont
         bOutNotify, OutMarkerTime);
 }
 
+void AThirdPersonCppCharacter::CaptureHumanTurnPlan3422(UAnimMontage* Montage,
+    bool bStrong, float Marker, float Rate, float ImpactDelay, const FVector& Direction)
+{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (!bLogHumanTurnPlanner3422 || !bHumanTurnPhysicsActive341 || !IsValid(ControlledBall) ||
+        !IsValid(Montage) || !GetWorld()) return;
+    SoccerTurnPlanner3422::FInput Input;
+    Input.Actor = GetActorTransform();
+    Input.Velocity = bStrong
+        ? ActiveStrongRunDribbleTurnInitialDirection * ActiveStrongRunDribbleTurnInitialSpeed
+        : ActiveNormalRunDribbleTurnInitialDirection * ActiveNormalRunDribbleTurnInitialSpeed;
+    Input.Direction = Direction.GetSafeNormal2D();
+    Input.AuthoredHit = ImpactDelay;
+    Input.AuthoredDuration = FMath::Max(.05f, Montage->GetPlayLength())/Montage->RateScale;
+    Input.Brake = bStrong ? StrongRunDribbleTurnZeroSpeedTime : NormalRunDribbleTurnZeroSpeedTime;
+    Input.QuickTime = bStrong ? StrongRunDribbleTurnQuickRotationDuration : NormalRunDribbleTurnQuickRotationDuration;
+    Input.QuickDegrees = bStrong ? StrongRunDribbleTurnQuickRotationDegrees : NormalRunDribbleTurnQuickRotationDegrees;
+    Input.Agility = GetPlayerProfileAgilityTurnDurationMultiplier();
+    Input.Frame = FMath::Clamp(GetWorld()->GetDeltaSeconds(), .0f, .10f);
+    Input.Rate = Rate;
+    Input.MaxRate = bUseHumanKickMontagePhysicalTiming ? FMath::Clamp(HumanTurnMaxPlayRate341, 1.f,
+        FMath::Max(1.f, HumanKickMontageMaximumPhysicalPlayRate)) : 1.f;
+    Input.ContactDistance = ControlledBall->GetBallRadiusCm() + FMath::Clamp(HumanTurnPlannerFootExtra3422,0.f,20.f);
+    Input.bStrong = bStrong;
+    SoccerTurnPlanner3422::Capture(HumanTurnPlan3422, this, GetMesh(), Montage, Marker,
+        ControlledBall, HumanTurnId34, Input);
+#endif
+}
+
 void AThirdPersonCppCharacter::ResetHumanTurnContact34()
 {
+    HumanTurnPlan3422 = SoccerTurnPlanner3422::FSnapshot();
     bHumanTurnPhysicsActive341 = false;
     bHumanTurnContactSucceeded341 = false;
     HumanTurnExpectedHit341 = 0.f;
@@ -5593,6 +5623,9 @@ bool AThirdPersonCppCharacter::GuardHumanTurnImpact34(bool bStrong)
     }
     GetWorldTimerManager().ClearTimer(bStrong ? StrongRunDribbleTurnImpactTimerHandle : NormalRunDribbleTurnImpactTimerHandle);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (bLogHumanTurnPlanner3422 && GetWorld())
+        SoccerTurnPlanner3422::ReportImpact(HumanTurnPlan3422, this, ControlledBall, HumanTurnId34,
+            GetWorld()->GetTimeSeconds() - HumanTurnStartTime34, bHumanTurnFromNotify34);
     if (bLogHumanTurnGeometry3421 && bHumanTurnFromNotify34)
         SoccerTurnGeometry3421::ReportImpact(this, GetMesh(), HumanTurnMontage34.Get(),
             HumanTurnMarker34, HumanTurnId34, ControlledBall->GetActorLocation());
@@ -6013,6 +6046,8 @@ void AThirdPersonCppCharacter::StartStrongRunDribbleTurn(
                 SoccerTurnPhysics341::BrakeDuration(bHumanTurnStrong34 ? StrongRunDribbleTurnZeroSpeedTime : NormalRunDribbleTurnZeroSpeedTime,
                     SafeImpactDelay)*1000.f);
     }
+    if (bMarker34)
+        CaptureHumanTurnPlan3422(TurnMontage, true, MarkerTime34, TurnMontagePlayRate, ImpactDelay34, SafeDesiredDirection);
     const float ImpactTimerDelay34 = bMarker34
         ? SafeImpactDelay + FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.025f, 0.3334f)
         : SafeImpactDelay;
@@ -6828,6 +6863,8 @@ void AThirdPersonCppCharacter::StartNormalRunDribbleTurn(
                 SoccerTurnPhysics341::BrakeDuration(bHumanTurnStrong34 ? StrongRunDribbleTurnZeroSpeedTime : NormalRunDribbleTurnZeroSpeedTime,
                     SafeImpactDelay)*1000.f);
     }
+    if (bMarker34)
+        CaptureHumanTurnPlan3422(TurnMontage, false, MarkerTime34, TurnMontagePlayRate, ImpactDelay34, SafeDesiredDirection);
     const float ImpactTimerDelay34 = bMarker34
         ? SafeImpactDelay + FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.025f, 0.3334f)
         : SafeImpactDelay;

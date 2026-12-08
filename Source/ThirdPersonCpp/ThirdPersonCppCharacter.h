@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "SoccerCharacterBase.h"
+#include "SoccerTurnPlanner3422.h"
 #include "ThirdPersonCppCharacter.generated.h"
 
 class ASoccerBall;
@@ -1044,6 +1045,14 @@ private:
     UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Geometry 3421")
         bool bLogHumanTurnGeometry3421 = true;
     bool bHumanTurnGeometryReported3421 = false;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Planner 3422")
+        bool bLogHumanTurnPlanner3422 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Planner 3422", meta=(ClampMin="0.0", ClampMax="20.0"))
+        float HumanTurnPlannerFootExtra3422 = 10.f;
+    SoccerTurnPlanner3422::FSnapshot HumanTurnPlan3422;
+    void CaptureHumanTurnPlan3422(UAnimMontage* Montage, bool bStrong, float Marker,
+        float Rate, float ImpactDelay, const FVector& Direction);
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Human Physics 341")
         bool bUseHumanTurnPhysics341 = true;
