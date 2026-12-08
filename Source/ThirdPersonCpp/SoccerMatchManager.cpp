@@ -59,6 +59,8 @@
 
 #include "Engine/CurveTable.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "ShowFlags.h"
 #include "Engine/World.h"
 #include "GameFramework/WorldSettings.h"
 #include "Curves/RealCurve.h"
@@ -1103,6 +1105,7 @@ void ASoccerMatchManager::CompleteSimulationStartupSIM11()
     PC->SetInputMode(FInputModeGameOnly());
     bSimulationStartedSIM1 = true;
     InitializeSimulationRulesSIM3();
+    InitializeSimulationRenderingSIM41();
     InitializeSimulationSpeedSIM4();
     StartKickoff(FirstHalfKickoffTeam);
     UE_LOG(LogTemp, Display, TEXT("[SIM1] START kickoff"));
@@ -1536,6 +1539,7 @@ void ASoccerMatchManager::EndPlay(
 )
 {
     FinishSimulationSpeedSIM4(TEXT("END_PLAY"));
+    FinishSimulationRenderingSIM41(TEXT("END_PLAY"));
     if (IsSimulationModeSIM1() && !bSimulationStartedSIM1)
     {
         Super::EndPlay(EndPlayReason);
@@ -1591,6 +1595,7 @@ void ASoccerMatchManager::Tick(float DeltaTime)
         // Even on successful startup, the normal Tick starts on the next frame.
         return;
     }
+    UpdateSimulationRenderingSIM41();
     UpdateSimulationSpeedSIM4();
     UpdateSimulationRulesSIM3(DeltaTime);
     ObserveReorganizationFollowIC6331();
@@ -3761,6 +3766,7 @@ void ASoccerMatchManager::AbortMatch5M()
 {
     if (bMatchAborted5M || CurrentMatchPeriod == ESoccerMatchPeriod::FullTime) return;
     FinishSimulationSpeedSIM4(TEXT("ABORT"));
+    FinishSimulationRenderingSIM41(TEXT("ABORT"));
     ReportSimulationRulesSIM3(TEXT("ABORT"), true);
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("ABORT"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("ABORT"), true);
@@ -3798,6 +3804,7 @@ void ASoccerMatchManager::BeginFullTime()
         UE_LOG(LogTemp, Display, TEXT("[SIM1] RESULT %d-%d t=%.2f"), PlayerTeamScore, OpponentTeamScore, TotalMatchElapsedSeconds);
     }
     FinishSimulationSpeedSIM4(TEXT("FULL_TIME"));
+    FinishSimulationRenderingSIM41(TEXT("FULL_TIME"));
     ReportSimulationRulesSIM3(TEXT("FULL_TIME"), true);
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("FULL_TIME"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("FULL_TIME"), true);
@@ -36711,4 +36718,121 @@ void ASoccerMatchManager::FinishSimulationSpeedSIM4(const TCHAR* Reason)
     S.bActive = false;
     S.bOwnRate = false;
     S.bCanControl = false;
+}
+
+// SIM4.1: use the same supported debug view mode as the manual F2 test.
+// Never change scene actors, tick groups, collision, physics, LOD or CVars.
+void ASoccerMatchManager::InitializeSimulationRenderingSIM41()
+{
+    if (!IsSimulationModeSIM1() || !bSimulationStartedSIM1 ||
+        bSimulationRenderingCapturedSIM41 || bMatchAborted5M ||
+        CurrentMatchPeriod == ESoccerMatchPeriod::FullTime) return;
+    bSimulationRenderingCapturedSIM41 = true;
+    if (!bUseSimulationUnlitRenderingSIM41)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[SIM41] SKIP disabled"));
+        return;
+    }
+#if UE_BUILD_SHIPPING || UE_BUILD_TEST
+    // Debug view modes can be compiled out. Do not force them in these builds.
+    UE_LOG(LogTemp, Display, TEXT("[SIM41] SKIP build"));
+#else
+    UWorld* World = GetWorld();
+    if (!World || !HasAuthority() || World->GetNetMode() != NM_Standalone)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[SIM41] SKIP network_or_world"));
+        return;
+    }
+    UGameViewportClient* Client = World->GetGameViewport();
+    APlayerController* PC = UGameplayStatics::GetPlayerController(World, 0);
+    if (!IsValid(Client) || Client->GetWorld() != World || !Client->Viewport ||
+        !IsValid(PC) || !PC->IsLocalController())
+    {
+        UE_LOG(LogTemp, Display, TEXT("[SIM41] SKIP no_local_viewport"));
+        return;
+    }
+    const int32 Before = Client->ViewModeIndex;
+    if (Before < 0 || Before >= static_cast<int32>(VMI_Max))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[SIM41] SKIP invalid_mode=%d"), Before);
+        return;
+    }
+    if (Before == static_cast<int32>(VMI_Unlit))
+    {
+        // No ownership: the user already selected Unlit before the match.
+        UE_LOG(LogTemp, Display, TEXT("[SIM41] KEEP already_unlit"));
+        return;
+    }
+    const FEngineShowFlags BeforeFlags = Client->EngineShowFlags;
+    // Route through the actual game viewport command. It enforces the engine's
+    // debug-view-mode restrictions (including cheat-manager/platform checks).
+    PC->ConsoleCommand(TEXT("viewmode unlit"), false);
+    if (Client->ViewModeIndex != static_cast<int32>(VMI_Unlit))
+    {
+        // A handled command is not proof of success. Restore the snapshot if
+        // the engine refused, clamped or only partially applied the mode.
+        const int32 Actual = Client->ViewModeIndex;
+        Client->ViewModeIndex = Before;
+        Client->EngineShowFlags = BeforeFlags;
+        UE_LOG(LogTemp, Warning, TEXT("[SIM41] SKIP refused old=%d actual=%d"), Before, Actual);
+        return;
+    }
+    SimulationOriginalViewModeSIM41 = Before;
+    SimulationOriginalShowFlagsSIM41 = BeforeFlags;
+    SimulationViewportSIM41 = Client;
+    bOwnSimulationViewModeSIM41 = true;
+    UE_LOG(LogTemp, Display, TEXT("[SIM41] START old=%d mode=UNLIT"), Before);
+#endif
+}
+
+void ASoccerMatchManager::UpdateSimulationRenderingSIM41()
+{
+    if (!bOwnSimulationViewModeSIM41) return;
+#if !(UE_BUILD_SHIPPING || UE_BUILD_TEST)
+    UGameViewportClient* Client = SimulationViewportSIM41.Get();
+    UWorld* World = GetWorld();
+    if (!IsValid(Client) || !World || World->GetGameViewport() != Client ||
+        Client->GetWorld() != World)
+    {
+        // Do not modify a replacement viewport/world. Teardown is idempotent.
+        FinishSimulationRenderingSIM41(TEXT("VIEWPORT_CHANGED"));
+        return;
+    }
+    if (Client->ViewModeIndex != static_cast<int32>(VMI_Unlit))
+    {
+        // Manual view-mode changes take precedence; never force F2 again.
+        UE_LOG(LogTemp, Display, TEXT("[SIM41] RELEASE external mode=%d"), Client->ViewModeIndex);
+        bOwnSimulationViewModeSIM41 = false;
+        SimulationViewportSIM41.Reset();
+    }
+#endif
+}
+
+void ASoccerMatchManager::FinishSimulationRenderingSIM41(const TCHAR* Reason)
+{
+    if (!bOwnSimulationViewModeSIM41) return;
+    // Clear ownership before any restoration, including a second EndPlay.
+    bOwnSimulationViewModeSIM41 = false;
+#if !(UE_BUILD_SHIPPING || UE_BUILD_TEST)
+    UGameViewportClient* Client = SimulationViewportSIM41.Get();
+    UWorld* World = GetWorld();
+    if (!IsValid(Client) || !World || Client->GetWorld() != World)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[SIM41] RESTORE skip=%s viewport"), Reason);
+    }
+    else if (Client->ViewModeIndex != static_cast<int32>(VMI_Unlit))
+    {
+        UE_LOG(LogTemp, Display, TEXT("[SIM41] RESTORE skip=%s external"), Reason);
+    }
+    else
+    {
+        // Exact pre-SIM41 view mode and engine show flags. Avoid another
+        // console command at teardown, when the player may no longer exist.
+        Client->ViewModeIndex = SimulationOriginalViewModeSIM41;
+        Client->EngineShowFlags = SimulationOriginalShowFlagsSIM41;
+        UE_LOG(LogTemp, Display, TEXT("[SIM41] RESTORE %s mode=%d"), Reason, Client->ViewModeIndex);
+    }
+#endif
+    SimulationViewportSIM41.Reset();
+    SimulationOriginalViewModeSIM41 = -1;
 }

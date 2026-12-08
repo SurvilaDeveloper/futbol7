@@ -20,6 +20,8 @@
 #include "SoccerCoachRuntimeDecisionTypes.h"
 #include "SoccerMatchSquadTypes.h"
 #include "SoccerSimulationSpeedSIM4.h"
+#include "Engine/EngineBaseTypes.h"
+#include "ShowFlags.h"
 #include "SoccerMatchManager.generated.h"
 
 class ASoccerBall;
@@ -41,6 +43,7 @@ class USoccerPlayerAppearanceCatalog;
 class USoccerClubProfile;
 class USoccerSquadCatalog;
 class USoccerCoachProfile;
+class UGameViewportClient;
 
 // SIM1.1: values only, independent of widgets and runtime actor identity.
 // This is the initial configuration actually materialized for a simulation.
@@ -2062,6 +2065,18 @@ private:
     void ApplySimulationSpeedSIM4(float DesiredRate, const TCHAR* Reason);
     void ReportSimulationSpeedSIM4(const TCHAR* Reason) const;
     void FinishSimulationSpeedSIM4(const TCHAR* Reason);
+
+    // SIM4.1: local viewport optimization, independent of SIM4 time dilation.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM4.1", meta = (DisplayName = "Use Simulation Unlit Rendering SIM4.1"))
+    bool bUseSimulationUnlitRenderingSIM41 = true;
+    bool bSimulationRenderingCapturedSIM41 = false;
+    bool bOwnSimulationViewModeSIM41 = false;
+    int32 SimulationOriginalViewModeSIM41 = -1;
+    TWeakObjectPtr<UGameViewportClient> SimulationViewportSIM41;
+    FEngineShowFlags SimulationOriginalShowFlagsSIM41{ESFIM_Game};
+    void InitializeSimulationRenderingSIM41();
+    void UpdateSimulationRenderingSIM41();
+    void FinishSimulationRenderingSIM41(const TCHAR* Reason);
 
     // SIM3 only observes the existing referee and match-state machine.
     UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM3")
