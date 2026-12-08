@@ -19,6 +19,7 @@
 #include "SoccerCoachMatchPlanTypes.h"
 #include "SoccerCoachRuntimeDecisionTypes.h"
 #include "SoccerMatchSquadTypes.h"
+#include "SoccerSimulationSpeedSIM4.h"
 #include "SoccerMatchManager.generated.h"
 
 class ASoccerBall;
@@ -2047,6 +2048,20 @@ private:
     bool ConfigureSimulationClubsSIM1();
     bool BuildSimulationCameraTransformSIM1(FTransform& OutTransform, float& OutFOV) const;
     bool LogSimulationRosterSIM1(const TCHAR* Event, bool bPrint = true) const;
+
+    // SIM4: capture once after the pre-match menus; default x1 is observational.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM4", meta = (DisplayName = "Simulation Speed Multiplier SIM4", ClampMin = "1.0", ClampMax = "4.0", UIMin = "1.0", UIMax = "4.0"))
+    float SimulationSpeedMultiplierSIM4 = 1.0f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM4")
+    bool bUseSimulationFrameGuardSIM4 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM4", meta = (DisplayName = "Simulation Max Frame Milliseconds SIM4", ClampMin = "40.0", ClampMax = "100.0"))
+    float SimulationMaxFrameMillisecondsSIM4 = 60.0f;
+    FSimulationSpeedRuntimeSIM4 SimulationSpeedRuntimeSIM4;
+    void InitializeSimulationSpeedSIM4();
+    void UpdateSimulationSpeedSIM4();
+    void ApplySimulationSpeedSIM4(float DesiredRate, const TCHAR* Reason);
+    void ReportSimulationSpeedSIM4(const TCHAR* Reason) const;
+    void FinishSimulationSpeedSIM4(const TCHAR* Reason);
 
     // SIM3 only observes the existing referee and match-state machine.
     UPROPERTY(EditAnywhere, Category = "Soccer|Simulation|SIM3")

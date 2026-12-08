@@ -59,6 +59,8 @@
 
 #include "Engine/CurveTable.h"
 #include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "GameFramework/WorldSettings.h"
 #include "Curves/RealCurve.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -1101,6 +1103,7 @@ void ASoccerMatchManager::CompleteSimulationStartupSIM11()
     PC->SetInputMode(FInputModeGameOnly());
     bSimulationStartedSIM1 = true;
     InitializeSimulationRulesSIM3();
+    InitializeSimulationSpeedSIM4();
     StartKickoff(FirstHalfKickoffTeam);
     UE_LOG(LogTemp, Display, TEXT("[SIM1] START kickoff"));
 }
@@ -1532,6 +1535,7 @@ void ASoccerMatchManager::EndPlay(
 	const EEndPlayReason::Type EndPlayReason
 )
 {
+    FinishSimulationSpeedSIM4(TEXT("END_PLAY"));
     if (IsSimulationModeSIM1() && !bSimulationStartedSIM1)
     {
         Super::EndPlay(EndPlayReason);
@@ -1587,6 +1591,7 @@ void ASoccerMatchManager::Tick(float DeltaTime)
         // Even on successful startup, the normal Tick starts on the next frame.
         return;
     }
+    UpdateSimulationSpeedSIM4();
     UpdateSimulationRulesSIM3(DeltaTime);
     ObserveReorganizationFollowIC6331();
     // 5M: the controller intentionally freezes gameplay during session pause/abort.
@@ -3755,6 +3760,7 @@ void ASoccerMatchManager::CompleteHalfTime()
 void ASoccerMatchManager::AbortMatch5M()
 {
     if (bMatchAborted5M || CurrentMatchPeriod == ESoccerMatchPeriod::FullTime) return;
+    FinishSimulationSpeedSIM4(TEXT("ABORT"));
     ReportSimulationRulesSIM3(TEXT("ABORT"), true);
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("ABORT"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("ABORT"), true);
@@ -3791,6 +3797,7 @@ void ASoccerMatchManager::BeginFullTime()
         LogSimulationRosterSIM1(TEXT("FULL_TIME"));
         UE_LOG(LogTemp, Display, TEXT("[SIM1] RESULT %d-%d t=%.2f"), PlayerTeamScore, OpponentTeamScore, TotalMatchElapsedSeconds);
     }
+    FinishSimulationSpeedSIM4(TEXT("FULL_TIME"));
     ReportSimulationRulesSIM3(TEXT("FULL_TIME"), true);
     FlushCollectiveTriangleDiagnosticsIC31(TEXT("FULL_TIME"), true);
     FlushCollectiveDefenseDiagnosticsIC5(TEXT("FULL_TIME"), true);
@@ -36496,4 +36503,212 @@ void ASoccerMatchManager::ReportSimulationRulesSIM3(const TCHAR* Reason, bool bF
     UE_LOG(LogTemp, Display, TEXT("[SIM3] WARN enter=%d wait=%d human=%d"), Rules.EnterFailures, Rules.WaitWarnings, Rules.HumanClaims);
     UE_LOG(LogTemp, Display, TEXT("[SIM3] AUDIT mask=%d final=%d"), Mask, bFinal ? 1 : 0);
     Rules.bFinal = bFinal;
+}
+
+// SIM4: accelerate the existing autonomous match, not an alternative simulation.
+// Do not rescale the match clock, ball forces, animation rates, timers or rules.
+void ASoccerMatchManager::InitializeSimulationSpeedSIM4()
+{
+    if (!IsSimulationModeSIM1() || !bSimulationStartedSIM1 || SimulationSpeedRuntimeSIM4.bActive) return;
+    UWorld* World = GetWorld();
+    if (!World || !World->GetWorldSettings()) return;
+
+    SimulationSpeedRuntimeSIM4 = FSimulationSpeedRuntimeSIM4();
+    auto& S = SimulationSpeedRuntimeSIM4;
+    S.bActive = true;
+    S.Requested = SoccerSimulationSpeedSIM4::RequestedRate(SimulationSpeedMultiplierSIM4);
+    S.BudgetSeconds = SoccerSimulationSpeedSIM4::FrameBudget(SimulationMaxFrameMillisecondsSIM4);
+    S.bGuard = bUseSimulationFrameGuardSIM4;
+    S.OriginalRate = UGameplayStatics::GetGlobalTimeDilation(World);
+    S.AppliedRate = S.OriginalRate;
+    S.MinRate = S.MaxRate = S.OriginalRate;
+    S.StartReal = S.LastReal = S.LastReportReal = S.WindowReal = FPlatformTime::Seconds();
+    S.StartWorld = World->GetTimeSeconds();
+    S.NextRaiseReal = S.StartReal;
+    // Only take control of a normal, local, standalone world. Do not overwrite
+    // an existing slow-motion system or a cinematic dilation.
+    S.bCanControl = HasAuthority() && World->GetNetMode() == NM_Standalone &&
+        FMath::IsNearlyEqual(S.OriginalRate, 1.f, 0.001f) &&
+        FMath::IsNearlyEqual(World->GetWorldSettings()->GetEffectiveTimeDilation(), S.OriginalRate, 0.001f);
+    UE_LOG(LogTemp, Display, TEXT("[SIM4] START goal=%.2f guard=%d cap=%.1f"),
+        S.Requested, S.bGuard ? 1 : 0, S.BudgetSeconds * 1000.f);
+    if (!S.bCanControl && S.Requested > 1.f)
+        UE_LOG(LogTemp, Warning, TEXT("[SIM4] BYPASS external_or_network rate=%.2f"), S.OriginalRate);
+}
+
+void ASoccerMatchManager::ApplySimulationSpeedSIM4(float DesiredRate, const TCHAR* Reason)
+{
+    auto& S = SimulationSpeedRuntimeSIM4;
+    UWorld* World = GetWorld();
+    if (!S.bActive || !S.bCanControl || !World || !World->GetWorldSettings()) return;
+    DesiredRate = FMath::Clamp(DesiredRate, 1.f, S.Requested);
+    const float Before = UGameplayStatics::GetGlobalTimeDilation(World);
+    if (!FMath::IsNearlyEqual(Before, S.AppliedRate, 0.001f))
+    {
+        S.bCanControl = false;
+        S.bOwnRate = false;
+        S.AppliedRate = Before;
+        UE_LOG(LogTemp, Warning, TEXT("[SIM4] BYPASS external rate=%.2f"), Before);
+        return;
+    }
+    if (FMath::IsNearlyEqual(DesiredRate, Before, 0.001f)) return;
+
+    UGameplayStatics::SetGlobalTimeDilation(World, DesiredRate);
+    const float Actual = UGameplayStatics::GetGlobalTimeDilation(World);
+    S.AppliedRate = Actual;
+    S.bOwnRate = !FMath::IsNearlyEqual(Actual, S.OriginalRate, 0.001f);
+    S.MinRate = FMath::Min(S.MinRate, Actual);
+    S.MaxRate = FMath::Max(S.MaxRate, Actual);
+    if (Actual < Before - 0.001f && FCString::Strcmp(Reason, TEXT("PAUSE")) != 0) ++S.Reductions;
+    UE_LOG(LogTemp, Display, TEXT("[SIM4] RATE %s old=%.2f new=%.2f"), Reason, Before, Actual);
+    // If engine settings clamp the request, stop attempting higher rates.
+    if (!FMath::IsNearlyEqual(Actual, DesiredRate, 0.001f))
+    {
+        // Return to the safe baseline rather than leaving an unverified clamped
+        // rate that the frame guard can no longer lower.
+        UGameplayStatics::SetGlobalTimeDilation(World, S.OriginalRate);
+        S.AppliedRate = UGameplayStatics::GetGlobalTimeDilation(World);
+        S.bOwnRate = !FMath::IsNearlyEqual(S.AppliedRate, S.OriginalRate, 0.001f);
+        S.bCanControl = false;
+        UE_LOG(LogTemp, Warning, TEXT("[SIM4] BYPASS clamp rate=%.2f"), S.AppliedRate);
+    }
+}
+
+void ASoccerMatchManager::UpdateSimulationSpeedSIM4()
+{
+    auto& S = SimulationSpeedRuntimeSIM4;
+    UWorld* World = GetWorld();
+    if (!S.bActive || !World || !World->GetWorldSettings()) return;
+    const double Now = FPlatformTime::Seconds();
+    const double RealStep = Now - S.LastReal;
+    S.LastReal = Now;
+    const float GlobalRate = UGameplayStatics::GetGlobalTimeDilation(World);
+    const float EffectiveRate = World->GetWorldSettings()->GetEffectiveTimeDilation();
+    if (S.bCanControl && !FMath::IsNearlyEqual(GlobalRate, S.AppliedRate, 0.001f))
+    {
+        S.bCanControl = false;
+        S.bOwnRate = false;
+        S.AppliedRate = GlobalRate;
+        UE_LOG(LogTemp, Warning, TEXT("[SIM4] BYPASS external rate=%.2f"), GlobalRate);
+    }
+    else if (S.bCanControl && !FMath::IsNearlyEqual(EffectiveRate, GlobalRate, 0.001f))
+    {
+        // Restore only our global contribution; leave the cinematic owner alone.
+        ApplySimulationSpeedSIM4(S.OriginalRate, TEXT("CINEMATIC"));
+        S.bCanControl = false;
+        UE_LOG(LogTemp, Warning, TEXT("[SIM4] BYPASS effective rate=%.2f"), EffectiveRate);
+    }
+    if (!S.bCanControl)
+    {
+        // A later external change must not be overwritten at teardown either.
+        if (S.bOwnRate && !FMath::IsNearlyEqual(GlobalRate, S.AppliedRate, 0.001f)) S.bOwnRate = false;
+        if (!S.bOwnRate) S.AppliedRate = UGameplayStatics::GetGlobalTimeDilation(World);
+    }
+
+    const bool bPaused = bSessionPaused5M || UGameplayStatics::IsGamePaused(World);
+    if (bPaused)
+    {
+        if (!S.bPreviousPaused && S.bCanControl && S.bOwnRate)
+            ApplySimulationSpeedSIM4(1.f, TEXT("PAUSE"));
+        S.bPreviousPaused = true;
+        S.PeakRawSeconds = 0.f;
+        S.WindowReal = Now;
+        S.NextRaiseReal = Now;
+    }
+    else if (S.bPreviousPaused)
+    {
+        // Ignore the first sample after startup/resume, which may straddle a pause.
+        S.bPreviousPaused = false;
+        S.PeakRawSeconds = 0.f;
+        S.WindowReal = Now;
+    }
+    else
+    {
+        // World delta, not the manager's actor-specific delta. Rates set here
+        // apply to the next world frame. The current frame has already started.
+        const float Step = World->GetDeltaSeconds();
+        if (FMath::IsFinite(Step) && Step > 0.f && FMath::IsFinite(RealStep) && RealStep > 0.0)
+        {
+            ++S.Frames;
+            S.ActiveRealSeconds += RealStep;
+            S.SampleWorldSeconds += static_cast<double>(Step);
+            S.MaxFrameSeconds = FMath::Max(S.MaxFrameSeconds, Step);
+            if (Step > S.BudgetSeconds + 0.0001f) ++S.OverBudgetFrames;
+
+            if (S.bCanControl && S.Requested > 1.f && FMath::IsFinite(EffectiveRate) && EffectiveRate > 0.f)
+            {
+                if (!S.bGuard)
+                {
+                    ApplySimulationSpeedSIM4(S.Requested, TEXT("REQUEST"));
+                }
+                else
+                {
+                    const float Raw = FMath::Max(Step / EffectiveRate, static_cast<float>(RealStep));
+                    S.PeakRawSeconds = FMath::Max(S.PeakRawSeconds, Raw);
+                    const float InstantSafe = SoccerSimulationSpeedSIM4::SafeRate(S.Requested, S.BudgetSeconds, Raw);
+                    if (Step > S.BudgetSeconds + 0.0001f && InstantSafe < S.AppliedRate - 0.001f)
+                    {
+                        ApplySimulationSpeedSIM4(InstantSafe, TEXT("FRAME_LIMIT"));
+                        S.NextRaiseReal = Now + 2.0;
+                        S.WindowReal = Now;
+                        S.PeakRawSeconds = Raw;
+                    }
+                    else if (Now - S.WindowReal >= 1.0)
+                    {
+                        const float Safe = SoccerSimulationSpeedSIM4::SafeRate(S.Requested, S.BudgetSeconds, S.PeakRawSeconds);
+                        const float Next = SoccerSimulationSpeedSIM4::NextRate(S.AppliedRate, Safe, Now >= S.NextRaiseReal);
+                        if (Next < S.AppliedRate - 0.001f) S.NextRaiseReal = Now + 2.0;
+                        ApplySimulationSpeedSIM4(Next, Next < S.AppliedRate ? TEXT("FRAME_LIMIT") : TEXT("RAMP"));
+                        S.WindowReal = Now;
+                        S.PeakRawSeconds = 0.f;
+                    }
+                }
+            }
+        }
+    }
+    if (Now - S.LastReportReal >= 15.0)
+    {
+        S.LastReportReal = Now;
+        ReportSimulationSpeedSIM4(TEXT("PERIODIC"));
+    }
+}
+
+void ASoccerMatchManager::ReportSimulationSpeedSIM4(const TCHAR* Reason) const
+{
+    const auto& S = SimulationSpeedRuntimeSIM4;
+    const UWorld* World = GetWorld();
+    if (!S.bActive || !World) return;
+    const double Real = FMath::Max(0.0, FPlatformTime::Seconds() - S.StartReal);
+    const double Simulated = FMath::Max(0.0, static_cast<double>(World->GetTimeSeconds()) - S.StartWorld);
+    const double Actual = Real > 0.0 ? Simulated / Real : 0.0;
+    const double ActiveRate = S.ActiveRealSeconds > 0.0 ? S.SampleWorldSeconds / S.ActiveRealSeconds : 0.0;
+    const double AverageMs = S.Frames > 0 ? S.SampleWorldSeconds * 1000.0 / S.Frames : 0.0;
+    UE_LOG(LogTemp, Display, TEXT("[SIM4] REPORT %s"), Reason);
+    UE_LOG(LogTemp, Display, TEXT("[SIM4] TIME real=%.1f sim=%.1f match=%.1f"), Real, Simulated, TotalMatchElapsedSeconds);
+    UE_LOG(LogTemp, Display, TEXT("[SIM4] RATE goal=%.2f now=%.2f real=%.2f"), S.Requested, S.AppliedRate, Actual);
+    UE_LOG(LogTemp, Display, TEXT("[SIM4] ACTIVE x=%.2f frames=%d"), ActiveRate, S.Frames);
+    UE_LOG(LogTemp, Display, TEXT("[SIM4] FRAME avg=%.1f max=%.1f over=%d"), AverageMs, S.MaxFrameSeconds * 1000.f, S.OverBudgetFrames);
+    UE_LOG(LogTemp, Display, TEXT("[SIM4] GUARD min=%.2f max=%.2f down=%d"), S.MinRate, S.MaxRate, S.Reductions);
+}
+
+void ASoccerMatchManager::FinishSimulationSpeedSIM4(const TCHAR* Reason)
+{
+    auto& S = SimulationSpeedRuntimeSIM4;
+    if (!S.bActive) return;
+    ReportSimulationSpeedSIM4(Reason);
+    UWorld* World = GetWorld();
+    if (S.bOwnRate && World && World->GetWorldSettings())
+    {
+        const float Current = UGameplayStatics::GetGlobalTimeDilation(World);
+        if (FMath::IsNearlyEqual(Current, S.AppliedRate, 0.001f))
+        {
+            UGameplayStatics::SetGlobalTimeDilation(World, S.OriginalRate);
+            UE_LOG(LogTemp, Display, TEXT("[SIM4] RESTORE rate=%.2f"), UGameplayStatics::GetGlobalTimeDilation(World));
+        }
+        else
+            UE_LOG(LogTemp, Warning, TEXT("[SIM4] RESTORE skip external=%.2f"), Current);
+    }
+    S.bActive = false;
+    S.bOwnRate = false;
+    S.bCanControl = false;
 }
