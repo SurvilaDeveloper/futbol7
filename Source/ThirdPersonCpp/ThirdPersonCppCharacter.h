@@ -367,6 +367,7 @@ protected:
 	float FreeShotPredictionDriftCm6AO5 = 24.f;
 	UPROPERTY(EditAnywhere, Category = "Soccer|Kick Timing|Free Shot Planning", meta = (ClampMin = "0.05", ClampMax = "0.5"))
 	float FreeShotRecheckSeconds6AO5 = 0.12f;
+	float GetHumanFootImpactMaxDistance3432() const;
 	bool IsBallWithinHumanFootPhysicalContact(
 		const ASoccerBall* SoccerBall
 	) const;
@@ -768,6 +769,10 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Control|Physical Contact", meta = (ClampMin = "1.0"))
 		float HumanFootContactMaxDistance = 92.0f;
+
+	// HumanTurn34.2.3.2: independent impact ceiling, including Blueprint overrides.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Control|Physical Contact", meta = (ClampMin = "1.0", ClampMax = "100.0"))
+		float HumanFootImpactMaxDistance3432 = 92.0f;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Control|Physical Contact")
 		float HumanFootContactMinimumHeight = -15.0f;

@@ -1248,7 +1248,7 @@ void AThirdPersonCppCharacter::LogHumanPossessionDebugEvent(
 	);
 	const float MaximumDirectionalLateralDistance = FMath::Min(
 		FMath::Max(1.0f, HumanDribbleTurnContactMaxLateralOffset),
-		FMath::Max(1.0f, HumanFootContactMaxDistance)
+		FMath::Max(1.0f, GetHumanFootImpactMaxDistance3432())
 	);
 	const float CurrentTime = GetWorld() != nullptr
 		? GetWorld()->GetTimeSeconds()
@@ -1278,7 +1278,7 @@ void AThirdPersonCppCharacter::LogHumanPossessionDebugEvent(
 		HorizontalDistance,
 		PhysicalPossessionDistance,
 		bFootContact ? TEXT("YES") : TEXT("NO"),
-		HumanFootContactMaxDistance,
+		GetHumanFootImpactMaxDistance3432(),
 		BallHeightFromGround,
 		HumanFootContactMinimumHeight,
 		HumanFootContactMaximumHeight,
@@ -2336,17 +2336,9 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 
 	if (bFreeShotPlanValid6AO5 || bFreeShotPrepared6AO5 || FreeShotDetourPhase6AO5 != 0) ResetFreeShotPlan6AO5();
 
-	// 6AO.5.5: a normal left-click auto-pass does not need a preparation pose.
-	// Keep aerial reception, steal, cooldown and restart rules above this gate.
-	if (bCanPossessBall && !bIsHumanStealAttemptActive &&
-		!(IsValid(MatchManager) && MatchManager->CanHumanFootRestartTakerExecuteNow(this)) &&
-		CanExecuteImmediateAutoPass6AO55())
-	{
-		ClearHumanDribbleRepositionState();
-		if (bHumanJumpHeaderRequestActive) ClearHumanJumpHeaderRequest(false, false);
-		ExecutePendingKick();
-		return;
-	}
+	// HumanTurn34.2.3.2: do not execute the immediate self-pass here.
+	// The active setup below owns the frame; the common contact gate later
+	// calls ExecutePendingKick, which gives a strong turn first refusal.
 
 	// A strong change of direction requested while chasing may need a physical
 	// setup behind the live ball before its montage can start. Keep that setup
@@ -2360,7 +2352,7 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 	)
 	{
 		const float PendingKickSetupMaximumDistance = FMath::Max(
-			FMath::Max(1.0f, HumanPhysicalPossessionMaxDistance),
+			FMath::Max(FMath::Max(1.0f, HumanPhysicalPossessionMaxDistance), HumanFootContactMaxDistance),
 			FMath::Max(1.0f, HumanDribbleRepositionBehindDistance) +
 				FMath::Max(1.0f, HumanDribbleRepositionSetupAcceptanceRadius) +
 				1.0f
@@ -2431,7 +2423,13 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 
 			if (bHumanDribbleRepositionPreparedTouch)
 			{
-				if (bCanPossessBall)
+				if (!IsBallWithinHumanFootPhysicalContact(ControlledBall))
+				{
+					// A prepared direction is not a foot impact. Close the live gap
+					// without erasing the order or bypassing the preparation.
+					AddMovementInput(ToBall.GetSafeNormal(), 1.0f);
+				}
+				else if (bCanPossessBall)
 				{
 					ExecutePendingKick();
 				}
@@ -2520,12 +2518,15 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 		return;
 	}
 
-	const float RequiredDistanceToBall =
-		bHasPendingKick
-		? KickExecutionDistance
-		: BallPossessionDistance;
+	const bool bRestart3432 = IsValid(MatchManager) && MatchManager->CanHumanFootRestartTakerExecuteNow(this);
+	const bool bOpenAuto3432 = bImmediatePassKickImpact6AO55 && !bRestart3432 && !bIsHumanStealAttemptActive &&
+		PendingKickMode == ESoccerPendingKickMode::KickAndFollow;
+	const float RequiredDistanceToBall = bOpenAuto3432
+		? FMath::Max(KickExecutionDistance, GetHumanFootImpactMaxDistance3432())
+		: (bHasPendingKick ? KickExecutionDistance : BallPossessionDistance);
+	const bool bWithinContact3432 = bRestart3432 || IsBallWithinHumanFootPhysicalContact(ControlledBall);
 
-	if (DistanceToBall <= RequiredDistanceToBall && bCanPossessBall)
+	if (DistanceToBall <= RequiredDistanceToBall && bCanPossessBall && bWithinContact3432)
 	{
 		if (!bHasPendingKick)
 		{
@@ -2559,7 +2560,8 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 	}
 
 	const FVector DirectionToPursuitTarget =
-		ToPursuitTarget.GetSafeNormal();
+		(!bWithinContact3432 && DistanceToBall <= FMath::Max(RequiredDistanceToBall, GetHumanFootImpactMaxDistance3432()))
+		? ToBall.GetSafeNormal() : ToPursuitTarget.GetSafeNormal();
 
 	AddMovementInput(DirectionToPursuitTarget, 1.0f);
 
@@ -2660,7 +2662,7 @@ bool AThirdPersonCppCharacter::BuildFreeShotPlan6AO5(float Now)
 	if (!ControlledBall->BuildPredictedTrajectory(2.5f, 0.05f, Samples)) return false;
 	const FVector Player = GetActorLocation();
 	const float GroundZ = Player.Z - Capsule->GetScaledCapsuleHalfHeight();
-	const float Reach = FMath::Max(1.f, FMath::Min(HumanFootContactMaxDistance, ChargedKickAlignedMaxDistance));
+	const float Reach = FMath::Max(1.f, FMath::Min(GetHumanFootImpactMaxDistance3432(), ChargedKickAlignedMaxDistance));
 	const float StandOff = FMath::Min(Reach * 0.80f, FMath::Max(1.f, HumanDribbleRepositionBehindDistance));
 	const float Speed = FMath::Max(1.f, GetEnergyAdjustedFastRunSpeed());
 	const float Enter = FMath::Max(2.f, FreeShotPreparationEnterCm6AO5);
@@ -2922,7 +2924,7 @@ void AThirdPersonCppCharacter::MoveTowardFreeChargedShot6AO2(const FVector& Purs
 	}
 	FVector Facing = bFreeShotPlanValid6AO5 ? FreeShotFacing6AO5 : (PendingKickTarget - Ball).GetSafeNormal2D();
 	if (Facing.IsNearlyZero()) Facing = GetActorForwardVector().GetSafeNormal2D();
-	const float Reach = FMath::Max(1.f, FMath::Min(HumanFootContactMaxDistance, ChargedKickAlignedMaxDistance));
+	const float Reach = FMath::Max(1.f, FMath::Min(GetHumanFootImpactMaxDistance3432(), ChargedKickAlignedMaxDistance));
 	const float StandOff = FMath::Min(Reach * 0.80f, FMath::Max(1.f, HumanDribbleRepositionBehindDistance));
 	// Until a real plan is available, approach from our own side of the ball.
 	// Do not chase an invented point on the opposite side of the live ball.
@@ -4593,7 +4595,7 @@ void AThirdPersonCppCharacter::RedirectAutoPassBallTowardTargetIfNeeded(float Di
 	{
 		const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 			TEXT("AUTO"),
-			TEXT("AUTO_REDIRECT"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+			TEXT("AUTO_REDIRECT"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 		ControlledBall->DribbleTouch(
 			DirectionToTarget,
 			DesiredRedirectSpeed,
@@ -4632,6 +4634,13 @@ void AThirdPersonCppCharacter::StartControlledReceptionCarry(
 	{
 		return;
 	}
+	// Even a logical possession is not permission to change a distant ball's velocity.
+	if (!IsBallWithinHumanFootPhysicalContact(ControlledBall))
+	{
+		LogHumanPossessionDebugEvent(TEXT("TOUCH_WAIT"), TEXT("ReceptionOutsideImpactReach3432"));
+		return;
+	}
+
 
 	FVector CurrentVelocity = GetVelocity();
 	CurrentVelocity.Z = 0.0f;
@@ -4687,7 +4696,7 @@ void AThirdPersonCppCharacter::StartControlledReceptionCarry(
 	{
 		const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 			TEXT("DRIB"),
-			TEXT("RECEPTION"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+			TEXT("RECEPTION"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 		ControlledBall->DribbleTouch(
 			Forward,
 			FMath::Max(0.0f, SoftTouchSpeed),
@@ -5385,7 +5394,7 @@ void AThirdPersonCppCharacter::UpdatePhysicalDribbleControl()
 		{
 			const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 				TEXT("DRIB"),
-				bSkipRedundantTurnMontage ? TEXT("DRIB_PREPARED") : TEXT("DRIB_DIRECT"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+				bSkipRedundantTurnMontage ? TEXT("DRIB_PREPARED") : TEXT("DRIB_DIRECT"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 			ControlledBall->DribbleTouch(
 				CurrentDribbleDirection,
 				TouchSpeedToUse,
@@ -5743,6 +5752,13 @@ UAnimMontage* AThirdPersonCppCharacter::SelectStrongRunDribbleTurnMontageForDire
 	OutAngleDegrees = 0.0f;
 
 	FVector CurrentDirection = CurrentDribbleDirection;
+	if (SoccerControlState == ESoccerPlayerControlState::ChasingBall &&
+		PendingKickMode == ESoccerPendingKickMode::KickAndFollow &&
+		!GetVelocity().IsNearlyZero())
+	{
+		// Use the actual approach direction, not a stale dribble heading.
+		CurrentDirection = GetVelocity();
+	}
 	CurrentDirection.Z = 0.0f;
 	CurrentDirection = CurrentDirection.GetSafeNormal();
 
@@ -6239,7 +6255,7 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 			{
 				const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 					ActiveStrongRunDribbleTurnKickMode == ESoccerPendingKickMode::KickAndFollow ? TEXT("AUTO") : ((bActiveStrongRunDribbleTurnUsesChargedTrajectory || IsPlayerProfileShotTarget(ExecutedKickTarget)) ? TEXT("SHOT") : TEXT("PASS")),
-					TEXT("TURN_STRONG"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+					TEXT("TURN_STRONG"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 				ControlledBall->ChargedKickToTarget(
 					ExecutedKickTarget,
 					ExecutedKickHorizontalSpeed
@@ -6252,7 +6268,7 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 			{
 				const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 					ActiveStrongRunDribbleTurnKickMode == ESoccerPendingKickMode::KickAndFollow ? TEXT("AUTO") : ((bActiveStrongRunDribbleTurnUsesChargedTrajectory || IsPlayerProfileShotTarget(ExecutedKickTarget)) ? TEXT("SHOT") : TEXT("PASS")),
-					TEXT("TURN_STRONG"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+					TEXT("TURN_STRONG"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 				ControlledBall->KickToTarget(
 					ExecutedKickTarget,
 					ExecutedKickHorizontalSpeed,
@@ -6316,7 +6332,7 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 	{
 		const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 			TEXT("DRIB"),
-			TEXT("TURN_STRONG"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+			TEXT("TURN_STRONG"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 		ControlledBall->DribbleTouch(
 			ExecutedTurnDirection,
 			ExecutedTurnTouchSpeed,
@@ -6542,6 +6558,11 @@ bool AThirdPersonCppCharacter::TryStartStrongRunDribbleTurnForPendingKick()
                 UE_LOG(LogTemp, Display, TEXT("[HumanTurn34] CANDIDATE %s hit=%.1f"),
                     *GetNameSafe(TurnMontage), ImpactDelay34 * 1000.f);
             }
+			if (SoccerControlState != ESoccerPlayerControlState::ChasingBall)
+			{
+				EnterChasingBall();
+				ActivateHumanBallClaim();
+			}
 			StartHumanDribbleReposition(
 				DesiredKickDirection,
 				ControlledBall->GetActorLocation(),
@@ -7031,7 +7052,7 @@ void AThirdPersonCppCharacter::PerformNormalRunDribbleTurnImpact()
 	{
 		const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 			TEXT("DRIB"),
-			TEXT("TURN_NORMAL"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+			TEXT("TURN_NORMAL"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 		ControlledBall->DribbleTouch(
 			ExecutedTurnDirection,
 			ExecutedTurnTouchSpeed,
@@ -8551,7 +8572,9 @@ void AThirdPersonCppCharacter::StoreKickTarget(ESoccerPendingKickMode KickMode)
 			ControlledBall->GetActorLocation()
 		);
 
-		if (DistanceToBall <= KickExecutionDistance || CanExecuteImmediateAutoPass6AO55())
+		if (DistanceToBall <= KickExecutionDistance ||
+			(bImmediatePassKickImpact6AO55 && PendingKickMode == ESoccerPendingKickMode::KickAndFollow &&
+			 IsBallWithinHumanFootPhysicalContact(ControlledBall)))
 		{
 			ExecutePendingKick();
 		}
@@ -8752,26 +8775,28 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 		return;
 	}
 
-	const bool bImmediateAutoPass6AO55 = !bHumanRestartExecution && CanExecuteImmediateAutoPass6AO55();
-	if (bImmediateAutoPass6AO55)
+	// Open-play turn montages get first refusal, before immediate self-passes.
+	// A completed fallback setup must not start the same rejected turn again.
+	if (!bHumanRestartExecution && !bPlannedFreeShot6AO5 &&
+		!bHumanDribbleRepositionPreparedTouch &&
+		TryStartStrongRunDribbleTurnForPendingKick())
 	{
-		ClearHumanDribbleRepositionState();
-		if (bHumanAerialCalibrationLog6AO1)
-		{
-			UE_LOG(LogTemp, Display, TEXT("[KickTiming6AO55] LEFT FIRST CONTACT distance=%.1f playerSpeed=%.1f ballSpeed=%.1f"),
-				FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()),
-				GetVelocity().Size2D(), ControlledBall->GetBallPhysicsVelocity().Size2D());
-		}
+		if (bLogHumanTurnContactNotify34)
+			UE_LOG(LogTemp, Display, TEXT("[HumanTurn3432] %s d=%.1f cap=%.1f"),
+				bHumanDribbleRepositioningBehindBall ? TEXT("SETUP") : TEXT("TURN_FIRST"), FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()), GetHumanFootImpactMaxDistance3432());
+		return;
 	}
 
-	// A set piece never starts a dribble-turn carry. The ball must remain on the
-	// restart spot until the actual kick impact.
-	if (
-		!bHumanRestartExecution && !bPlannedFreeShot6AO5 && !bImmediateAutoPass6AO55 &&
-		TryStartStrongRunDribbleTurnForPendingKick()
-	)
+	const bool bImmediateAutoPass6AO55 = !bHumanRestartExecution && CanExecuteImmediateAutoPass6AO55();
+	if (bImmediateAutoPass6AO55 || bHumanDribbleRepositionPreparedTouch)
 	{
-		return;
+		ClearHumanDribbleRepositionState();
+	}
+	if (bImmediateAutoPass6AO55 && bHumanAerialCalibrationLog6AO1)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[KickTiming6AO55] LEFT FIRST CONTACT distance=%.1f playerSpeed=%.1f ballSpeed=%.1f"),
+			FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()),
+			GetVelocity().Size2D(), ControlledBall->GetBallPhysicsVelocity().Size2D());
 	}
 
 	const bool bUseChargedTrajectory =
@@ -8898,7 +8923,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 			{
 				const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 					bHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bUseChargedTrajectory || IsPlayerProfileShotTarget(ExecutedTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
-					bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+					bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 				ControlledBall->ChargedKickToTarget(
 					ExecutedTarget,
 					HorizontalSpeedToUse
@@ -8917,7 +8942,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 			{
 				const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 					bHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bUseChargedTrajectory || IsPlayerProfileShotTarget(ExecutedTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
-					bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+					bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 				ControlledBall->KickToTarget(
 					ExecutedTarget,
 					HorizontalSpeedToUse,
@@ -9285,7 +9310,7 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 		{
 			const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 				bActiveKickWasHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bActiveKickUsesChargedTrajectory || IsPlayerProfileShotTarget(ExecutedKickTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
-				TEXT("KICK_MONTAGE"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+				TEXT("KICK_MONTAGE"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 			ControlledBall->ChargedKickToTarget(
 				ExecutedKickTarget,
 				ExecutedKickHorizontalSpeed
@@ -9304,7 +9329,7 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 		{
 			const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 				bActiveKickWasHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bActiveKickUsesChargedTrajectory || IsPlayerProfileShotTarget(ExecutedKickTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
-				TEXT("KICK_MONTAGE"), HumanFootContactMaxDistance, SelectedMovementSpeed);
+				TEXT("KICK_MONTAGE"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 			ControlledBall->KickToTarget(
 				ExecutedKickTarget,
 				ExecutedKickHorizontalSpeed,
@@ -10396,6 +10421,14 @@ bool AThirdPersonCppCharacter::IsBallAtPlayablePossessionHeight(
 		);
 }
 
+float AThirdPersonCppCharacter::GetHumanFootImpactMaxDistance3432() const
+{
+	// Old Blueprint instances may have a 300 cm preparation radius. It
+	// cannot authorize an open-play foot impact. Keep smaller legacy limits.
+	return FMath::Min(FMath::Max(1.0f, HumanFootContactMaxDistance),
+		FMath::Clamp(HumanFootImpactMaxDistance3432, 1.0f, 100.0f));
+}
+
 bool AThirdPersonCppCharacter::IsBallWithinHumanFootPhysicalContact(
 	const ASoccerBall* SoccerBall
 ) const
@@ -10422,7 +10455,7 @@ bool AThirdPersonCppCharacter::IsBallWithinHumanFootPhysicalContact(
 	);
 
 	return SoccerTurnPhysics341::WithinEnvelope(HorizontalDistance, BallHeightFromGround,
-        HumanFootContactMaxDistance, HumanFootContactMinimumHeight, HumanFootContactMaximumHeight);
+        GetHumanFootImpactMaxDistance3432(), HumanFootContactMinimumHeight, HumanFootContactMaximumHeight);
 }
 
 bool AThirdPersonCppCharacter::IsBallWithinHumanDribbleTurnContact(
@@ -10473,7 +10506,7 @@ bool AThirdPersonCppCharacter::IsBallWithinHumanDribbleTurnContact(
 	));
 	const float MaximumLateralDistance = FMath::Min(
 		FMath::Max(1.0f, HumanDribbleTurnContactMaxLateralOffset),
-		FMath::Max(1.0f, HumanFootContactMaxDistance)
+		FMath::Max(1.0f, GetHumanFootImpactMaxDistance3432())
 	);
 
 	return
@@ -10554,7 +10587,7 @@ bool AThirdPersonCppCharacter::CanHumanDribbleTurnMaintainContactAtImpact(
             bStrongRunTurn ? StrongRunDribbleTurnZeroSpeedTime : NormalRunDribbleTurnZeroSpeedTime,
             PredictedImpactTime);
         const float Frame = GetWorld() ? FMath::Clamp(GetWorld()->GetDeltaSeconds(), .0f, .10f) : .025f;
-        const float Reach = FMath::Max(1.f, HumanFootContactMaxDistance - FMath::Max(0.f, HumanDribbleTurnPredictionSafetyMargin));
+        const float Reach = FMath::Max(1.f, GetHumanFootImpactMaxDistance3432() - FMath::Max(0.f, HumanDribbleTurnPredictionSafetyMargin));
         const FVector Right = FVector::CrossProduct(FVector::UpVector, SafeDirection).GetSafeNormal();
         // Check nominal time plus one frame. No acceleration before actual contact.
         // Linear ball extrapolation is an approximation; the live ball is not moved.
@@ -10667,7 +10700,7 @@ bool AThirdPersonCppCharacter::CanHumanDribbleTurnMaintainContactAtImpact(
 		PredictedPlayerDisplacement;
 	const float ContactRadius = FMath::Max(
 		1.0f,
-		HumanFootContactMaxDistance
+		GetHumanFootImpactMaxDistance3432()
 	);
 	const float PredictionSafetyMargin = FMath::Clamp(
 		HumanDribbleTurnPredictionSafetyMargin,
@@ -10751,7 +10784,7 @@ bool AThirdPersonCppCharacter::IsFreeShotContactAtPose6AO5(
 	const float Margin = FMath::Max(0.0f, MarginCm);
 	const float MaxDistance = FMath::Max(
 		1.0f,
-		FMath::Min(HumanFootContactMaxDistance, ChargedKickAlignedMaxDistance) - Margin
+		FMath::Min(GetHumanFootImpactMaxDistance3432(), ChargedKickAlignedMaxDistance) - Margin
 	);
 	if (ToBall.SizeSquared2D() > FMath::Square(MaxDistance))
 	{
@@ -10824,7 +10857,7 @@ float AThirdPersonCppCharacter::BuildHumanKickMontagePhysicalPlayRate(
 
 	const float ContactRadius = FMath::Max(
 		1.0f,
-		HumanFootContactMaxDistance
+		GetHumanFootImpactMaxDistance3432()
 	);
 	const float RelativeSpeedSquared = RelativeVelocity.SizeSquared2D();
 	if (
