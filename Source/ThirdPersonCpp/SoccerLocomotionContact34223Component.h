@@ -55,6 +55,10 @@ public:
     // Age 1 is deliberately exposed as uncertain, not treated as contact authorization.
     void ReadWindowEvidence34223(int32& OutLeftAge, int32& OutRightAge) const;
 
+    // Live 3D ball-center to foot/toe segment distances. -1 means unavailable.
+    // Geometry does not depend on the observer's logging switch.
+    void ReadLiveFootDistances3433(const ASoccerBall* Ball, float& OutLeft, float& OutRight) const;
+
 protected:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

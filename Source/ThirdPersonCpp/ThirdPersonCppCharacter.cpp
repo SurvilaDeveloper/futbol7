@@ -2465,6 +2465,7 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 		if (
 			bAutoPassRedirectFinished &&
 			bCanPossessBall &&
+			IsAutoPassTouchCooldownReady3433() &&
 			bHasAutoPassFootContact
 		)
 		{
@@ -2472,9 +2473,14 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 			return;
 		}
 
+		bool bRedirectApplied3433 = false;
 		if (!bAutoPassRedirectFinished)
 		{
-			RedirectAutoPassBallTowardTargetIfNeeded(DistanceToBall);
+			bRedirectApplied3433 = RedirectAutoPassBallTowardTargetIfNeeded(DistanceToBall);
+		}
+		else if (bHasAutoPassFootContact && !IsAutoPassTouchCooldownReady3433())
+		{
+			LogAutoPassCooldownWait3433();
 		}
 
 		FVector AutoPassMoveDirection = FVector::ZeroVector;
@@ -2485,7 +2491,8 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 			// A predictive pursuit point can otherwise stop the player short.
 			AutoPassMoveDirection = ToBall.GetSafeNormal();
 		}
-		else if (bHasAutoPassFootContact)
+		else if (bHasAutoPassFootContact &&
+			(bRedirectApplied3433 || !IsAutoPassTouchCooldownReady3433() || !bRequireAutoPassRedirectGeometry3433))
 		{
 			// After an intermediate touch, keep running toward the requested mark.
 			// This avoids turning back toward a stale predictive pursuit point.
@@ -2501,7 +2508,9 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 		}
 		else
 		{
+			// No authorized touch yet: keep pursuing the ball, not the mark.
 			AutoPassMoveDirection = ToPursuitTarget.GetSafeNormal();
+			if (AutoPassMoveDirection.IsNearlyZero()) AutoPassMoveDirection = ToBall.GetSafeNormal();
 		}
 
 		if (!AutoPassMoveDirection.IsNearlyZero())
@@ -4374,6 +4383,7 @@ void AThirdPersonCppCharacter::ClearAutoPassFollowState()
 	AutoPassTargetLocation = FVector::ZeroVector;
 	LastAutoPassBallLocation = FVector::ZeroVector;
 	LastAutoPassRedirectTime = -1000.0f;
+	LastAutoPassWaitLog3433 = -1000.f;
 }
 
 void AThirdPersonCppCharacter::StartAutoPassFollow(const FVector& TargetLocation)
@@ -4381,6 +4391,13 @@ void AThirdPersonCppCharacter::StartAutoPassFollow(const FVector& TargetLocation
 	bInitialClickControlledReceptionPending = false;
 	bIsAutoPassFollowActive = true;
 	bAutoPassRedirectFinished = false;
+	// Starting a follow means a kick has just happened (or its animation ended).
+	// Reserve a new contact interval even if the previous follow was cleared.
+	LastAutoPassRedirectTime = GetWorld() ? GetWorld()->GetTimeSeconds() : -1000.f;
+	LastAutoPassWaitLog3433 = -1000.f;
+	if (bLogHumanFootGeometry3433)
+		UE_LOG(LogTemp, Display, TEXT("[HumanFoot3433] FOLLOW_START t=%.3f cd=%.3f"),
+			LastAutoPassRedirectTime, FMath::Max(.05f, AutoPassRedirectCooldown));
 
 	AutoPassTargetLocation = TargetLocation;
 	AutoPassTargetLocation.Z = 0.0f;
@@ -4507,7 +4524,7 @@ void AThirdPersonCppCharacter::CollectAutoPassBallWithoutCollision()
 
 	// A horizontally close ball may still be several metres above the player.
 	// Keep following its physical trajectory instead of pulling it to the feet.
-	if (!IsBallWithinHumanFootPhysicalContact(ControlledBall))
+	if (!IsBallWithinHumanFootPhysicalContact(ControlledBall) || !IsAutoPassTouchCooldownReady3433())
 	{
 		return;
 	}
@@ -4539,34 +4556,69 @@ void AThirdPersonCppCharacter::CollectAutoPassBallWithoutCollision()
 	}
 }
 
-void AThirdPersonCppCharacter::RedirectAutoPassBallTowardTargetIfNeeded(float DistanceToBall)
+bool AThirdPersonCppCharacter::IsAutoPassTouchCooldownReady3433() const
 {
-	if (ControlledBall == nullptr)
-	{
-		return;
-	}
+	return GetWorld() && GetWorld()->GetTimeSeconds() - LastAutoPassRedirectTime >=
+		FMath::Max(.05f, AutoPassRedirectCooldown);
+}
 
-	if (!bIsAutoPassFollowActive || bAutoPassRedirectFinished)
-	{
-		return;
-	}
+void AThirdPersonCppCharacter::LogAutoPassCooldownWait3433()
+{
+	if (!bLogHumanFootGeometry3433 || !GetWorld()) return;
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now - LastAutoPassWaitLog3433 < .15f) return;
+	LastAutoPassWaitLog3433 = Now;
+	UE_LOG(LogTemp, Display, TEXT("[HumanFoot3433] WAIT_COOLDOWN t=%.3f age=%.3f"),
+		Now, Now - LastAutoPassRedirectTime);
+}
 
-	if (DistanceToBall > AutoPassRedirectDistance)
+bool AThirdPersonCppCharacter::CheckHumanFootGeometry3433(const TCHAR* Route, bool bEnforce)
+{
+	if (!bEnforce && !bLogHumanFootGeometry3433) return true;
+	float L = -1.f, R = -1.f;
+	int32 AgeL = -1, AgeR = -1;
+	if (IsValid(LocomotionContact34223))
 	{
-		return;
+		LocomotionContact34223->ReadLiveFootDistances3433(ControlledBall, L, R);
+		LocomotionContact34223->ReadWindowEvidence34223(AgeL, AgeR);
 	}
-
-	if (!IsBallWithinHumanFootPhysicalContact(ControlledBall))
+	const float Limit = IsValid(ControlledBall) ? ControlledBall->GetBallRadiusCm() +
+		FMath::Clamp(HumanFootSegmentTolerance3433, 0.f, 15.f) : 0.f;
+	const bool bNearL = L >= 0.f && L <= Limit && Limit > 0.f;
+	const bool bNearR = R >= 0.f && R <= Limit && Limit > 0.f;
+	const bool bNear = bNearL || bNearR;
+	// Notify age 0 is current-frame evidence. Age 1 is uncertain due to tick
+	// ordering; phase remains diagnostic until post-physics timing is validated.
+	const bool bPhase = (bNearL && AgeL == 0) || (bNearR && AgeR == 0);
+	if (bLogHumanFootGeometry3433 && GetWorld())
 	{
-		return;
+		const float Now = GetWorld()->GetTimeSeconds();
+		const bool bWait = bEnforce && !bNear;
+		if (!bWait || Now - LastAutoPassWaitLog3433 >= .15f)
+		{
+			if (bWait) LastAutoPassWaitLog3433 = Now;
+			UE_LOG(LogTemp, Display, TEXT("[HumanFoot3433] %s %s t=%.3f near=%d phase=%d"),
+				bWait ? TEXT("WAIT_GEOM") : (bEnforce ? TEXT("READY") : TEXT("SHADOW")),
+				Route, Now, bNear ? 1 : 0, bPhase ? 1 : 0);
+			UE_LOG(LogTemp, Display, TEXT("[HumanFoot3433] GEO L=%.1f R=%.1f lim=%.1f"), L, R, Limit);
+			UE_LOG(LogTemp, Display, TEXT("[HumanFoot3433] PHASE L=%d R=%d p=%.0f"), AgeL, AgeR, GetVelocity().Size2D());
+		}
 	}
+	return !bEnforce || bNear;
+}
 
+bool AThirdPersonCppCharacter::RedirectAutoPassBallTowardTargetIfNeeded(float DistanceToBall)
+{
+	if (!IsValid(ControlledBall) || !GetWorld() || !bIsAutoPassFollowActive || bAutoPassRedirectFinished)
+		return false;
+	if (DistanceToBall > AutoPassRedirectDistance || !IsBallWithinHumanFootPhysicalContact(ControlledBall))
+		return false;
+	if (!IsAutoPassTouchCooldownReady3433())
+	{
+		LogAutoPassCooldownWait3433();
+		return false;
+	}
 	const float CurrentTime = GetWorld()->GetTimeSeconds();
-
-	if (CurrentTime - LastAutoPassRedirectTime < AutoPassRedirectCooldown)
-	{
-		return;
-	}
 
 	FVector DirectionToTarget =
 		AutoPassTargetLocation - ControlledBall->GetActorLocation();
@@ -4574,10 +4626,8 @@ void AThirdPersonCppCharacter::RedirectAutoPassBallTowardTargetIfNeeded(float Di
 	DirectionToTarget.Z = 0.0f;
 	DirectionToTarget = DirectionToTarget.GetSafeNormal();
 
-	if (DirectionToTarget.IsNearlyZero())
-	{
-		return;
-	}
+	if (DirectionToTarget.IsNearlyZero()) return false;
+	if (!CheckHumanFootGeometry3433(TEXT("AUTO_REDIRECT"), bRequireAutoPassRedirectGeometry3433)) return false;
 
 	const float PlayerSpeed2D = GetVelocity().Size2D();
 	const float BallSpeed2D = ControlledBall->GetVelocity().Size2D();
@@ -4604,6 +4654,8 @@ void AThirdPersonCppCharacter::RedirectAutoPassBallTowardTargetIfNeeded(float Di
 	}
 
 	LastAutoPassRedirectTime = CurrentTime;
+	if (bLogHumanFootGeometry3433)
+		UE_LOG(LogTemp, Display, TEXT("[HumanFoot3433] REDIRECT t=%.3f d=%.1f"), CurrentTime, DistanceToBall);
 
 	if (GEngine)
 	{
@@ -4614,6 +4666,7 @@ void AThirdPersonCppCharacter::RedirectAutoPassBallTowardTargetIfNeeded(float Di
 			TEXT("Auto-pase: contacto redirigido hacia la marca")
 		);
 	}
+	return true;
 }
 
 void AThirdPersonCppCharacter::StartControlledReceptionCarry(
@@ -4692,6 +4745,7 @@ void AThirdPersonCppCharacter::StartControlledReceptionCarry(
 
 	// Reception always starts from the ball's real rigid-body location. The
 	// controlled touch changes only its physical velocity; no location is set.
+	CheckHumanFootGeometry3433(TEXT("RECEPTION"), false);
 	ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Dribble, ControlledBall->GetActorLocation());
 	{
 		const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
@@ -5390,6 +5444,7 @@ void AThirdPersonCppCharacter::UpdatePhysicalDribbleControl()
 		);
 
 		LastPhysicalDribbleCommandedSpeed6E = TouchSpeedToUse;
+		CheckHumanFootGeometry3433(bSkipRedundantTurnMontage ? TEXT("DRIB_PREPARED") : TEXT("DRIB_DIRECT"), false);
 		ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Dribble, ControlledBall->GetActorLocation());
 		{
 			const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
@@ -8913,6 +8968,8 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 			);
 		}
 
+		if (!bHumanRestartExecution)
+			CheckHumanFootGeometry3433(bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), false);
 		if (bUseChargedTrajectory)
 		{
 			if (bImmediateChargedShot6AO54 && bHumanAerialCalibrationLog6AO1)

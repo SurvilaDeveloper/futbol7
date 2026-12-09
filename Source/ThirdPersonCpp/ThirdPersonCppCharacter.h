@@ -279,7 +279,10 @@ protected:
 	void ClearAutoPassFollowState();
 	void UpdateAutoPassFollowTargetState();
 	void CollectAutoPassBallWithoutCollision();
-	void RedirectAutoPassBallTowardTargetIfNeeded(float DistanceToBall);
+	bool RedirectAutoPassBallTowardTargetIfNeeded(float DistanceToBall);
+	bool IsAutoPassTouchCooldownReady3433() const;
+	bool CheckHumanFootGeometry3433(const TCHAR* Route, bool bEnforce);
+	void LogAutoPassCooldownWait3433();
 	void StartControlledReceptionCarry(
 		float CarryDuration,
 		float CarryStartSpeedMultiplier,
@@ -731,6 +734,18 @@ private:
 		float AutoPassCollectSoftTouchSpeed = 120.0f;
 
 	float LastAutoPassRedirectTime = -1000.0f;
+	float LastAutoPassWaitLog3433 = -1000.f;
+
+	// First live rollout: only automatic intermediate self-pass touches use the
+	// geometry as a gate. Other direct touches are observed, not restricted.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Foot Contact 3433")
+		bool bRequireAutoPassRedirectGeometry3433 = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Foot Contact 3433", meta = (ClampMin = "0.0", ClampMax = "15.0"))
+		float HumanFootSegmentTolerance3433 = 10.f;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Foot Contact 3433")
+		bool bLogHumanFootGeometry3433 = true;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass")
 		float AutoPassCollectCarryDuration = 0.35f;
