@@ -2,6 +2,7 @@
 #include "SoccerBall.h"
 #include "SoccerTurnPlanner3422.h"
 #include "Animation/AnimSequenceBase.h"
+#include "Animation/AnimationAsset.h"
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -252,6 +253,7 @@ void USoccerLocomotionContact34223Component::TickComponent(float DeltaTime, ELev
 
 void USoccerLocomotionContact34223Component::ResetPrediction34224()
 {
+    ResetTiming342241(TEXT("RESET"));
     SweepHistory34224[0].bValid = SweepHistory34224[1].bValid = false;
     if (Forecast34224.bValid && bLogLocomotionGeometry34224)
         UE_LOG(LogTemp,Display,TEXT("[LocoGeo34224] CHECK_SKIP id=%u reset=1"),Forecast34224.Id);
@@ -264,6 +266,14 @@ void USoccerLocomotionContact34223Component::ResetPrediction34224()
 void USoccerLocomotionContact34223Component::ObservePrediction34224(ACharacter* Character34224,
     ASoccerBall* Ball34224, USkeletalMeshComponent* InMesh, float Now, float FloorZ, bool bMontage)
 {
+    if (bUseLocomotionTiming342241 && bLogLocomotionGeometry34224)
+    {
+        // Do not keep the previous estimator's pending state when changing modes.
+        Forecast34224=FForecast34224();
+        ObserveTiming342241(Character34224,Ball34224,InMesh,Now,FloorZ,bMontage);
+        return;
+    }
+    ResetTiming342241(TEXT("LEGACY"));
     using namespace SoccerLocomotionGeometry34224;
     if (!bLogLocomotionGeometry34224 || bMontage || Character34224->GetVelocity().Size2D()<60.f)
     {
@@ -362,4 +372,195 @@ void USoccerLocomotionContact34223Component::ObservePrediction34224(ACharacter* 
     Forecast34224.ActorPosition=Character34224->GetActorLocation(); Forecast34224.Velocity=Vel;
     Forecast34224.Time=Now; Forecast34224.Phase=Phase.Phase; Forecast34224.Rate=Rate;
     Forecast34224.Revision=Ball34224->GetTrajectoryRevision(); Forecast34224.bValid=true;
+}
+
+namespace
+{
+    float FeetRms342241(const SoccerLocomotionGeometry34224::FPose& A,const SoccerLocomotionGeometry34224::FPose& B)
+    {
+        float Sum=0.f;
+        for (int32 P=0;P<4;++P) Sum+=(A.Point[P]-B.Point[P]).SizeSquared();
+        return FMath::Sqrt(Sum*.25f);
+    }
+}
+
+void USoccerLocomotionContact34223Component::ResetTiming342241(const TCHAR* Reason)
+{
+    for (const auto& F:TimingForecasts342241)
+        if (F.Pending) UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] DROP id=%u mask=%d why=%s"),F.Id,static_cast<int32>(F.Pending),Reason);
+    TimingForecasts342241.Reset();
+    PreviousClock342241=SoccerLocomotionTiming342241::FClock();
+    LastTimingForecast342241=-10.f;
+}
+
+bool USoccerLocomotionContact34223Component::ResolveTimingClips342241(
+    const SoccerLocomotionTiming342241::FClock& Clock,
+    TArray<SoccerLocomotionTiming342241::FWeightedClip>& Out) const
+{
+    Out.Reset();
+    for (const auto& S:Clock.Samples)
+    {
+        if (!S.Source.IsValid() || S.Rate<=0.f) return false;
+        const SoccerLocomotionGeometry34224::FClip* Clip=nullptr;
+        for (const auto& C:Clips34224)
+            if (C.bValid && C.Source==S.Source) { Clip=&C; break; }
+        if (!Clip || FMath::Abs(Clip->Length-S.Length)>.001f) return false;
+        SoccerLocomotionTiming342241::FWeightedClip W;
+        W.Clip=Clip; W.Phase=S.Phase; W.Rate=S.Rate; W.Weight=S.Weight; W.bLoop=Clock.bLoop;
+        Out.Add(W);
+    }
+    return Out.Num()>0;
+}
+
+void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Character342241,
+    ASoccerBall* Ball342241,USkeletalMeshComponent* InMesh,float Now,float FloorZ,bool bMontage)
+{
+    using namespace SoccerLocomotionTiming342241;
+    using SoccerLocomotionGeometry34224::FPose;
+    if (bMontage || Character342241->GetVelocity().Size2D()<60.f)
+    {
+        ResetTiming342241(bMontage?TEXT("MONTAGE"):TEXT("SLOW"));
+        return;
+    }
+    const float Interval=FMath::Clamp(ForecastInterval34224,.1f,1.f);
+    const bool bLogNow=Now-LastTimingLog342241>=Interval;
+    if (bLogNow) LastTimingLog342241=Now;
+    FClock Current;
+    UAnimInstance* Instance=InMesh->GetAnimInstance();
+    if (!ReadClock(Instance,GFrameCounter,Now,Current) || Instance!=InMesh->GetAnimInstance() || Instance->IsAnyMontagePlaying())
+    {
+        if (bLogNow) UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] UNAVAILABLE f=%llu"),static_cast<unsigned long long>(GFrameCounter));
+        ResetTiming342241(TEXT("NO_CLOCK"));
+        return;
+    }
+    const float Step=Now-PreviousClock342241.Time;
+    const bool bFrameContinuous=PreviousClock342241.Instance.IsValid() &&
+        PreviousClock342241.Frame+1==GFrameCounter && Step>SMALL_NUMBER && Step<=.12f;
+    const bool bConsecutive=bFrameContinuous && SamePlayer(PreviousClock342241,Current);
+    int32 Rates=0;
+    for (auto& S:Current.Samples)
+    {
+        const FClockSample* Old=bConsecutive?FindSample(PreviousClock342241,S):nullptr;
+        if (Old) S.Rate=MeasuredRate(Old->Phase,S.Phase,S.Length,Step,Current.bLoop);
+        if (S.Rate>0.f) ++Rates;
+        // Pre-cache the real source sequence, even outside its Notify window.
+        bool bKnown=false;
+        for (const auto& C:Clips34224) if (C.Source==S.Source) { bKnown=true; break; }
+        if (!bKnown && S.Source.IsValid() && Clips34224.Num()<32)
+        {
+            SoccerLocomotionGeometry34224::FClip C;
+            if (!SoccerLocomotionGeometry34224::Build(C,S.Source.Get(),InMesh,Character342241))
+                UE_LOG(LogTemp,Display,TEXT("[LocoGeo34224] CLIP_SKIP %s"),*GetNameSafe(S.Source.Get()));
+            Clips34224.Add(MoveTemp(C));
+        }
+    }
+    const bool bStableOrigin=bConsecutive && Continuity(PreviousClock342241,Current,Step)==0;
+    PreviousClock342241=Current;
+    // Read pose AFTER obtaining the synchronized game-thread proxy snapshot.
+    // These are post-physics samples, never used to authorize a retroactive kick.
+    FPose Live,LiveWorld;
+    const FTransform MeshWorld=InMesh->GetComponentTransform();
+    for (int32 Side=0;Side<2;++Side)
+    {
+        FVector Foot,Toe;
+        if (!ReadFoot34223(InMesh,Side,Foot,Toe)) { ResetTiming342241(TEXT("NO_FEET")); return; }
+        LiveWorld.Point[2*Side]=Foot; LiveWorld.Point[2*Side+1]=Toe;
+        Live.Point[2*Side]=MeshWorld.InverseTransformPosition(Foot);
+        Live.Point[2*Side+1]=MeshWorld.InverseTransformPosition(Toe);
+    }
+    const FVector ActorPosition=Character342241->GetActorLocation();
+    const FVector BallPosition=Ball342241->GetActorLocation();
+    const int32 Revision=Ball342241->GetTrajectoryRevision();
+    // Validate each target at the first actual post-physics frame at/after it;
+    // compare at that measured time, NOT at an invented 50/100/200 ms sample.
+    const float Horizons[3]={.05f,.10f,.20f};
+    for (int32 I=TimingForecasts342241.Num()-1;I>=0;--I)
+    {
+        auto& F=TimingForecasts342241[I];
+        const float Dt=Now-F.Clock.Time;
+        if (Dt<=0.f || Dt>.34f || !bFrameContinuous)
+        {
+            UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] DROP id=%u mask=%d why=GAP"),F.Id,static_cast<int32>(F.Pending));
+            TimingForecasts342241.RemoveAtSwap(I,1,false); continue;
+        }
+        if (!F.PoseReason) F.PoseReason=Continuity(F.Clock,Current,Dt);
+        F.bBallChanged |= F.Revision!=Revision;
+        for (int32 H=0;H<3;++H)
+        {
+            const uint8 Bit=static_cast<uint8>(1<<H);
+            if (!(F.Pending&Bit) || Dt+KINDA_SMALL_NUMBER<Horizons[H]) continue;
+            F.Pending &= static_cast<uint8>(~Bit);
+            FVector B;
+            const float BallError=(!F.bBallChanged && SoccerTurnPlanner3422::SampleBall(F.BallSamples,Dt,B))?
+                FVector::Dist(B,BallPosition):-1.f;
+            float Feet=-1.f,Local=-1.f;
+            TArray<FWeightedClip> W;
+            FPose Pred,PredWorld; float LW,RW;
+            if (!F.PoseReason && ResolveTimingClips342241(F.Clock,W) && BlendPose(W,Dt,Pred,LW,RW))
+            {
+                for (int32 P=0;P<4;++P) PredWorld.Point[P]=F.MeshWorld.TransformPosition(Pred.Point[P])+F.Velocity*Dt;
+                Feet=FeetRms342241(PredWorld,LiveWorld);
+                Local=FeetRms342241(Pred,Live);
+            }
+            else if (!F.PoseReason) F.PoseReason=3;
+            const float ActorError=FVector::Dist(F.ActorPosition+F.Velocity*Dt,ActorPosition);
+            UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] CHECK id=%u h=%.0f ms=%.1f b=%.1f"),F.Id,Horizons[H]*1000.f,Dt*1000.f,BallError);
+            UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] POSE id=%u h=%.0f feet=%.1f local=%.1f"),F.Id,Horizons[H]*1000.f,Feet,Local);
+            UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] STATUS id=%u h=%.0f actor=%.1f why=%d rev=%d"),F.Id,Horizons[H]*1000.f,ActorError,F.PoseReason,F.bBallChanged?1:0);
+        }
+        if (!F.Pending) TimingForecasts342241.RemoveAtSwap(I,1,false);
+    }
+    if (!bLogNow) return;
+    const uint32 Id=++TimingSerial342241;
+    UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] CLOCK id=%u %s n=%d"),Id,*GetNameSafe(Current.Player.Get()),Current.Samples.Num());
+    UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] MIX id=%u node=%.2f other=%.2f pb=%d"),Id,Current.NodeWeight,Current.OtherWeight,Current.bPerBone?1:0);
+    UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] FRAME id=%u f=%llu dt=%.1f rate=%.2f"),Id,static_cast<unsigned long long>(GFrameCounter),Step*1000.f,Current.ConfiguredRate);
+    for (const auto& S:Current.Samples)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] SRC id=%u i=%d %s"),Id,S.Index,*GetNameSafe(S.Source.Get()));
+        UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] TIME id=%u i=%d ms=%.1f w=%.3f r=%.2f"),Id,S.Index,S.Phase*1000.f,S.Weight,S.Rate);
+    }
+    if (Rates!=Current.Samples.Num() || Current.NodeWeight<.90f || Current.OtherWeight>.10f)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] SKIP id=%u why=%s"),Id,Rates!=Current.Samples.Num()?TEXT("RATE"):TEXT("NODE_MIX"));
+        return;
+    }
+    if (!bStableOrigin)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] SKIP id=%u why=TRANSITION"),Id);
+        return;
+    }
+    TArray<FWeightedClip> Weighted;
+    FPose Approx; float LW,RW;
+    if (!ResolveTimingClips342241(Current,Weighted) || !BlendPose(Weighted,0.f,Approx,LW,RW))
+    {
+        UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] SKIP id=%u why=PROFILE"),Id);
+        return;
+    }
+    const float FitError=FeetRms342241(Approx,Live);
+    int32 LeftAge,RightAge; ReadWindowEvidence34223(LeftAge,RightAge);
+    UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] FIT id=%u rms=%.1f L=%.2f R=%.2f"),Id,FitError,LW,RW);
+    UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] NOTIFY id=%u L=%d R=%d"),Id,LeftAge,RightAge);
+    if (!FMath::IsFinite(FitError) || FitError>15.f)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] SKIP id=%u why=FIT"),Id);
+        return;
+    }
+    if (Now-LastTimingForecast342241<Interval || TimingForecasts342241.Num()>=4) return;
+    LastTimingForecast342241=Now;
+    TArray<FSoccerBallTrajectorySample> BallSamples;
+    constexpr float Horizon=.60f;
+    if (!Ball342241->BuildDiagnosticTrajectory34224(Horizon,.02f,BallSamples))
+    {
+        UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] SKIP id=%u why=BALL"),Id);
+        return;
+    }
+    const FVector Vel=Character342241->GetVelocity();
+    const auto O=SoccerLocomotionTiming342241::Predict(Weighted,MeshWorld,Character342241->GetActorForwardVector(),Vel,FloorZ,BallSamples,Horizon);
+    UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] PLAN id=%u next=%.1f best=%.1f"),Id,O.Next*1000.f,O.BestTime*1000.f);
+    UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] NEAR id=%u side=%d d=%.1f lim=%.1f"),Id,O.Side,O.Distance,Ball342241->GetBallRadiusCm()+10.f);
+    FTimingForecast342241 F;
+    F.Id=Id; F.Clock=MoveTemp(Current); F.BallSamples=MoveTemp(BallSamples); F.MeshWorld=MeshWorld;
+    F.ActorPosition=ActorPosition; F.Velocity=Vel; F.Revision=Revision;
+    TimingForecasts342241.Add(MoveTemp(F));
 }

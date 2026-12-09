@@ -4,6 +4,7 @@
 #include "Components/ActorComponent.h"
 #include "AnimNotifyState_SoccerLocomotionContact.h"
 #include "SoccerLocomotionGeometry34224.h"
+#include "SoccerLocomotionTiming342241.h"
 #include "SoccerLocomotionContact34223Component.generated.h"
 
 class ASoccerBall;
@@ -34,6 +35,10 @@ public:
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Locomotion Geometry 34224", meta=(ClampMin="0.25", ClampMax="2.0"))
     float AssumedPlayRate34224 = 1.f;
+
+    // Diagnostic only. False selects the previous 34224 geometric phase estimator.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Locomotion Timing 342241")
+    bool bUseLocomotionTiming342241 = true;
 
     void SetObservedBall34223(ASoccerBall* InBall);
     void ObserveWindow34223(USkeletalMeshComponent* InMesh, UAnimSequenceBase* Animation,
@@ -91,6 +96,27 @@ private:
         int32 Revision = 0;
         bool bValid = false;
     };
+    struct FTimingForecast342241
+    {
+        uint32 Id = 0;
+        SoccerLocomotionTiming342241::FClock Clock;
+        TArray<FSoccerBallTrajectorySample> BallSamples;
+        FTransform MeshWorld = FTransform::Identity;
+        FVector ActorPosition = FVector::ZeroVector, Velocity = FVector::ZeroVector;
+        int32 Revision = 0;
+        uint8 Pending = 7; // 50, 100, 200 ms
+        int32 PoseReason = 0;
+        bool bBallChanged = false;
+    };
+    SoccerLocomotionTiming342241::FClock PreviousClock342241;
+    TArray<FTimingForecast342241> TimingForecasts342241;
+    float LastTimingLog342241 = -10.f, LastTimingForecast342241 = -10.f;
+    uint32 TimingSerial342241 = 0;
+    void ResetTiming342241(const TCHAR* Reason);
+    void ObserveTiming342241(ACharacter* Character342241, ASoccerBall* Ball342241,
+        USkeletalMeshComponent* InMesh, float Now, float FloorZ, bool bMontage);
+    bool ResolveTimingClips342241(const SoccerLocomotionTiming342241::FClock& Clock,
+        TArray<SoccerLocomotionTiming342241::FWeightedClip>& Out) const;
     FSweepHistory34224 SweepHistory34224[2];
     FForecast34224 Forecast34224;
     TArray<SoccerLocomotionGeometry34224::FClip> Clips34224;
