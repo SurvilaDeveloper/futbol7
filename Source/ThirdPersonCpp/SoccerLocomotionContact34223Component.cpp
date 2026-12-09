@@ -7,6 +7,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 #include "CoreGlobals.h"
 
@@ -376,6 +377,29 @@ void USoccerLocomotionContact34223Component::ObservePrediction34224(ACharacter* 
 
 namespace
 {
+    bool ReadMotion3431(const ACharacter* Player3431,const ASoccerBall* Ball3431,
+        SoccerLocomotionMovePlanner3431::FInput& Out)
+    {
+        const auto* Move=Player3431->GetCharacterMovement();
+        const auto* Cap=Player3431->GetCapsuleComponent();
+        if (!Move || !Cap || !Move->IsMovingOnGround()) return false;
+        Out.Origin=Player3431->GetActorLocation(); Out.Velocity=Player3431->GetVelocity();
+        Out.Acceleration=Move->GetCurrentAcceleration(); Out.Yaw=Player3431->GetActorRotation().Yaw;
+        Out.MaxSpeed=Move->GetMaxSpeed(); Out.MaxAcceleration=Move->GetMaxAcceleration();
+        Out.Brake=Move->GetMaxBrakingDeceleration(); Out.Friction=FMath::Max(0.f,Move->GroundFriction);
+        Out.BrakeFriction=FMath::Max(0.f,Move->bUseSeparateBrakingFriction?Move->BrakingFriction:Move->GroundFriction)*FMath::Max(0.f,Move->BrakingFrictionFactor);
+        Out.TurnRate=FMath::Abs(Move->RotationRate.Yaw); Out.bOrientToMovement=Move->bOrientRotationToMovement;
+        Out.CapsuleRadius=Cap->GetScaledCapsuleRadius(); Out.HalfHeight=Cap->GetScaledCapsuleHalfHeight();
+        Out.BallRadius=Ball3431->GetBallRadiusCm();
+        // A negative rotation rate means an unlimited turn in the engine; do not
+        // interpret it as one degree per second. This model only supports bounded turns.
+        return Move->RotationRate.Yaw>=0.f && SoccerLocomotionMovePlanner3431::ValidInput(Out);
+    }
+    void LogCandidate3431(uint32 Id,const TCHAR* Name,const SoccerLocomotionMovePlanner3431::FCandidate& C)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] %s id=%u d=%.1f ms=%.1f side=%d"),Name,Id,C.Distance,C.Time*1000.f,C.Side);
+        UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] QUAL id=%u %s near=%d risk=%d"),Id,Name,C.bNear?1:0,C.bBodyRisk?1:0);
+    }
     float FeetRms342241(const SoccerLocomotionGeometry34224::FPose& A,const SoccerLocomotionGeometry34224::FPose& B)
     {
         float Sum=0.f;
@@ -473,6 +497,8 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
     const int32 Revision=Ball342241->GetTrajectoryRevision();
     // Validate each target at the first actual post-physics frame at/after it;
     // compare at that measured time, NOT at an invented 50/100/200 ms sample.
+    SoccerLocomotionMovePlanner3431::FInput CurrentMotion3431;
+    const bool bCurrentMotion3431=bLogLocomotionMovePlanner3431 && ReadMotion3431(Character342241,Ball342241,CurrentMotion3431);
     const float Horizons[3]={.05f,.10f,.20f};
     for (int32 I=TimingForecasts342241.Num()-1;I>=0;--I)
     {
@@ -485,6 +511,22 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
         }
         if (!F.PoseReason) F.PoseReason=Continuity(F.Clock,Current,Dt);
         F.bBallChanged |= F.Revision!=Revision;
+        if (F.bMotion3431 && bLogLocomotionMovePlanner3431)
+        {
+            if (!bCurrentMotion3431) F.MotionChanges3431 |= 4;
+            else
+            {
+                if (FVector::Dist(CurrentMotion3431.Acceleration,F.Motion3431.Acceleration)>100.f) F.MotionChanges3431 |= 1;
+                if (FMath::Abs(CurrentMotion3431.MaxSpeed-F.Motion3431.MaxSpeed)>5.f ||
+                    FMath::Abs(CurrentMotion3431.MaxAcceleration-F.Motion3431.MaxAcceleration)>5.f ||
+                    FMath::Abs(CurrentMotion3431.Brake-F.Motion3431.Brake)>5.f ||
+                    FMath::Abs(CurrentMotion3431.Friction-F.Motion3431.Friction)>.05f ||
+                    FMath::Abs(CurrentMotion3431.BrakeFriction-F.Motion3431.BrakeFriction)>.05f ||
+                    FMath::Abs(CurrentMotion3431.TurnRate-F.Motion3431.TurnRate)>5.f ||
+                    CurrentMotion3431.bOrientToMovement!=F.Motion3431.bOrientToMovement) F.MotionChanges3431 |= 2;
+                if (FMath::Abs(SoccerLocomotionMovePlanner3431::YawDelta(F.Motion3431.Yaw,CurrentMotion3431.Yaw))>F.Motion3431.TurnRate*Dt+3.f) F.MotionChanges3431 |= 8;
+            }
+        }
         for (int32 H=0;H<3;++H)
         {
             const uint8 Bit=static_cast<uint8>(1<<H);
@@ -507,6 +549,28 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
             UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] CHECK id=%u h=%.0f ms=%.1f b=%.1f"),F.Id,Horizons[H]*1000.f,Dt*1000.f,BallError);
             UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] POSE id=%u h=%.0f feet=%.1f local=%.1f"),F.Id,Horizons[H]*1000.f,Feet,Local);
             UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] STATUS id=%u h=%.0f actor=%.1f why=%d rev=%d"),F.Id,Horizons[H]*1000.f,ActorError,F.PoseReason,F.bBallChanged?1:0);
+            if (bLogLocomotionMovePlanner3431 && F.bMotion3431)
+            {
+                using namespace SoccerLocomotionMovePlanner3431;
+                FCommand Observed; Observed.Mode=EMode::Observed;
+                const FState P3431=Simulate(F.Motion3431,Observed,Dt);
+                const float ActualYaw=Character342241->GetActorRotation().Yaw;
+                const float BaseYaw=FMath::Abs(YawDelta(F.Motion3431.Yaw,ActualYaw));
+                const float ModelYaw=FMath::Abs(YawDelta(P3431.Yaw,ActualYaw));
+                const float ModelActor=FVector::Dist(P3431.Position,ActorPosition);
+                float ModelFeet=-1.f;
+                if (!F.PoseReason && Feet>=0.f)
+                {
+                    FPose ModelWorld;
+                    for (int32 P=0;P<4;++P) ModelWorld.Point[P]=MovePoint(F.Motion3431,P3431,F.MeshWorld.TransformPosition(Pred.Point[P]));
+                    ModelFeet=FeetRms342241(ModelWorld,LiveWorld);
+                }
+                UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] CHECK id=%u h=%.0f ms=%.1f"),F.Id,Horizons[H]*1000.f,Dt*1000.f);
+                UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] POS id=%u h=%.0f base=%.1f model=%.1f"),F.Id,Horizons[H]*1000.f,ActorError,ModelActor);
+                UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] YAW id=%u h=%.0f base=%.1f model=%.1f"),F.Id,Horizons[H]*1000.f,BaseYaw,ModelYaw);
+                UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] FEET id=%u h=%.0f base=%.1f model=%.1f"),F.Id,Horizons[H]*1000.f,Feet,ModelFeet);
+                UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] CHANGE id=%u h=%.0f mask=%d pose=%d"),F.Id,Horizons[H]*1000.f,static_cast<int32>(F.MotionChanges3431),F.PoseReason);
+            }
         }
         if (!F.Pending) TimingForecasts342241.RemoveAtSwap(I,1,false);
     }
@@ -562,5 +626,31 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
     FTimingForecast342241 F;
     F.Id=Id; F.Clock=MoveTemp(Current); F.BallSamples=MoveTemp(BallSamples); F.MeshWorld=MeshWorld;
     F.ActorPosition=ActorPosition; F.Velocity=Vel; F.Revision=Revision;
+    if (bLogLocomotionMovePlanner3431)
+    {
+        using namespace SoccerLocomotionMovePlanner3431;
+        if (bCurrentMotion3431)
+        {
+            F.Motion3431=CurrentMotion3431;
+            F.bMotion3431=true;
+            const auto& M=F.Motion3431;
+            const auto Result=Search(M,MeshWorld,FloorZ,Weighted,F.BallSamples,Horizon);
+            UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] START id=%u p=%.0f acc=%.0f cap=%.0f"),Id,M.Velocity.Size2D(),M.Acceleration.Size2D(),M.MaxSpeed);
+            UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] LIMIT id=%u a=%.0f b=%.0f turn=%.0f"),Id,M.MaxAcceleration,M.Brake,M.TurnRate);
+            UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] FRICTION id=%u f=%.2f brake=%.2f"),Id,M.Friction,M.BrakeFriction);
+            UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] COUNT id=%u n=%d valid=%d near=%d clear=%d"),Id,Result.Evaluated,Result.Valid,Result.Near,Result.ClearNear);
+            LogCandidate3431(Id,TEXT("BASE"),Result.Baseline);
+            LogCandidate3431(Id,TEXT("OBS"),Result.Observed);
+            LogCandidate3431(Id,TEXT("BEST"),Result.Best);
+            if (Result.Best.bValid)
+            {
+                const auto& B=Result.Best;
+                UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] CMD id=%u mode=%d frac=%.2f"),Id,static_cast<int32>(B.Command.Mode),B.Command.SpeedFraction);
+                UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] DIR id=%u x=%.3f y=%.3f"),Id,B.Command.Direction.X,B.Command.Direction.Y);
+                UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] HIT id=%u p=%.0f yaw=%.1f adv=%.0f"),Id,B.Contact.Velocity.Size2D(),YawDelta(M.Yaw,B.Contact.Yaw),B.Advance);
+            }
+        }
+        else UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] SKIP id=%u why=MOTION"),Id);
+    }
     TimingForecasts342241.Add(MoveTemp(F));
 }

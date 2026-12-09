@@ -5,6 +5,7 @@
 #include "AnimNotifyState_SoccerLocomotionContact.h"
 #include "SoccerLocomotionGeometry34224.h"
 #include "SoccerLocomotionTiming342241.h"
+#include "SoccerLocomotionMovePlanner3431.h"
 #include "SoccerLocomotionContact34223Component.generated.h"
 
 class ASoccerBall;
@@ -39,6 +40,10 @@ public:
     // Diagnostic only. False selects the previous 34224 geometric phase estimator.
     UPROPERTY(EditAnywhere, Category = "Soccer|Locomotion Timing 342241")
     bool bUseLocomotionTiming342241 = true;
+
+    // Read-only candidate search and observed-motion validation. No gameplay control.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Locomotion Move Planner 3431")
+    bool bLogLocomotionMovePlanner3431 = true;
 
     void SetObservedBall34223(ASoccerBall* InBall);
     void ObserveWindow34223(USkeletalMeshComponent* InMesh, UAnimSequenceBase* Animation,
@@ -107,6 +112,9 @@ private:
         uint8 Pending = 7; // 50, 100, 200 ms
         int32 PoseReason = 0;
         bool bBallChanged = false;
+        bool bMotion3431 = false;
+        uint8 MotionChanges3431 = 0;
+        SoccerLocomotionMovePlanner3431::FInput Motion3431;
     };
     SoccerLocomotionTiming342241::FClock PreviousClock342241;
     TArray<FTimingForecast342241> TimingForecasts342241;
