@@ -278,6 +278,8 @@ protected:
 	void StartAutoPassFollow(const FVector& TargetLocation);
 	void ClearAutoPassFollowState();
 	void ResetChainedAutoPass3439();
+	void ResetPreBrakeTurn34310();
+	bool EvaluatePreBrakeTurn34310(float Wanted, bool bNeedContact);
 	bool ApplyChainedAutoPassApproach3439(const FVector& FallbackDirection, bool bPending, bool bNeedContact);
 	float GetBasePhysicalDribbleTouchSpeed34391(float PlayerSpeed) const;
 	bool BuildChainedAutoPassTouch34391(const FVector& Target, bool bRedirect,
@@ -793,6 +795,26 @@ private:
 		float ChainedAutoPassMaxTouchDistance34391 = 750.f;
 
 	bool bChainedAutoPassEmergency34391 = false;
+
+	// Before the chained governor reduces speed, evaluate a real turn from
+	// the live physical state. The snapshot is context/telemetry, not a speed override.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Pre Brake Turn 34310")
+		bool bUsePreBrakeTurn34310 = true;
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Pre Brake Turn 34310")
+		bool bLogPreBrakeTurn34310 = true;
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Pre Brake Turn 34310", meta = (ClampMin = "0.0", ClampMax = "80.0"))
+		float PreBrakeTurnExtraReach34310 = 65.f;
+	TWeakObjectPtr<ASoccerBall> PreBrakeBall34310;
+	FVector PreBrakeVelocity34310 = FVector::ZeroVector;
+	FVector PreBrakeTarget34310 = FVector::ZeroVector;
+	FVector PreBrakeBallLocation34310 = FVector::ZeroVector;
+	FVector PreBrakeBallVelocity34310 = FVector::ZeroVector;
+	float PreBrakeYaw34310 = 0.f;
+	float PreBrakeTime34310 = -1.f;
+	float NextPreBrakeEval34310 = -1.f;
+	int32 PreBrakeRevision34310 = -1;
+	uint32 PreBrakeSequence34310 = 0;
+	bool bPreBrakeLateLogged34310 = false;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 34392")
 		bool bUseAutoPassRecovery34392 = true;
