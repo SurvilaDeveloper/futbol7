@@ -19,6 +19,7 @@ class UStaticMeshComponent;
 class ASoccerAICharacter;
 class ASoccerMatchManager;
 class USoccerLocomotionContact34223Component;
+namespace SoccerTurnApproachPlanner343101 { struct FInput; }
 
 enum class ESoccerPlayerControlState : uint8
 {
@@ -279,6 +280,14 @@ protected:
 	void ClearAutoPassFollowState();
 	void ResetChainedAutoPass3439();
 	void ResetPreBrakeTurn34310();
+	bool DiagnoseTurnApproach343101(UAnimMontage* Montage, float Marker, float AuthoredHit,
+        const FVector& Direction, const TCHAR* Route);
+    bool BuildTurnApproachInput343102(UAnimMontage* Montage, float Marker, float AuthoredHit,
+        const FVector& Direction, SoccerTurnApproachPlanner343101::FInput& In);
+    bool CanPrepareTurn343102();
+    bool UpdateTurnPreparation343102();
+    void CancelTurnPreparation343102(const TCHAR* Reason);
+
 	bool EvaluatePreBrakeTurn34310(float Wanted, bool bNeedContact);
 	bool ApplyChainedAutoPassApproach3439(const FVector& FallbackDirection, bool bPending, bool bNeedContact);
 	float GetBasePhysicalDribbleTouchSpeed34391(float PlayerSpeed) const;
@@ -815,6 +824,29 @@ private:
 	int32 PreBrakeRevision34310 = -1;
 	uint32 PreBrakeSequence34310 = 0;
 	bool bPreBrakeLateLogged34310 = false;
+
+	// Independent diagnostic logging for the preparation search.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343101")
+		bool bLogTurnApproach343101 = true;
+	float NextTurnApproachDiag343101 = -1.f;
+	uint32 TurnApproachDiagId343101 = 0;
+
+    // Experimental active preparation, one reservation per explicit order.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343102")
+        bool bUseTurnPreparation343102 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343102")
+        bool bLogTurnPreparation343102 = true;
+    bool bTurnPreparationAttempted343102 = false;
+    TWeakObjectPtr<ASoccerBall> TurnPreparationBall343102;
+    TWeakObjectPtr<UAnimMontage> TurnPreparationMontage343102;
+    FVector TurnPreparationTarget343102 = FVector::ZeroVector;
+    FVector TurnPreparationCommand343102 = FVector::ZeroVector;
+    float TurnPreparationFraction343102 = 1.f;
+    float TurnPreparationStart343102 = -1.f;
+    float TurnPreparationDue343102 = -1.f;
+    int32 TurnPreparationRevision343102 = -1;
+    uint32 TurnPreparationSequence343102 = 0;
+    uint32 TurnPreparationId343102 = 0;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 34392")
 		bool bUseAutoPassRecovery34392 = true;

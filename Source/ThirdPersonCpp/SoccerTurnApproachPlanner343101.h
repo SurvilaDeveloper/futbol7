@@ -1,0 +1,47 @@
+#pragma once
+
+#include "SoccerLocomotionMovePlanner3431.h"
+#include "SoccerTurnPlanner3422.h"
+
+// Read-only two-stage search. The caller owns the authored contact geometry
+// and a fresh ball trajectory. No actor, controller or animation side effects.
+namespace SoccerTurnApproachPlanner343101
+{
+    struct FInput
+    {
+        SoccerLocomotionMovePlanner3431::FInput Move;
+        SoccerTurnPlanner3422::FInput Turn;
+        FVector Target = FVector::ZeroVector;
+        float MinSpeed = 700.f, MinAngle = 40.f, HardAngle = 120.f;
+        float StartReach = 157.f, Reach = 80.f;
+        float MinHeight = -15.f, MaxHeight = 82.f;
+        float RearTolerance = 10.f, Lateral = 65.f;
+        float ReferenceAngle = 0.f;
+        bool bReferenceRight = false, bDirectional = true;
+    };
+    enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, Count };
+    struct FCandidate
+    {
+        bool bValid = false;
+        float Wait = 0.f, Offset = 0.f, Fraction = 1.f, Rate = 1.f;
+        float Speed = 0.f, Angle = 0.f, StartDistance = 0.f, Hit = 0.f;
+        float WorstFoot = -1.f, WorstReach = -1.f, Score = 0.f;
+        int32 Side = INDEX_NONE;
+        FVector Command = FVector::ZeroVector;
+    };
+    struct FResult
+    {
+        FCandidate Immediate, Prepared, Executable;
+        int32 Tested = 0, Near = 0, PreparedNear = 0;
+        int32 Rejected[static_cast<int32>(EReject::Count)] = {};
+        int32 ImmediateRejected[static_cast<int32>(EReject::Count)] = {};
+        float BestMiss = -1.f;
+    };
+    // Sample only the clean prefix of a ground trajectory; allow a genuinely
+    // stopped ball to remain at its last sample. No extrapolation otherwise.
+    bool SampleGround(const TArray<FSoccerBallTrajectorySample>& Samples, float T, FVector& Out);
+    // FixedCommand restricts the search to one live preparation command.
+    // FixedWait == 0 evaluates immediate starts only; no re-planning of direction.
+    FResult Search(const FInput& In, const TArray<FSoccerBallTrajectorySample>& Samples,
+        const FVector* FixedCommand = nullptr, float FixedFraction = 1.f, float FixedWait = 0.f);
+}
