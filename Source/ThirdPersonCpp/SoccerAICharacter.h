@@ -470,6 +470,35 @@ private:
     void ObserveAITurnApproach3431052(const FVector& Target, UAnimMontage* LegacyMontage,
         const TCHAR* Via, int32 LegacyReady, float LegacyDelay, float LegacyMargin, float LegacyDistance);
 
+    // Experimental progressive execution, only on a freshly viable immediate
+    // plan. Legacy preparation/follow remain the fallback. No prep steering yet.
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Physics 34310531")
+    bool bUseAIProgressiveTurn34310531 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Physics 34310531")
+    bool bLogAIProgressiveTurn34310531 = true;
+    bool bAIProgressiveTurn34310531 = false;
+    bool bAIProgressiveRotationOwned34310531 = false;
+    bool bAIProgressiveStrong34310531 = false;
+    bool bAIProgressiveReady34310531 = false;
+    bool bAIProgressiveOldOrient34310531 = false;
+    bool bAIProgressiveOldDesired34310531 = false;
+    bool bAIProgressiveOldControllerYaw34310531 = false;
+    float AIProgressiveStart34310531 = 0.f;
+    float AIProgressiveBrake34310531 = .18f;
+    float AIProgressiveSpeed34310531 = 0.f;
+    float AIProgressiveFoot34310531 = -1.f;
+    float AIProgressiveLastProbe34310531 = -1000.f;
+    float AIProgressiveLastStep34310531 = -1000.f;
+    FVector AIProgressiveOrigin34310531 = FVector::ZeroVector;
+    FVector AIProgressiveIncoming34310531 = FVector::ZeroVector;
+    bool FindImmediateProgressiveTurn34310531(const FVector& Target, UAnimMontage*& Montage,
+        FVector& Direction, float& Forced, float& Rate, float& Foot);
+    void UpdateAIProgressiveMovement34310531();
+    void RestoreAIProgressiveRotation34310531();
+    void ResetAIProgressiveTurn34310531();
+    void CancelAIProgressiveTurn34310531(const TCHAR* Reason);
+    void ReportAIProgressiveImpact34310531();
+
     uint32 TurnDiag3Id = 0;
     uint32 TurnDiag3StartPossession = 0;
     uint32 TurnDiag3Attempt = 0;
@@ -806,7 +835,8 @@ private:
 		float HorizontalSpeed,
 		float MinTravelTime,
 		float MaxTravelTime,
-		float ForcedLocomotionSpeed
+		float ForcedLocomotionSpeed,
+        float ProgressiveRate34310531 = 0.f, float ProgressiveFoot34310531 = -1.f
 	);
 
 	void PerformAIDribbleTurnAutoPassImpact();
@@ -847,6 +877,8 @@ public:
     bool CommitTurnPreparation31();
     void CancelTurnPreparation31(const TCHAR* Reason);
     bool IsTurnPreparation31Active() const { return bTurnPrep31Active; }
+    bool OwnsAIProgressiveTurnMovement34310531() const
+    { return bAIProgressiveTurn34310531 && bAIDribbleTurnAutoPassActive && !bAIDribbleTurnAutoPassHasImpactedBall; }
     bool UsesTurnPreparationContinuity32() const { return bUseTurnPreparationContinuity32; }
     void ObserveTurnPreparationOwner32(ASoccerCharacterBase* GlobalOwner);
 

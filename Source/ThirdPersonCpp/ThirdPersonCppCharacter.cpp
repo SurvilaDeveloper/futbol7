@@ -8855,79 +8855,15 @@ void AThirdPersonCppCharacter::UpdateStrongRunDribbleTurnActorRotation(float Del
 		StrongRunDribbleTurnActorRotationCurrentDuration
 	);
 
-	const float QuickDuration = FMath::Clamp(
-		StrongRunDribbleTurnQuickRotationDuration,
-		0.01f,
-		TotalDuration
-	);
-
-	const float AbsTotalYawDelta =
-		FMath::Abs(StrongRunDribbleTurnActorTotalYawDelta);
-
-	const float DirectionSign =
-		StrongRunDribbleTurnActorTotalYawDelta >= 0.0f ? 1.0f : -1.0f;
-
-	const float QuickYawDegrees = FMath::Min(
-		StrongRunDribbleTurnQuickRotationDegrees,
-		AbsTotalYawDelta
-	);
-
-	const float RemainingYawDegrees =
-		AbsTotalYawDelta - QuickYawDegrees;
-
-	float AppliedYawDegrees = 0.0f;
-
-	if (
-		StrongRunDribbleTurnActorRotationElapsedTime <= QuickDuration ||
-		RemainingYawDegrees <= KINDA_SMALL_NUMBER
-		)
-	{
-		const float QuickAlpha = FMath::Clamp(
-			StrongRunDribbleTurnActorRotationElapsedTime / QuickDuration,
-			0.0f,
-			1.0f
-		);
-
-		const float SmoothQuickAlpha = FMath::InterpEaseOut(
-			0.0f,
-			1.0f,
-			QuickAlpha,
-			2.0f
-		);
-
-		AppliedYawDegrees = QuickYawDegrees * SmoothQuickAlpha;
-	}
-	else
-	{
-		const float RemainingDuration = FMath::Max(
-			0.01f,
-			TotalDuration - QuickDuration
-		);
-
-		const float RemainingAlpha = FMath::Clamp(
-			(StrongRunDribbleTurnActorRotationElapsedTime - QuickDuration) / RemainingDuration,
-			0.0f,
-			1.0f
-		);
-
-		const float SmoothRemainingAlpha = FMath::InterpEaseInOut(
-			0.0f,
-			1.0f,
-			RemainingAlpha,
-			2.0f
-		);
-
-		AppliedYawDegrees =
-			QuickYawDegrees +
-			RemainingYawDegrees * SmoothRemainingAlpha;
-	}
+	const float AppliedYawDegrees = SoccerTurnPhysics341::TurnYawDelta(
+        StrongRunDribbleTurnActorTotalYawDelta, StrongRunDribbleTurnActorRotationElapsedTime,
+        TotalDuration, StrongRunDribbleTurnQuickRotationDuration, StrongRunDribbleTurnQuickRotationDegrees);
 
 	FRotator NewRotation = GetActorRotation();
 	NewRotation.Pitch = 0.0f;
 	NewRotation.Roll = 0.0f;
 	NewRotation.Yaw =
-		StrongRunDribbleTurnActorStartRotation.Yaw +
-		DirectionSign * AppliedYawDegrees;
+		StrongRunDribbleTurnActorStartRotation.Yaw + AppliedYawDegrees;
 
 	SetActorRotation(NewRotation);
 
@@ -8994,79 +8930,15 @@ void AThirdPersonCppCharacter::UpdateNormalRunDribbleTurnActorRotation(float Del
 		NormalRunDribbleTurnActorRotationCurrentDuration
 	);
 
-	const float QuickDuration = FMath::Clamp(
-		NormalRunDribbleTurnQuickRotationDuration,
-		0.01f,
-		TotalDuration
-	);
-
-	const float AbsTotalYawDelta =
-		FMath::Abs(NormalRunDribbleTurnActorTotalYawDelta);
-
-	const float DirectionSign =
-		NormalRunDribbleTurnActorTotalYawDelta >= 0.0f ? 1.0f : -1.0f;
-
-	const float QuickYawDegrees = FMath::Min(
-		NormalRunDribbleTurnQuickRotationDegrees,
-		AbsTotalYawDelta
-	);
-
-	const float RemainingYawDegrees =
-		AbsTotalYawDelta - QuickYawDegrees;
-
-	float AppliedYawDegrees = 0.0f;
-
-	if (
-		NormalRunDribbleTurnActorRotationElapsedTime <= QuickDuration ||
-		RemainingYawDegrees <= KINDA_SMALL_NUMBER
-		)
-	{
-		const float QuickAlpha = FMath::Clamp(
-			NormalRunDribbleTurnActorRotationElapsedTime / QuickDuration,
-			0.0f,
-			1.0f
-		);
-
-		const float SmoothQuickAlpha = FMath::InterpEaseOut(
-			0.0f,
-			1.0f,
-			QuickAlpha,
-			2.0f
-		);
-
-		AppliedYawDegrees = QuickYawDegrees * SmoothQuickAlpha;
-	}
-	else
-	{
-		const float RemainingDuration = FMath::Max(
-			0.01f,
-			TotalDuration - QuickDuration
-		);
-
-		const float RemainingAlpha = FMath::Clamp(
-			(NormalRunDribbleTurnActorRotationElapsedTime - QuickDuration) / RemainingDuration,
-			0.0f,
-			1.0f
-		);
-
-		const float SmoothRemainingAlpha = FMath::InterpEaseInOut(
-			0.0f,
-			1.0f,
-			RemainingAlpha,
-			2.0f
-		);
-
-		AppliedYawDegrees =
-			QuickYawDegrees +
-			RemainingYawDegrees * SmoothRemainingAlpha;
-	}
+	const float AppliedYawDegrees = SoccerTurnPhysics341::TurnYawDelta(
+        NormalRunDribbleTurnActorTotalYawDelta, NormalRunDribbleTurnActorRotationElapsedTime,
+        TotalDuration, NormalRunDribbleTurnQuickRotationDuration, NormalRunDribbleTurnQuickRotationDegrees);
 
 	FRotator NewRotation = GetActorRotation();
 	NewRotation.Pitch = 0.0f;
 	NewRotation.Roll = 0.0f;
 	NewRotation.Yaw =
-		NormalRunDribbleTurnActorStartRotation.Yaw +
-		DirectionSign * AppliedYawDegrees;
+		NormalRunDribbleTurnActorStartRotation.Yaw + AppliedYawDegrees;
 
 	SetActorRotation(NewRotation);
 

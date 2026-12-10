@@ -30,23 +30,8 @@ namespace SoccerTurnPlanner3422
         const float Delta = FMath::FindDeltaAngleDegrees(Start, In.Direction.Rotation().Yaw);
         const float Total = FMath::Max(In.QuickTime, FMath::Max(.01f,
             FMath::Max(In.QuickTime, In.AuthoredDuration/Candidate.Rate)*In.Agility));
-        const float Quick = FMath::Clamp(In.QuickTime,.01f,Total);
-        const float E = FMath::Max(0.f,T-Candidate.Wait);
-        if (E >= Total) return Start + Delta;
-        const float Abs = FMath::Abs(Delta);
-        const float First = FMath::Clamp(In.QuickDegrees,0.f,Abs);
-        float Applied;
-        if (E <= Quick || Abs-First <= KINDA_SMALL_NUMBER)
-        {
-            const float A = FMath::Clamp(E/Quick,0.f,1.f);
-            Applied = First*(1.f-(1.f-A)*(1.f-A));
-        }
-        else
-        {
-            const float A = FMath::Clamp((E-Quick)/FMath::Max(.01f,Total-Quick),0.f,1.f);
-            Applied = First+(Abs-First)*SoccerTurnPhysics341::Phase(A,false);
-        }
-        return Start + (Delta >= 0.f ? Applied : -Applied);
+        return Start + SoccerTurnPhysics341::TurnYawDelta(Delta, T-Candidate.Wait,
+            Total, In.QuickTime, In.QuickDegrees);
     }
 
     FVector PredictPlayer(const FInput& In, const FCandidate& Candidate, float T)

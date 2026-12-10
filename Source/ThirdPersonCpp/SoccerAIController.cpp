@@ -395,7 +395,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 		// a perseguir el toque que el propio bot planeo de antemano.
 		if (!SoccerCharacter->IsAIAutoPassActive())
 		{
-			StopMovement();
+            if (!SoccerCharacter->OwnsAIProgressiveTurnMovement34310531()) StopMovement();
 			return;
 		}
 
@@ -1922,7 +1922,7 @@ bool ASoccerAIController::DriveTurnPreparation31(ASoccerAICharacter* SoccerChara
         // use actual movement speed. StartAIDribbleTurnAutoPass stops it.
         const bool bStarted = SoccerCharacter->CommitTurnPreparation31();
         if (bStarted && SoccerCharacter->IsAIDribbleTurnAutoPassActive() &&
-            !SoccerCharacter->IsAIAutoPassActive()) StopMovement();
+            !SoccerCharacter->IsAIAutoPassActive() && !SoccerCharacter->OwnsAIProgressiveTurnMovement34310531()) StopMovement();
         return bStarted;
     }
     ASoccerBall* Ball = SoccerCharacter->GetControlledAIBall();
@@ -2151,6 +2151,11 @@ void ASoccerAIController::MoveToLocationWithAIMovement(
 	bool bStopOnOverlap
 )
 {
+    // A tactical caller can request its follow destination in the same frame
+    // as turn start. The progressive turn owns movement until contact.
+    if (const auto* Bot=Cast<ASoccerAICharacter>(GetPawn()))
+        if (Bot->OwnsAIProgressiveTurnMovement34310531()) return;
+
 	if (MoveLocation.ContainsNaN())
 	{
 		return;
@@ -16968,7 +16973,7 @@ int32 ASoccerAIController::TickTrainingDribble6AM2(
 		}
 		if (!TrainingDribbler->IsAIAutoPassActive())
 		{
-			StopMovement();
+            if (!TrainingDribbler->OwnsAIProgressiveTurnMovement34310531()) StopMovement();
 			return 0;
 		}
 		const bool bHadPossessionBeforeTurnFollow = TrainingDribbler->IsAIPossessingBall();
@@ -17250,7 +17255,7 @@ int32 ASoccerAIController::TickTrainingDribble6AM2(
 				{
 					if (TrainingDribbler->IsAIDribbleTurnAutoPassActive())
 					{
-						StopMovement();
+                        if (!TrainingDribbler->OwnsAIProgressiveTurnMovement34310531()) StopMovement();
 						ClearFocus(EAIFocusPriority::Gameplay);
 					}
 				}

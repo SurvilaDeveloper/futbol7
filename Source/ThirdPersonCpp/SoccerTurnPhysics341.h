@@ -34,6 +34,29 @@ namespace SoccerTurnPhysics341
             (T <= .5f ? T - (2.f/3.f)*T*T*T : .5f - (2.f/3.f)*(1.f-T)*(1.f-T)*(1.f-T));
         return std::max(0.f, Initial) * D * Integral;
     }
+    // Two-phase rotation shared by the player, AI and prediction. Input is
+    // the shortest signed yaw delta; output is the applied signed delta.
+    inline float TurnYawDelta(float Delta, float Elapsed, float Total, float QuickTime, float QuickDegrees)
+    {
+        Total = std::max(.01f, Total);
+        const float Quick = std::max(.01f, std::min(QuickTime, Total));
+        const float E = std::max(0.f, Elapsed);
+        if (E >= Total) return Delta;
+        const float Abs = std::abs(Delta);
+        const float First = std::max(0.f, std::min(QuickDegrees, Abs));
+        float Applied;
+        if (E <= Quick || Abs-First <= 1.e-4f)
+        {
+            const float A = Clamp01(E/Quick);
+            Applied = First*(1.f-(1.f-A)*(1.f-A));
+        }
+        else
+        {
+            const float A = Clamp01((E-Quick)/std::max(.01f,Total-Quick));
+            Applied = First+(Abs-First)*Phase(A,false);
+        }
+        return Delta >= 0.f ? Applied : -Applied;
+    }
     inline float AccelSpeed(float Resume, float SinceHit, float Remaining, bool bStrong)
     {
         return std::max(0.f, Resume) * Phase(SinceHit / std::max(.01f, Remaining), bStrong);
