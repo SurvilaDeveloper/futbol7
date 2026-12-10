@@ -281,11 +281,16 @@ protected:
 	void ResetChainedAutoPass3439();
 	void ResetPreBrakeTurn34310();
 	bool DiagnoseTurnApproach343101(UAnimMontage* Montage, float Marker, float AuthoredHit,
-        const FVector& Direction, const TCHAR* Route);
+        const FVector& Direction, const TCHAR* Route, bool bStrong = true);
     bool BuildTurnApproachInput343102(UAnimMontage* Montage, float Marker, float AuthoredHit,
-        const FVector& Direction, SoccerTurnApproachPlanner343101::FInput& In, const TCHAR** OutFailure = nullptr);
+        const FVector& Direction, SoccerTurnApproachPlanner343101::FInput& In, const TCHAR** OutFailure = nullptr, bool bStrong = true);
     bool CanPrepareTurn343102(const TCHAR** OutFailure = nullptr);
     bool UpdateTurnPreparation343102();
+    bool IsNormalTurnSpeed343104(float Speed) const;
+    bool TryPlanNormalAutoPass343104(const TCHAR* Route);
+    void CommitPreparedTurn343104(bool bStrong, const FVector& Direction, UAnimMontage* Montage, float Rate);
+    void ApplyHumanTurnTargetImpact343104(const FVector& SafeDirection, bool bStrong);
+    void ClearHumanTurnTarget343104();
     void CancelTurnPreparation343102(const TCHAR* Reason);
 
 	bool EvaluatePreBrakeTurn34310(float Wanted, bool bNeedContact);
@@ -507,7 +512,9 @@ protected:
 		UAnimMontage* TurnMontage,
 		float TouchSpeed,
 		float UpwardSpeed,
-		float MinimumPhysicalMontagePlayRate = 1.0f
+		float MinimumPhysicalMontagePlayRate = 1.0f,
+        const FVector* AutoPassTarget343104 = nullptr,
+        float AutoPassSpeed343104 = 0.f
 	);
 
 	void PerformNormalRunDribbleTurnImpact();
@@ -855,6 +862,11 @@ private:
     FVector TurnPreparationAnchor343103 = FVector::ZeroVector;
     int32 TurnPreparationChanges343103 = 0;
     float TurnPreparationLastChange343103 = -1.f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343104")
+        bool bUseNormalRunAutoPassTurn343104 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343104")
+        bool bLogNormalRunAutoPassTurn343104 = true;
+    bool bTurnPreparationStrong343104 = true;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 34392")
 		bool bUseAutoPassRecovery34392 = true;
@@ -1324,16 +1336,16 @@ private:
 	bool bActiveStrongRunDribbleTurnPhysicalContactMissed = false;
 
 
-	bool bActiveStrongRunDribbleTurnShouldKickToTarget = false;
+	bool bActiveHumanTurnShouldKickToTarget343104 = false;
 
-	FVector ActiveStrongRunDribbleTurnKickTarget = FVector::ZeroVector;
+	FVector ActiveHumanTurnKickTarget343104 = FVector::ZeroVector;
 
-	ESoccerPendingKickMode ActiveStrongRunDribbleTurnKickMode =
+	ESoccerPendingKickMode ActiveHumanTurnKickMode343104 =
 		ESoccerPendingKickMode::None;
 
-	float ActiveStrongRunDribbleTurnKickHorizontalSpeed = 0.0f;
+	float ActiveHumanTurnKickHorizontalSpeed343104 = 0.0f;
 
-	bool bActiveStrongRunDribbleTurnUsesChargedTrajectory = false;
+	bool bActiveHumanTurnUsesChargedTrajectory343104 = false;
 
 	float ActiveStrongRunDribbleTurnResumeSpeed = 0.0f;
 

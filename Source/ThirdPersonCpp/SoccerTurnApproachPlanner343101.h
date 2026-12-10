@@ -13,6 +13,7 @@ namespace SoccerTurnApproachPlanner343101
         SoccerTurnPlanner3422::FInput Turn;
         FVector Target = FVector::ZeroVector;
         float MinSpeed = 700.f, MinAngle = 40.f, HardAngle = 120.f;
+        float MaxSpeedExclusive343104 = 0.f; // zero = no upper bound (Fast Run)
         float StartReach = 157.f, Reach = 80.f;
         float MinHeight = -15.f, MaxHeight = 82.f;
         float RearTolerance = 10.f, Lateral = 65.f;

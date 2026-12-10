@@ -28,12 +28,32 @@ namespace SoccerTurnApproachPlanner343101
         return false;
     }
 
+    static bool SpeedInFamily343104(const FInput& In, float Speed)
+    {
+        return FMath::IsFinite(Speed) && Speed>=In.MinSpeed &&
+            (In.MaxSpeedExclusive343104==0.f || Speed<In.MaxSpeedExclusive343104);
+    }
+    static float MinFraction343104(const FInput& In)
+    {
+        return In.MaxSpeedExclusive343104>0.f?.1f:.899f;
+    }
+    static void Fractions343104(const FInput& In, float (&Out)[4])
+    {
+        Out[0]=1.f; Out[1]=.9f; Out[2]=.8f; Out[3]=.7f;
+        if (In.MaxSpeedExclusive343104<=0.f) return;
+        const float High=FMath::Min(In.MaxSpeedExclusive343104-1.f,In.Move.MaxSpeed);
+        if (High<In.MinSpeed || In.Move.MaxSpeed<=0.f) return;
+        const float Span=High-In.MinSpeed;
+        const float Speeds[]={High-.10f*Span,High-.35f*Span,High-.60f*Span,High-.85f*Span};
+        for (int32 I=0; I<4; ++I) Out[I]=FMath::Clamp(Speeds[I]/In.Move.MaxSpeed,.1f,1.f);
+    }
+
     FResult Search(const FInput& In, const TArray<FSoccerBallTrajectorySample>& Samples,
         const FVector* FixedCommand, float FixedFraction, float FixedWait)
     {
         FResult R;
         if (FixedCommand && (FixedCommand->ContainsNaN() || FixedCommand->IsNearlyZero() ||
-            !FMath::IsFinite(FixedFraction) || FixedFraction<.899f || FixedFraction>1.f ||
+            !FMath::IsFinite(FixedFraction) || FixedFraction<MinFraction343104(In) || FixedFraction>1.f ||
             !FMath::IsFinite(FixedWait) || FixedWait<0.f || FixedWait>.20f)) return R;
         if (!Loco::ValidInput(In.Move) || In.Target.ContainsNaN() || In.Turn.Actor.ContainsNaN() ||
             !FMath::IsFinite(In.Turn.AuthoredHit) || In.Turn.AuthoredHit<=0.f || In.Turn.AuthoredHit>.60f ||
@@ -41,22 +61,23 @@ namespace SoccerTurnApproachPlanner343101
             !FMath::IsFinite(In.Turn.Frame) || In.Turn.Frame<=0.f || In.Turn.Frame>.08f ||
             !FMath::IsFinite(In.Turn.MaxRate) || !FMath::IsFinite(In.Turn.ContactDistance) ||
             In.Turn.ContactDistance<=0.f || Samples.Num()<2) return R;
-        const float Params[]={In.MinSpeed,In.MinAngle,In.HardAngle,In.StartReach,In.Reach,
+        const float Params[]={In.MinSpeed,In.MaxSpeedExclusive343104,In.MinAngle,In.HardAngle,In.StartReach,In.Reach,
             In.MinHeight,In.MaxHeight,In.RearTolerance,In.Lateral,In.ReferenceAngle,
             In.Turn.Brake,In.Turn.QuickTime,In.Turn.QuickDegrees,In.Turn.Agility};
         for (float Param:Params) if (!FMath::IsFinite(Param)) return R;
-        if (In.MinSpeed<=0.f || In.MinAngle<0.f || In.HardAngle<In.MinAngle ||
+        if (In.MinSpeed<=0.f || In.MaxSpeedExclusive343104<0.f ||
+            (In.MaxSpeedExclusive343104>0.f && In.MaxSpeedExclusive343104<=In.MinSpeed) || In.MinAngle<0.f || In.HardAngle<In.MinAngle ||
             In.HardAngle>180.f || In.StartReach<In.Reach || In.Reach<=0.f || In.MinHeight>In.MaxHeight ||
             In.RearTolerance<0.f || In.Lateral<=0.f || In.Turn.Brake<0.f || In.Turn.QuickTime<0.f ||
             In.Turn.QuickDegrees<0.f || In.Turn.Agility<=0.f) return R;
         const FVector Incoming=In.Move.Velocity.GetSafeNormal2D();
-        if (Incoming.IsNearlyZero() || In.Move.Velocity.Size2D()<In.MinSpeed) return R;
+        if (Incoming.IsNearlyZero() || !SpeedInFamily343104(In,In.Move.Velocity.Size2D())) return R;
         for (const FVector& Foot : In.Turn.Feet) if (Foot.ContainsNaN()) return R;
         const float Floor=In.Move.Origin.Z-In.Move.HalfHeight;
         const float MaxRate=FMath::Clamp(In.Turn.MaxRate,1.f,2.1f);
         const int32 RateSteps=FMath::Max(0,FMath::CeilToInt((MaxRate-1.f)*10.f-.0001f));
         const float Offsets[]={0.f,-10.f,10.f,-20.f,20.f};
-        const float Fractions[]={1.f,.9f,.8f,.7f};
+        float Fractions[4]; Fractions343104(In,Fractions);
         const float Waits[]={.05f,.10f,.15f,.20f};
         auto Reject=[&](EReject Why,bool bImmediate)
         {
@@ -70,7 +91,7 @@ namespace SoccerTurnApproachPlanner343101
             if (!SampleGround(Samples,Wait,AtStart)) { Reject(EReject::Path,bImmediate); return; }
             const float Speed=State.Velocity.Size2D();
             const FVector VelocityDir=State.Velocity.GetSafeNormal2D();
-            if (Speed<In.MinSpeed || VelocityDir.IsNearlyZero()) { Reject(EReject::Speed,bImmediate); return; }
+            if (!SpeedInFamily343104(In,Speed) || VelocityDir.IsNearlyZero()) { Reject(EReject::Speed,bImmediate); return; }
             const FVector Direction=(In.Target-AtStart).GetSafeNormal2D();
             if (Direction.IsNearlyZero()) { Reject(EReject::Family,bImmediate); return; }
             const float Angle=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(VelocityDir,Direction),-1.f,1.f)));
@@ -137,7 +158,7 @@ namespace SoccerTurnApproachPlanner343101
                 if (!Best.bValid || Q.Score<Best.Score) Best=Q;
                 // First active experiment: short, high-speed preparation only.
                 // Prefer 100% intensity when the geometry remains comparable.
-                if (!bImmediate && Wait<=.1501f && Fraction>=.899f &&
+                if (!bImmediate && Wait<=.1501f && Fraction>=MinFraction343104(In) &&
                     Q.WorstFoot<=FMath::Max(0.f,In.Turn.ContactDistance-2.f))
                 {
                     FCandidate E=Q;
@@ -154,12 +175,16 @@ namespace SoccerTurnApproachPlanner343101
             Command.Mode=Loco::EMode::Steer; Command.bAnalog3437=true;
             Command.Direction=FixedCommand->GetSafeNormal2D(); Command.SpeedFraction=FixedFraction;
             if (Command.Direction.IsNearlyZero()) return R;
+            if (In.MaxSpeedExclusive343104>0.f && !SpeedInFamily343104(In,In.Move.MaxSpeed*FixedFraction))
+                { Reject(EReject::Speed,false); return R; }
             Loco::FState State=Loco::Start(In.Move);
             float Elapsed=0.f;
             while (Elapsed+KINDA_SMALL_NUMBER<FixedWait)
             {
                 const float Dt=FMath::Min(1.f/120.f,FixedWait-Elapsed);
                 Loco::Step(In.Move,Command,Dt,State); Elapsed+=Dt;
+                if (In.MaxSpeedExclusive343104>0.f && !SpeedInFamily343104(In,State.Velocity.Size2D()))
+                    { Reject(EReject::Speed,false); return R; }
                 FVector Ball;
                 if (!SampleGround(Samples,Elapsed,Ball)) { Reject(EReject::Path,false); return R; }
                 const FVector Rel=Ball-State.Position;
@@ -178,6 +203,7 @@ namespace SoccerTurnApproachPlanner343101
             Command.Mode=Loco::EMode::Steer; Command.bAnalog3437=true;
             Command.Direction=Loco::RotateYaw(Incoming,Offset);
             Command.SpeedFraction=Fraction;
+            if (In.MaxSpeedExclusive343104>0.f && !SpeedInFamily343104(In,In.Move.MaxSpeed*Fraction)) continue;
             Loco::FState State=Loco::Start(In.Move);
             float Elapsed=0.f; bool bBlocked=false;
             for (float Wait:Waits)
@@ -186,6 +212,8 @@ namespace SoccerTurnApproachPlanner343101
                 {
                     const float Dt=FMath::Min(1.f/120.f,Wait-Elapsed);
                     Loco::Step(In.Move,Command,Dt,State); Elapsed+=Dt;
+                    if (In.MaxSpeedExclusive343104>0.f && !SpeedInFamily343104(In,State.Velocity.Size2D()))
+                        { Reject(EReject::Speed,false); bBlocked=true; break; }
                     FVector Ball;
                     if (!SampleGround(Samples,Elapsed,Ball)) { Reject(EReject::Path,false); bBlocked=true; break; }
                     const FVector Rel=Ball-State.Position;
@@ -208,14 +236,16 @@ namespace SoccerTurnApproachPlanner343101
     {
         FReplan343103 R;
         if (Anchor.ContainsNaN() || Current.ContainsNaN() || !FMath::IsFinite(Fraction) ||
-            Fraction<.899f || Fraction>1.f || !FMath::IsFinite(Wait) || Wait<=0.f || Wait>.20f) return R;
+            Fraction<MinFraction343104(In) || Fraction>1.f || !FMath::IsFinite(Wait) || Wait<=0.f || Wait>.20f) return R;
         const FVector Axis=Anchor.GetSafeNormal2D(), Old=Current.GetSafeNormal2D();
         const FVector Incoming=In.Move.Velocity.GetSafeNormal2D();
         if (Axis.IsNearlyZero() || Old.IsNearlyZero() || Incoming.IsNearlyZero()) return R;
         const float Offsets[]={0.f,-10.f,10.f,-20.f,20.f};
-        const float Fractions[]={1.f,.9f};
-        for (float Offset:Offsets) for (float F:Fractions)
+        float Fractions[4]; Fractions343104(In,Fractions);
+        const int32 Count=In.MaxSpeedExclusive343104>0.f?4:2;
+        for (float Offset:Offsets) for (int32 Index=0; Index<Count; ++Index)
         {
+            const float F=Fractions[Index];
             const FVector Dir=Loco::RotateYaw(Axis,Offset).GetSafeNormal2D();
             const float Dot=FMath::Clamp(FVector::DotProduct(Dir,Old),-1.f,1.f);
             // Retain the existing safety angle. No reversal or widening of the
