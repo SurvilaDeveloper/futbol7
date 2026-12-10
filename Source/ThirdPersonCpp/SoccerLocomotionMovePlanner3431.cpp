@@ -36,7 +36,11 @@ namespace SoccerLocomotionMovePlanner3431
             bool Eligible[2]={false,false};
             bool bBall=false;
         };
-        FCandidate Evaluate(const FInput& In,const FCommand& C,const TArray<FSlice>& Slices,float Dt, FCandidate* Direct3435, float MinDirectTime3435)
+        struct FSteerProbe3436
+        {
+            bool bEligible=false,bNear=false,bClear=false,bOutside=false;
+        };
+        FCandidate Evaluate(const FInput& In,const FCommand& C,const TArray<FSlice>& Slices,float Dt, FCandidate* Direct3435, float MinDirectTime3435, FSteerProbe3436* Probe)
         {
             FCandidate Best; Best.Command=C;
             FState State=Start(In);
@@ -64,6 +68,16 @@ namespace SoccerLocomotionMovePlanner3431
                     Q.Score=(Q.bNear?0.f:1000.f)+(Q.bBodyRisk?200.f:0.f)+D+40.f*T;
                     Q.Score+=.04f*FMath::Abs(YawDelta(In.Yaw,State.Yaw));
                     if (Better(Q,Best)) Best=Q;
+                    if (Probe)
+                    {
+                        if (T>=.08f && T<=.30f)
+                        {
+                            Probe->bEligible=true;
+                            Probe->bNear|=Q.bNear;
+                            Probe->bClear|=Q.bNear && !Q.bBodyRisk;
+                        }
+                        else Probe->bOutside|=Q.bNear && !Q.bBodyRisk;
+                    }
                     // Select among eligible samples, not just the global winner.
                     // The extra lead time allows the next game-thread tick to act.
                     if (Direct3435 && T>=MinDirectTime3435 && T<=.30f && Q.bNear && !Q.bBodyRisk &&
@@ -202,7 +216,21 @@ namespace SoccerLocomotionMovePlanner3431
                     else if (Dot>=.9396926f) { Direct=&Result.Direct3435; MinDirectTime=.08f; }
                 }
             }
-            const auto Q=Evaluate(In,C,Slices,Dt,Direct,MinDirectTime);
+            FSteerProbe3436 Probe;
+            const bool bProbe=DirectReference3435 && !DirectReference3435->IsNearlyZero() && C.Mode==EMode::Steer;
+            const auto Q=Evaluate(In,C,Slices,Dt,Direct,MinDirectTime,bProbe?&Probe:nullptr);
+            if (bProbe)
+            {
+                auto& D=Result.Steer3436;
+                const float Dot=FVector::DotProduct(Unit(C.Direction),Unit(*DirectReference3435));
+                if (C.SpeedFraction>=.99f && Dot>=.9396926f && Dot<.9993908f)
+                {
+                    ++D.Bounded; D.Eligible+=Probe.bEligible?1:0; D.Near+=Probe.bNear?1:0;
+                    D.Clear+=Probe.bClear?1:0; D.Outside+=Probe.bOutside?1:0;
+                }
+                else if (C.SpeedFraction<.99f && Dot>=.9396926f && Probe.bClear) ++D.ReducedClear;
+                else if (C.SpeedFraction>=.99f && Dot<.9396926f && Probe.bClear) ++D.WideClear;
+            }
             ++Result.Evaluated;
             if (Q.bValid) ++Result.Valid;
             if (Q.bNear) { ++Result.Near; if (!Q.bBodyRisk) ++Result.ClearNear; }

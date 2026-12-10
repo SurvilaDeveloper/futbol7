@@ -164,6 +164,11 @@ private:
         int32 Revision = 0, Side = INDEX_NONE;
         uint32 Id = 0;
         bool bValid = false;
+        // Immutable generation snapshot used for actual-time trajectory comparison.
+        SoccerLocomotionMovePlanner3431::FInput Motion3436;
+        SoccerLocomotionTiming342241::FClock Clock3436;
+        FTransform MeshWorld3436 = FTransform::Identity;
+        TArray<FSoccerBallTrajectorySample> BallSamples3436;
     };
     FSteering3434 Steering3434;
     // A request expires when gameplay stops asking for this pursuit. No component
@@ -183,11 +188,17 @@ private:
         uint64 LastFrame = 0;
         float Deadline = 0.f, Start = 0.f, Predicted = -1.f, Closest = -1.f;
         bool bActive = false;
+        // An accepted plan owns its snapshot. Proposal expiry/reset cannot silently
+        // suspend it while leaving a later kick attributed to that intervention.
+        FSteering3434 Plan3436;
+        float LastSample3436 = -1.f;
     };
     FApplied3435 Applied3435;
     bool RejectSteering3435(const TCHAR* Reason, uint32 Id, float Age=-1.f, float Remaining=-1.f);
     void FinishSteering3435(const TCHAR* Reason, float Distance=-1.f);
     void ObserveAppliedSteering3435(const ASoccerBall* Ball, float Now);
+    bool SampleActiveSteering3436(const ASoccerBall* Ball, float Now, bool bPreKick, float& OutDistance);
+    const TCHAR* ActiveContextFailure3436(const ASoccerBall* Ball) const;
     bool HasDirectIntent3435(const ASoccerBall* Ball) const;
     FForecast34224 Forecast34224;
     TArray<SoccerLocomotionGeometry34224::FClip> Clips34224;

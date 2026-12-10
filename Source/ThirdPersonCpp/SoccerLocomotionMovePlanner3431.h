@@ -35,11 +35,17 @@ namespace SoccerLocomotionMovePlanner3431
         int32 Side=INDEX_NONE;
         bool bValid=false, bNear=false, bBodyRisk=false;
     };
+    struct FSteerDiagnostics3436
+    {
+        int32 Bounded=0, Eligible=0, Near=0, Clear=0, Outside=0;
+        int32 ReducedClear=0, WideClear=0;
+    };
     struct FResult
     {
         FCandidate Baseline, Observed, Best;
         FCandidate Direct3435, DirectBase3435, DirectObserved3435, DirectPursuit3435;
         int32 Evaluated=0, Valid=0, Near=0, ClearNear=0;
+        FSteerDiagnostics3436 Steer3436;
     };
     bool ValidInput(const FInput& In);
     float YawDelta(float A,float B);
