@@ -201,4 +201,42 @@ namespace SoccerTurnApproachPlanner343101
         }
         return R;
     }
+
+    FReplan343103 SearchRemaining343103(const FInput& In,
+        const TArray<FSoccerBallTrajectorySample>& Samples, const FVector& Anchor,
+        const FVector& Current, float Fraction, float Wait)
+    {
+        FReplan343103 R;
+        if (Anchor.ContainsNaN() || Current.ContainsNaN() || !FMath::IsFinite(Fraction) ||
+            Fraction<.899f || Fraction>1.f || !FMath::IsFinite(Wait) || Wait<=0.f || Wait>.20f) return R;
+        const FVector Axis=Anchor.GetSafeNormal2D(), Old=Current.GetSafeNormal2D();
+        const FVector Incoming=In.Move.Velocity.GetSafeNormal2D();
+        if (Axis.IsNearlyZero() || Old.IsNearlyZero() || Incoming.IsNearlyZero()) return R;
+        const float Offsets[]={0.f,-10.f,10.f,-20.f,20.f};
+        const float Fractions[]={1.f,.9f};
+        for (float Offset:Offsets) for (float F:Fractions)
+        {
+            const FVector Dir=Loco::RotateYaw(Axis,Offset).GetSafeNormal2D();
+            const float Dot=FMath::Clamp(FVector::DotProduct(Dir,Old),-1.f,1.f);
+            // Retain the existing safety angle. No reversal or widening of the
+            // original +/-20 degree command envelope, even across replans.
+            if (FVector::DotProduct(Dir,Incoming)<.75f ||
+                (Dot>.9999f && FMath::Abs(F-Fraction)<.001f)) continue;
+            ++R.Commands;
+            const FResult Trial=Search(In,Samples,&Dir,F,Wait);
+            R.Tested+=Trial.Tested;
+            for (int32 I=0;I<static_cast<int32>(EReject::Count);++I)
+                R.Rejected[I]+=Trial.Rejected[I]-Trial.ImmediateRejected[I];
+            if (!Trial.Prepared.bValid || Trial.Prepared.WorstFoot>FMath::Max(0.f,In.Turn.ContactDistance-2.f)) continue;
+            ++R.Viable;
+            FCandidate C=Trial.Prepared;
+            C.Offset=Offset;
+            // Penalize changes from the current command and reductions in speed.
+            const float Change=FMath::RadiansToDegrees(FMath::Acos(Dot));
+            C.Score=C.WorstFoot+.10f*Change+20.f*(1.f-F)+8.f*(C.Rate-1.f);
+            if (!R.Best.bValid || C.Score<R.Best.Score) R.Best=C;
+        }
+        return R;
+    }
+
 }

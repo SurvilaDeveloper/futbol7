@@ -283,8 +283,8 @@ protected:
 	bool DiagnoseTurnApproach343101(UAnimMontage* Montage, float Marker, float AuthoredHit,
         const FVector& Direction, const TCHAR* Route);
     bool BuildTurnApproachInput343102(UAnimMontage* Montage, float Marker, float AuthoredHit,
-        const FVector& Direction, SoccerTurnApproachPlanner343101::FInput& In);
-    bool CanPrepareTurn343102();
+        const FVector& Direction, SoccerTurnApproachPlanner343101::FInput& In, const TCHAR** OutFailure = nullptr);
+    bool CanPrepareTurn343102(const TCHAR** OutFailure = nullptr);
     bool UpdateTurnPreparation343102();
     void CancelTurnPreparation343102(const TCHAR* Reason);
 
@@ -847,6 +847,14 @@ private:
     int32 TurnPreparationRevision343102 = -1;
     uint32 TurnPreparationSequence343102 = 0;
     uint32 TurnPreparationId343102 = 0;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343103")
+        bool bUseDynamicTurnPreparation343103 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343103")
+        bool bLogDynamicTurnPreparation343103 = true;
+    FVector TurnPreparationAnchor343103 = FVector::ZeroVector;
+    int32 TurnPreparationChanges343103 = 0;
+    float TurnPreparationLastChange343103 = -1.f;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 34392")
 		bool bUseAutoPassRecovery34392 = true;

@@ -44,4 +44,16 @@ namespace SoccerTurnApproachPlanner343101
     // FixedWait == 0 evaluates immediate starts only; no re-planning of direction.
     FResult Search(const FInput& In, const TArray<FSoccerBallTrajectorySample>& Samples,
         const FVector* FixedCommand = nullptr, float FixedFraction = 1.f, float FixedWait = 0.f);
+
+    // Search only the reserved remaining time, relative to the original incoming
+    // direction. Never extend a reservation or make an incremental yaw drift.
+    struct FReplan343103
+    {
+        FCandidate Best;
+        int32 Commands = 0, Viable = 0, Tested = 0;
+        int32 Rejected[static_cast<int32>(EReject::Count)] = {};
+    };
+    FReplan343103 SearchRemaining343103(const FInput& In,
+        const TArray<FSoccerBallTrajectorySample>& Samples, const FVector& Anchor,
+        const FVector& Current, float Fraction, float Wait);
 }
