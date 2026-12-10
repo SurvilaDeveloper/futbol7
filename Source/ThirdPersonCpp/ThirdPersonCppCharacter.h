@@ -279,7 +279,21 @@ protected:
 	void ClearAutoPassFollowState();
 	void ResetChainedAutoPass3439();
 	bool ApplyChainedAutoPassApproach3439(const FVector& FallbackDirection, bool bPending, bool bNeedContact);
+	float GetBasePhysicalDribbleTouchSpeed34391(float PlayerSpeed) const;
+	bool BuildChainedAutoPassTouch34391(const FVector& Target, bool bRedirect,
+		float LegacyInput, float ProfileFactor, float& OutTouchInput);
+	void ResetAutoPassRecovery34392(const TCHAR* Reason);
+	bool CanRecoverAutoPass34392();
+	bool CanCorrectAutoPassDestination34393();
+	bool QueueAutoPassRecovery34392(const TCHAR* Reason);
+	bool BeginAutoPassRecovery34392(const FVector& Target, const TCHAR* Reason);
+	void EndAutoPassRecovery34392(const TCHAR* Reason, bool bCollect);
+	void UpdateAutoPassRecovery34392();
+	void CancelReceptionCarryForAction34392(const TCHAR* Reason);
 	void UpdateAutoPassFollowTargetState();
+	void ResetAutoPassDestination34393();
+	bool UpdateAutoPassDestination34393();
+	bool TryCorrectAutoPassDestination34393(float DistanceToBall);
 	void CollectAutoPassBallWithoutCollision();
 	bool RedirectAutoPassBallTowardTargetIfNeeded(float DistanceToBall);
 	bool IsAutoPassTouchCooldownReady3433() const;
@@ -710,6 +724,19 @@ private:
 
 	bool bAutoPassRedirectFinished = false;
 
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Destination 34393")
+		bool bUseAutoPassDestination34393 = true;
+	// Forecast only; impact authorization stays in the live contact gates.
+	TWeakObjectPtr<ASoccerBall> DestinationBall34393;
+	float NextDestinationForecast34393 = -1.f;
+	int32 DestinationRevision34393 = -1;
+	bool bDestinationNeedsCorrection34393 = false;
+	float DestinationBestDistance34393 = -1.f;
+	float DestinationProgressTime34393 = -1.f;
+	float DestinationContactWait34393 = -1.f;
+	float NextDestinationCorrection34393 = -1.f;
+	int32 DestinationCorrectionCount34393 = 0;
+
 	FVector AutoPassTargetLocation = FVector::ZeroVector;
 
 	FVector LastAutoPassBallLocation = FVector::ZeroVector;
@@ -756,6 +783,32 @@ private:
 	float LastChainedAutoPassUpdate3439 = -1000.f;
 	float LastChainedAutoPassLog3439 = -1000.f;
 	uint32 ChainedAutoPassSequence3439 = 0;
+
+	// Experimental continuity: rolling self-pass touches plus emergency-only braking.
+	// Turning this off restores the complete 3439 governor and kick routes.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 34391")
+		bool bUseChainedAutoPassFlow34391 = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 34391", meta = (ClampMin = "150.0", ClampMax = "1000.0"))
+		float ChainedAutoPassMaxTouchDistance34391 = 750.f;
+
+	bool bChainedAutoPassEmergency34391 = false;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 34392")
+		bool bUseAutoPassRecovery34392 = true;
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 34392", meta = (ClampMin = "0.05", ClampMax = "0.35"))
+		float AutoPassQuickCollectDuration34392 = .18f;
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 34392", meta = (ClampMin = "0.0", ClampMax = "1800.0"))
+		float AutoPassExtraBrake34392 = 900.f;
+	bool bAutoPassCarry34392 = false;
+	bool bAutoPassRetryQueued34392 = false;
+	TWeakObjectPtr<ASoccerBall> AutoPassRetryBall34392;
+	TWeakObjectPtr<ASoccerBall> AutoPassMontageBall34392;
+	float AutoPassRetryUntil34392 = -1.f;
+	int32 AutoPassRetryCount34392 = 0;
+	float AutoPassGeometryWait34392 = -1.f;
+	float AutoPassGeometryLast34392 = -1.f;
+	float LastAutoPassBrakeLog34392 = -1000.f;
 
 	// First live rollout: only automatic intermediate self-pass touches use the
 	// geometry as a gate. Other direct touches are observed, not restricted.

@@ -265,6 +265,28 @@ public:
 
     void StopBallKeepingPhysics();
 
+    // Read-only calibration of the same horizontal scaling used by DribbleTouch.
+    // Grounded rolling approximation only; no physics or session state changes.
+    bool GetRollingDribbleModel34391(float& OutScale, float& OutDamping) const
+    {
+        OutScale = GetScaledHorizontalLaunchSpeed(1000.f, 0.f, SessionDribbleHorizontalScale) / 1000.f;
+        OutDamping = GroundLinearDamping;
+        return IsNearGroundForPrediction() && FMath::IsFinite(OutScale) && OutScale > .01f &&
+            FMath::IsFinite(OutDamping) && OutDamping >= .1f && OutDamping <= 5.f;
+    }
+
+    float GetRollingStopSpeed34393() const { return FMath::Max(0.f, StopRollingSpeedThreshold); }
+
+    // Same launch velocity and physical predictor as DribbleTouch, without a live kick.
+    bool BuildPredictedRollingAutoPass34393(const FVector& Direction, float Input,
+        float Horizon, float Step, TArray<FSoccerBallTrajectorySample>& OutSamples) const
+    {
+        const FVector Launch = Direction.GetSafeNormal2D() *
+            GetScaledHorizontalLaunchSpeed(Input, 0.f, SessionDribbleHorizontalScale);
+        if (Launch.ContainsNaN() || Launch.IsNearlyZero()) return false;
+        return BuildPredictedTrajectoryInternal(Horizon, Step, OutSamples, &Launch, false);
+    }
+
     void DribbleTouch(
         const FVector& Direction,
         float TouchSpeed,

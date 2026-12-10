@@ -70,6 +70,40 @@ namespace
 		return bBrake ? 0.f : Wanted;
 	}
 
+	// Limit additional rolling touch speed by the remaining target distance.
+	// For dv/dt=-damping*v the asymptotic rolling travel is v/damping.
+	// This is a conservative selection model, not a collision or arrival guarantee.
+	float ChainedRollingInput34391(float BaseInput, float MaxInput, float PlayerSpeed,
+		float Scale, float Damping, float Distance, float ArrivalRadius)
+	{
+		if (Scale <= .01f || Damping < .1f || Distance <= 0.f || MaxInput <= 0.f) return 0.f;
+		const float Allowance = FMath::Clamp(ArrivalRadius * .5f, 0.f, 60.f);
+		const float RangeCap = Damping * (Distance + Allowance) / Scale;
+		const float CarryInput = (PlayerSpeed + FMath::Max(100.f, PlayerSpeed * .12f)) / Scale;
+		const float ArrivalInput = Damping * FMath::Max(0.f, Distance - Allowance) / Scale;
+		return FMath::Clamp(FMath::Max(FMath::Max(BaseInput, CarryInput), ArrivalInput), 0.f, FMath::Min(MaxInput, RangeCap));
+	}
+
+	// Only a genuinely approaching, nearly aligned ball needs the emergency
+	// governor. Leave ordinary stride preparation to the existing predictor.
+	bool ChainedEmergency34391(bool bActive, float Long, float Lat, float Closing,
+		float Decel, float Reaction, float& OutStop, float& OutGap)
+	{
+		OutGap = FMath::Max(0.f, Long - 12.f);
+		const float PositiveClosing = FMath::Max(0.f, Closing);
+		OutStop = PositiveClosing * Reaction + PositiveClosing * PositiveClosing / (2.f * FMath::Max(250.f, Decel));
+		const bool bInLane = FMath::Abs(Lat) <= FMath::Max(65.f, FMath::Max(0.f, Long) * .65f);
+		if (!bInLane) return false;
+		if (bActive)
+		{
+			// A close emergency remains latched until real separation is restored.
+			// This prevents alternating full input and brake at matching speeds.
+			if (Closing < -100.f || OutStop + 25.f < OutGap) return false;
+			return Closing > 35.f || OutGap < 25.f;
+		}
+		return Closing > 80.f && OutStop >= OutGap;
+	}
+
 	const TCHAR* GetHumanPossessionDebugControlStateName(
 		ESoccerPlayerControlState ControlState
 	)
@@ -899,6 +933,7 @@ void AThirdPersonCppCharacter::Tick(float DeltaTime)
 	LogHumanAerialPhase6AO1();
 	UpdateRondoReleasedKick10();
 	UpdateHumanJumpHeaderRequestLifecycle(DeltaTime);
+	UpdateAutoPassRecovery34392();
 
 	if (IsTackleActive() || IsTackleFallReactionActive())
 	{
@@ -2098,7 +2133,8 @@ void AThirdPersonCppCharacter::OnAerialBallContactResolved(
             const FSoccerAerialInterceptionPlan& CompletedPlan =
                 GetQueuedAerialPlan();
 
-            if (!CompletedPlan.PredictedRecoveryLocation.IsNearlyZero())
+            if ((!bUseAutoPassDestination34393 || CompletedKickTarget.IsNearlyZero()) &&
+                !CompletedPlan.PredictedRecoveryLocation.IsNearlyZero())
             {
                 FollowTarget = CompletedPlan.PredictedRecoveryLocation;
             }
@@ -2127,6 +2163,8 @@ void AThirdPersonCppCharacter::OnAerialBallContactResolved(
 
 void AThirdPersonCppCharacter::EnterManualControl()
 {
+	ResetAutoPassRecovery34392(TEXT("MANUAL"));
+	if (bAutoPassCarry34392) CancelReceptionCarryForAction34392(TEXT("MANUAL"));
     AbortHumanTurnContact34();
 	ResetFreeShotPlan6AO5();
 	bFreeChargedShotFastRun6AO3 = false;
@@ -2481,6 +2519,7 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 	if (bIsAutoPassFollowActive && !bHasPendingKick)
 	{
 		UpdateAutoPassFollowTargetState();
+		if (!bIsAutoPassFollowActive || PendingKickMode != ESoccerPendingKickMode::None) return;
 
 		const bool bHasAutoPassFootContact =
 			IsBallWithinHumanFootPhysicalContact(ControlledBall);
@@ -2502,6 +2541,7 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 		if (!bAutoPassRedirectFinished)
 		{
 			bRedirectApplied3433 = RedirectAutoPassBallTowardTargetIfNeeded(DistanceToBall);
+			if (!bIsAutoPassFollowActive || PendingKickMode != ESoccerPendingKickMode::None) return;
 		}
 		else if (bHasAutoPassFootContact && !IsAutoPassTouchCooldownReady3433())
 		{
@@ -2517,7 +2557,8 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 			AutoPassMoveDirection = ToBall.GetSafeNormal();
 		}
 		else if (bHasAutoPassFootContact &&
-			(bRedirectApplied3433 || !IsAutoPassTouchCooldownReady3433() || !bRequireAutoPassRedirectGeometry3433))
+			(bRedirectApplied3433 || (!bUseAutoPassDestination34393 &&
+			(!IsAutoPassTouchCooldownReady3433() || !bRequireAutoPassRedirectGeometry3433))))
 		{
 			// After an intermediate touch, keep running toward the requested mark.
 			// This avoids turning back toward a stale predictive pursuit point.
@@ -2538,7 +2579,9 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 			if (AutoPassMoveDirection.IsNearlyZero()) AutoPassMoveDirection = ToBall.GetSafeNormal();
 		}
 
-		if (ApplyChainedAutoPassApproach3439(AutoPassMoveDirection, false, IsAutoPassTouchCooldownReady3433()))
+		const bool bNeedFollowContact34393 = IsAutoPassTouchCooldownReady3433() &&
+			(!bUseAutoPassDestination34393 || bAutoPassRedirectFinished || bDestinationNeedsCorrection34393);
+		if (ApplyChainedAutoPassApproach3439(AutoPassMoveDirection, false, bNeedFollowContact34393))
 			return;
 
 		if (!AutoPassMoveDirection.IsNearlyZero())
@@ -3924,6 +3967,7 @@ void AThirdPersonCppCharacter::PossessBall()
 
 	if (auto* Rondo = ASoccerRondoGameMode::Find(this))
 		if (!Rondo->CanHumanClaim(this)) return;
+	ResetAutoPassRecovery34392(TEXT("POSSESSED"));
 	ClearAutoPassFollowState();
 	ClearBallPursuitTarget();
 	ClearHumanBallClaim();
@@ -3978,6 +4022,8 @@ void AThirdPersonCppCharacter::PossessBall()
 
 void AThirdPersonCppCharacter::ReleaseBallForAISteal()
 {
+	ResetAutoPassRecovery34392(TEXT("STEAL"));
+	if (bAutoPassCarry34392) CancelReceptionCarryForAction34392(TEXT("STEAL"));
     AbortHumanTurnContact34();
 	const bool bResumeRondoShot = HasRondoReleasedKick10();
 	const FVector SavedRondoTarget = PendingKickTarget;
@@ -4063,6 +4109,8 @@ void AThirdPersonCppCharacter::ReleaseBallForMatchRestart(bool bShowFeedback)
 
 void AThirdPersonCppCharacter::ClearBallActionsForMatchRestriction()
 {
+	ResetAutoPassRecovery34392(TEXT("RULE"));
+	if (bAutoPassCarry34392) CancelReceptionCarryForAction34392(TEXT("RULE"));
     if (bHumanTurnNotifyMode34) CancelHumanTurnContact34(TEXT("RESTART_CLEANUP"));
     ResetHumanTurnContact34();
 	ResetFreeShotPlan6AO5();
@@ -4458,6 +4506,7 @@ void AThirdPersonCppCharacter::ResetChainedAutoPass3439()
 	bChainedAutoPassBrake3439 = false;
 	bChainedAutoPassRecover3439 = false;
 	bChainedAutoPassOvershot3439 = false;
+	bChainedAutoPassEmergency34391 = false;
 	LastChainedAutoPassUpdate3439 = -1000.f;
 	LastChainedAutoPassLog3439 = -1000.f;
 }
@@ -4493,11 +4542,21 @@ bool AThirdPersonCppCharacter::ApplyChainedAutoPassApproach3439(
 		ResetChainedAutoPass3439();
 		return false;
 	}
+	const bool bFlow34391 = bUseChainedAutoPassFlow34391;
+	const bool bTerminal34391 = !bPending && bAutoPassRedirectFinished;
+	const bool bCruise34391 = bFlow34391 && !bTerminal34391;
+	const float Closing34391 = FVector::DotProduct(PlayerVel - BallVel, LiveDir);
+	const FVector Outgoing34391 = BallVel.GetSafeNormal2D();
 	if (ChainedAutoPassAxis3439.IsNearlyZero())
 	{
 		// In the near zone preserve the incoming direction, not the direction
 		// to the center of the ball which can reverse as the capsule crosses it.
 		ChainedAutoPassAxis3439 = Speed > 140.f ? PlayerVel.GetSafeNormal2D() : GetActorForwardVector().GetSafeNormal2D();
+		// After a real touch use the outgoing direction if compatible with the
+		// incoming run, or if there is little inertia left to preserve.
+		if (bCruise34391 && BallVel.Size2D() > 150.f && !Outgoing34391.IsNearlyZero() &&
+			(Speed <= 140.f || FVector::DotProduct(Outgoing34391, ChainedAutoPassAxis3439) > .50f))
+			ChainedAutoPassAxis3439 = Outgoing34391;
 		if (ChainedAutoPassAxis3439.IsNearlyZero()) ChainedAutoPassAxis3439 = LiveDir;
 		if (ChainedAutoPassAxis3439.IsNearlyZero()) ChainedAutoPassAxis3439 = FallbackDirection.GetSafeNormal2D();
 		if (ChainedAutoPassAxis3439.IsNearlyZero()) return false;
@@ -4519,6 +4578,18 @@ bool AThirdPersonCppCharacter::ApplyChainedAutoPassApproach3439(
 	float Long = FVector::DotProduct(Offset, ChainedAutoPassAxis3439);
 	const bool bWasBrake = bChainedAutoPassBrake3439;
 	const bool bWasRecover = bChainedAutoPassRecover3439;
+	const bool bWasEmergency34391 = bChainedAutoPassEmergency34391;
+	// A departing ball can be sideways relative to the old axis. Do not
+	// classify that as catching up to it or keep projecting speed on a stale axis.
+	if (bCruise34391 && Distance > 35.f && Closing34391 < -80.f &&
+		FVector::DotProduct(BallVel, LiveDir) > 100.f &&
+		FVector::DotProduct(ChainedAutoPassAxis3439, LiveDir) < .50f)
+	{
+		ChainedAutoPassAxis3439 = LiveDir;
+		Long = Distance;
+		bChainedAutoPassBrake3439 = false;
+		bChainedAutoPassRecover3439 = false;
+	}
 	if (!bChainedAutoPassBrake3439 && Long < -18.f)
 		bChainedAutoPassBrake3439 = true;
 	if (bChainedAutoPassBrake3439 && (Speed <= 140.f || (Long > 45.f && Closing <= 0.f)))
@@ -4545,12 +4616,35 @@ bool AThirdPersonCppCharacter::ApplyChainedAutoPassApproach3439(
 	const float Lead = FMath::Clamp(ChainedAutoPassLead3439, 15.f, 60.f);
 	const float BallForward = FVector::DotProduct(BallVel, ChainedAutoPassAxis3439);
 	const float Friction = Move->bUseSeparateBrakingFriction ? Move->BrakingFriction : Move->GroundFriction;
+	const float ExtraBrake34392 = bUseAutoPassRecovery34392 && bFlow34391
+		? FMath::Clamp(AutoPassExtraBrake34392, 0.f, 1800.f) : 0.f;
 	const float Decel = FMath::Clamp(Move->GetMaxBrakingDeceleration() + .5f * FMath::Max(0.f, Friction) *
-		FMath::Max(0.f, Move->BrakingFrictionFactor) * Speed, 250.f, 2400.f);
+		FMath::Max(0.f, Move->BrakingFrictionFactor) * Speed, 250.f, 2400.f) + ExtraBrake34392;
 	const float Reaction = FMath::Clamp(Frame + .045f, .06f, .15f);
 	const float Gap = FMath::Max(0.f, Long - Lead);
-	const float Wanted = ChainedWantedSpeed3439(Long, Lat, Lead, BallForward, Speed, Cap, Decel, Reaction,
+	float Wanted = ChainedWantedSpeed3439(Long, Lat, Lead, BallForward, Speed, Cap, Decel, Reaction,
 		bNeedContact, bChainedAutoPassBrake3439, bChainedAutoPassRecover3439);
+	const float AxisClosing34391 = FVector::DotProduct(PlayerVel - BallVel, ChainedAutoPassAxis3439);
+	float Stop34391 = 0.f, GuardGap34391 = 0.f;
+	bool bCloseControl34391 = false;
+	if (bCruise34391)
+	{
+		float LaunchScale34391 = 0.f, BallDamping34391 = 0.f;
+		if (!ControlledBall->GetRollingDribbleModel34391(LaunchScale34391, BallDamping34391)) BallDamping34391 = 0.f;
+		const float RelativeDecel34391 = FMath::Max(250.f, Decel -
+			FMath::Min(Decel * .45f, FMath::Max(0.f, BallForward) * BallDamping34391));
+		bChainedAutoPassEmergency34391 = ChainedEmergency34391(bChainedAutoPassEmergency34391,
+			Long, Lat, AxisClosing34391, RelativeDecel34391, Reaction, Stop34391, GuardGap34391);
+		bCloseControl34391 = Distance < 90.f && BallVel.Size2D() < 180.f;
+		if (!bChainedAutoPassBrake3439 && !bChainedAutoPassRecover3439 && !bCloseControl34391)
+		{
+			Wanted = bChainedAutoPassEmergency34391
+				? ChainedWantedSpeed3439(Long, Lat, 12.f, BallForward, Speed, Cap, RelativeDecel34391, Reaction,
+					bNeedContact, false, false)
+				: Cap;
+		}
+	}
+	else bChainedAutoPassEmergency34391 = false;
 	const float MinAnalog = FMath::Max(0.f, Move->MinAnalogWalkSpeed);
 	const float Scale = Wanted < FMath::Max(25.f, MinAnalog) ? 0.f : FMath::Clamp(Wanted / Cap, 0.f, 1.f);
 	// Aim at a moving strike zone, not the capsule center. A positive look
@@ -4561,8 +4655,10 @@ bool AThirdPersonCppCharacter::ApplyChainedAutoPassApproach3439(
 	const FVector Direction = (ChainedAutoPassAxis3439 * Ahead + Right * Side).GetSafeNormal2D();
 	// Preserve the existing direct/dynamic planner where no guard is needed.
 	// Do not request a plan and then silently override its command.
-	const bool bOwn = !bPending || bChainedAutoPassBrake3439 || bChainedAutoPassRecover3439 || Scale < .98f || Distance < 105.f;
-	if (bLogChainedAutoPass3439 && (Now - LastChainedAutoPassLog3439 >= .12f || bWasBrake != bChainedAutoPassBrake3439 || bWasRecover != bChainedAutoPassRecover3439))
+	const bool bOwn = bCruise34391
+		? (!bPending || bChainedAutoPassBrake3439 || bChainedAutoPassRecover3439 || bCloseControl34391 || bChainedAutoPassEmergency34391)
+		: (!bPending || bChainedAutoPassBrake3439 || bChainedAutoPassRecover3439 || Scale < .98f || Distance < 105.f);
+	if (bLogChainedAutoPass3439 && (Now - LastChainedAutoPassLog3439 >= .12f || bWasBrake != bChainedAutoPassBrake3439 || bWasRecover != bChainedAutoPassRecover3439 || bWasEmergency34391 != bChainedAutoPassEmergency34391))
 	{
 		LastChainedAutoPassLog3439 = Now;
 		UE_LOG(LogTemp, Display, TEXT("[HumanChain3439] POS id=%u t=%.3f pend=%d own=%d f=%.1f l=%.1f d=%.1f"),
@@ -4571,8 +4667,29 @@ bool AThirdPersonCppCharacter::ApplyChainedAutoPassApproach3439(
 			ChainedAutoPassSequence3439, Speed, BallVel.Size2D(), Closing, Wanted, Scale);
 		UE_LOG(LogTemp, Display, TEXT("[HumanChain3439] STATE id=%u brake=%d rec=%d need=%d gap=%.1f along=%.1f"),
 			ChainedAutoPassSequence3439, bChainedAutoPassBrake3439?1:0, bChainedAutoPassRecover3439?1:0, bNeedContact?1:0, Gap, Long);
+		if (bFlow34391)
+			UE_LOG(LogTemp, Display, TEXT("[HumanChain34391] GOV id=%u term=%d risk=%d slow=%d close=%.0f stop=%.1f gap=%.1f"),
+				ChainedAutoPassSequence3439, bTerminal34391?1:0, bChainedAutoPassEmergency34391?1:0,
+				bCloseControl34391?1:0, AxisClosing34391, Stop34391, GuardGap34391);
 	}
 	if (!bOwn) return false;
+	// Additional bounded braking, only while this governor owns movement.
+	// Do not touch Z, rotate velocity, or accelerate to the requested speed.
+	// Never leave a modified braking property behind for another action.
+	if (ExtraBrake34392 > 0.f && Speed > Wanted + 1.f &&
+		(bChainedAutoPassBrake3439 || bChainedAutoPassEmergency34391 || bTerminal34391 || bCloseControl34391 || bChainedAutoPassRecover3439))
+	{
+		const float NewSpeed34392 = FMath::Max(Wanted, Speed - ExtraBrake34392 * FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.f, .10f));
+		const FVector Braked34392 = PlayerVel.GetSafeNormal2D() * NewSpeed34392;
+		Move->Velocity.X = Braked34392.X;
+		Move->Velocity.Y = Braked34392.Y;
+		if (bLogChainedAutoPass3439 && Now - LastAutoPassBrakeLog34392 >= .12f)
+		{
+			LastAutoPassBrakeLog34392 = Now;
+			UE_LOG(LogTemp, Display, TEXT("[HumanChain34392] BRAKE id=%u p=%.0f new=%.0f want=%.0f"),
+				ChainedAutoPassSequence3439, Speed, NewSpeed34392, Wanted);
+		}
+	}
 	if (Scale > 0.f && !Direction.IsNearlyZero())
 	{
 		AddMovementInput(Direction, Scale);
@@ -4590,10 +4707,182 @@ bool AThirdPersonCppCharacter::ApplyChainedAutoPassApproach3439(
 	return true;
 }
 
+void AThirdPersonCppCharacter::CancelReceptionCarryForAction34392(const TCHAR* Reason)
+{
+	if (!bUseAutoPassRecovery34392 || !bIsControlledReceptionCarrying) return;
+	if (bLogChainedAutoPass3439 && GetWorld())
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain34392] CARRY_END why=%s left=%.0f p=%.0f"),
+			Reason, (ControlledReceptionCarryEndTime - GetWorld()->GetTimeSeconds()) * 1000.f, GetVelocity().Size2D());
+	ClearControlledReceptionCarryState();
+}
+
+void AThirdPersonCppCharacter::ResetAutoPassRecovery34392(const TCHAR* Reason)
+{
+	if (bLogChainedAutoPass3439 && (AutoPassRetryUntil34392 >= 0.f || bAutoPassRetryQueued34392))
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain34392] END why=%s n=%d"), Reason, AutoPassRetryCount34392);
+	bAutoPassRetryQueued34392 = false;
+	AutoPassRetryBall34392.Reset();
+	AutoPassMontageBall34392.Reset();
+	AutoPassRetryUntil34392 = -1.f;
+	AutoPassRetryCount34392 = 0;
+	AutoPassGeometryWait34392 = -1.f;
+	AutoPassGeometryLast34392 = -1.f;
+}
+
+bool AThirdPersonCppCharacter::CanRecoverAutoPass34392()
+{
+	return bUseAutoPassRecovery34392 && CanCorrectAutoPassDestination34393();
+}
+
+bool AThirdPersonCppCharacter::CanCorrectAutoPassDestination34393()
+{
+	if (!GetWorld() || !IsValid(ControlledBall) ||
+		!GetCharacterMovement() || !GetCharacterMovement()->IsMovingOnGround() ||
+		IsTackleActive() || IsTackleFallReactionActive() || IsAerialActionQueuedOrPlaying() ||
+		bHumanJumpHeaderRequestActive || bIsHumanStealAttemptActive || bIsChargingKickRelease ||
+		!IsBallAtPlayablePossessionHeight(ControlledBall) ||
+		FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()) > 350.f ||
+		!IsHumanBallActionAllowedNow()) return false;
+	if (IsValid(MatchManager) && (MatchManager->GetSoccerBall() != ControlledBall ||
+		MatchManager->GetMatchPlayState() != ESoccerMatchPlayState::Playing ||
+		!MatchManager->IsMatchPeriodGameplayActive() || MatchManager->IsHalfTimeFieldTransitionActive() ||
+		MatchManager->IsOffsideRestartActive() || MatchManager->IsPenaltyKickRestartActive() ||
+		MatchManager->IsGoalLineRestartActive() || MatchManager->IsThrowInRestartActive() ||
+		MatchManager->CanHumanFootRestartTakerExecuteNow(this) || !MatchManager->CanCharacterTouchBallNow(this) ||
+		(IsValid(MatchManager->GetPossessingCharacter()) && MatchManager->GetPossessingCharacter() != this))) return false;
+	if (auto* Rondo = ASoccerRondoGameMode::Find(this))
+		if (!Rondo->CanHumanClaim(this)) return false;
+	return true;
+}
+
+bool AThirdPersonCppCharacter::QueueAutoPassRecovery34392(const TCHAR* Reason)
+{
+	if (!CanRecoverAutoPass34392()) return false;
+	// Keep the original order in the active montage until its normal finish.
+	// No extra impact timer, no touch registration, no forced possession.
+	bAutoPassRetryQueued34392 = true;
+	AutoPassRetryBall34392 = ControlledBall;
+	if (bLogChainedAutoPass3439)
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain34392] QUEUE why=%s d=%.0f"), Reason,
+			FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()));
+	return true;
+}
+
+void AThirdPersonCppCharacter::EndAutoPassRecovery34392(const TCHAR* Reason, bool bCollect)
+{
+	const bool bCanCollect = bCollect && CanRecoverAutoPass34392();
+	if (bUseAutoPassDestination34393 && bIsAutoPassFollowActive && bLogChainedAutoPass3439 && IsValid(ControlledBall))
+		UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] ABORT id=%u why=%s d=%.0f collect=%d"),
+			ChainedAutoPassSequence3439, Reason, FVector::Dist2D(ControlledBall->GetActorLocation(), AutoPassTargetLocation), bCanCollect?1:0);
+	ResetAutoPassRecovery34392(Reason);
+	PendingKickMode = ESoccerPendingKickMode::None;
+	PendingKickTarget = FVector::ZeroVector;
+	bHasPendingKickHorizontalSpeedOverride = false;
+	PendingKickHorizontalSpeedOverride = 0.f;
+	HideAutoPassTargetMarker();
+	ClearAutoPassFollowState();
+	ClearHumanDribbleRepositionState();
+	if (bCanCollect)
+	{
+		// Fall back to the normal first-click physical collection, not a kick.
+		EnterChasingBall();
+		ActivateHumanBallClaim();
+		bInitialClickControlledReceptionPending = true;
+		ArmChaseCancelIgnoreForCurrentMovementInput();
+		if (bLogChainedAutoPass3439)
+			UE_LOG(LogTemp, Display, TEXT("[HumanChain34392] COLLECT why=%s"), Reason);
+	}
+	else
+	{
+		if (IsValid(MatchManager) && MatchManager->GetPossessingCharacter() == this)
+			MatchManager->ReleaseControlledBallPossession(this);
+		EnterManualControl();
+	}
+}
+
+bool AThirdPersonCppCharacter::BeginAutoPassRecovery34392(const FVector& Target, const TCHAR* Reason)
+{
+	if (!CanRecoverAutoPass34392() || Target.ContainsNaN()) return false;
+	const FVector Direction = (Target - ControlledBall->GetActorLocation()).GetSafeNormal2D();
+	if (Direction.IsNearlyZero() || FVector::Dist2D(Target, ControlledBall->GetActorLocation()) < 10.f)
+	{
+		EndAutoPassRecovery34392(TEXT("TARGET_CLOSE"), true);
+		return true;
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (AutoPassRetryUntil34392 < 0.f)
+	{
+		AutoPassRetryUntil34392 = Now + 1.6f;
+		AutoPassRetryCount34392 = 0;
+	}
+	if (AutoPassRetryCount34392 >= 2 || Now >= AutoPassRetryUntil34392)
+	{
+		EndAutoPassRecovery34392(TEXT("LIMIT"), true);
+		return true;
+	}
+	++AutoPassRetryCount34392;
+	bAutoPassRetryQueued34392 = false;
+	AutoPassRetryBall34392 = ControlledBall;
+	AutoPassGeometryWait34392 = AutoPassGeometryLast34392 = -1.f;
+	CancelReceptionCarryForAction34392(TEXT("RECOVERY"));
+	if (IsValid(MatchManager) && MatchManager->GetPossessingCharacter() == this)
+		MatchManager->ReleaseControlledBallPossession(this);
+	EnterChasingBall();
+	ActivateHumanBallClaim();
+	PendingKickTarget = Target;
+	PendingKickMode = ESoccerPendingKickMode::KickAndFollow;
+	bHasPendingKickHorizontalSpeedOverride = false;
+	PendingKickHorizontalSpeedOverride = 0.f;
+	bInitialClickControlledReceptionPending = false;
+	ResetChainedAutoPass3439();
+	ShowAutoPassTargetMarker(Target);
+	ArmChaseCancelIgnoreForCurrentMovementInput();
+	if (IsBallWithinHumanFootPhysicalContact(ControlledBall))
+		StartHumanDribbleReposition(Direction, ControlledBall->GetActorLocation(), TEXT("AutoPassRetry34392"));
+	if (bLogChainedAutoPass3439)
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain34392] RETRY why=%s n=%d d=%.0f"), Reason,
+			AutoPassRetryCount34392, FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()));
+	return true;
+}
+
+void AThirdPersonCppCharacter::UpdateAutoPassRecovery34392()
+{
+	if (!bAutoPassRetryQueued34392 && AutoPassRetryUntil34392 < 0.f) return;
+	if (!bUseAutoPassRecovery34392 || !IsValid(ControlledBall) || AutoPassRetryBall34392.Get() != ControlledBall ||
+		!CanRecoverAutoPass34392())
+	{
+		// If a montage owns this frame, let its finish clean up; never rearm it.
+		if (SoccerControlState == ESoccerPlayerControlState::DribbleTurning || SoccerControlState == ESoccerPlayerControlState::Kicking)
+		{
+			if (SoccerControlState == ESoccerPlayerControlState::Kicking && ActiveKickMode == ESoccerPendingKickMode::KickAndFollow &&
+				AutoPassRetryUntil34392 >= 0.f && !bActiveKickHasImpactedBall)
+			{
+				bActiveKickHasImpactedBall = true;
+				bActiveKickPhysicalContactMissed = true;
+				GetWorldTimerManager().ClearTimer(KickImpactTimerHandle);
+			}
+			ResetAutoPassRecovery34392(TEXT("INVALID"));
+		}
+		else EndAutoPassRecovery34392(TEXT("INVALID"), false);
+		return;
+	}
+	if (SoccerControlState == ESoccerPlayerControlState::ChasingBall)
+	{
+		if (PendingKickMode != ESoccerPendingKickMode::KickAndFollow)
+			ResetAutoPassRecovery34392(TEXT("ORDER_CHANGED"));
+		else if (AutoPassRetryUntil34392 >= 0.f && GetWorld()->GetTimeSeconds() >= AutoPassRetryUntil34392)
+			EndAutoPassRecovery34392(TEXT("TIMEOUT"), true);
+	}
+}
+
 void AThirdPersonCppCharacter::ClearAutoPassFollowState()
 {
 	if (bIsAutoPassFollowActive && bLogChainedAutoPass3439 && GetWorld())
 		UE_LOG(LogTemp, Display, TEXT("[HumanChain3439] CLEAR id=%u t=%.3f"), ChainedAutoPassSequence3439, GetWorld()->GetTimeSeconds());
+	if (bUseAutoPassDestination34393 && bIsAutoPassFollowActive && bLogChainedAutoPass3439 && IsValid(ControlledBall))
+		UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] CLEAR id=%u d=%.0f n=%d"), ChainedAutoPassSequence3439,
+			FVector::Dist2D(ControlledBall->GetActorLocation(), AutoPassTargetLocation), DestinationCorrectionCount34393);
+	ResetAutoPassDestination34393();
 	ResetChainedAutoPass3439();
 	bIsAutoPassFollowActive = false;
 	bAutoPassRedirectFinished = false;
@@ -4605,6 +4894,15 @@ void AThirdPersonCppCharacter::ClearAutoPassFollowState()
 
 void AThirdPersonCppCharacter::StartAutoPassFollow(const FVector& TargetLocation)
 {
+	const bool bSameRecovery34393 = bUseAutoPassDestination34393 && AutoPassRetryUntil34392 >= 0.f &&
+		bIsAutoPassFollowActive && DestinationBall34393.Get() == ControlledBall &&
+		FVector::Dist2D(TargetLocation, AutoPassTargetLocation) <= 1.f;
+	if (!bSameRecovery34393) ResetAutoPassDestination34393();
+	NextDestinationForecast34393 = -1.f;
+	DestinationContactWait34393 = -1.f;
+	bDestinationNeedsCorrection34393 = false;
+	CancelReceptionCarryForAction34392(TEXT("NEW_FOLLOW"));
+	ResetAutoPassRecovery34392(TEXT("KICK_OK"));
 	ResetChainedAutoPass3439();
 	++ChainedAutoPassSequence3439;
 	if (bLogChainedAutoPass3439 && GetWorld())
@@ -4623,6 +4921,21 @@ void AThirdPersonCppCharacter::StartAutoPassFollow(const FVector& TargetLocation
 
 	AutoPassTargetLocation = TargetLocation;
 	AutoPassTargetLocation.Z = 0.0f;
+	if (bUseAutoPassDestination34393 && IsValid(ControlledBall) && GetWorld())
+	{
+		DestinationBall34393 = ControlledBall;
+		const float Remaining34393 = FVector::Dist2D(ControlledBall->GetActorLocation(), AutoPassTargetLocation);
+		if (!bSameRecovery34393)
+		{
+			DestinationBestDistance34393 = Remaining34393;
+			DestinationProgressTime34393 = GetWorld()->GetTimeSeconds();
+		}
+		if (bLogChainedAutoPass3439)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] START id=%u x=%.0f y=%.0f d=%.0f"),
+				ChainedAutoPassSequence3439, AutoPassTargetLocation.X, AutoPassTargetLocation.Y, Remaining34393);
+		}
+	}
 
 	if (ControlledBall != nullptr)
 	{
@@ -4681,10 +4994,301 @@ bool AThirdPersonCppCharacter::HasAutoPassBallReachedTarget(
 	return SegmentDistanceToTarget <= AutoPassTargetArrivalRadius;
 }
 
+namespace
+{
+	// A ground/playable sample near the mark is useful only if the player
+	// can plausibly get there, or the ball will remain there at rest.
+	// This is a conservative speed-cap reach estimate, not an impact grant.
+	struct FDestinationPreview34393
+	{
+		float Best = TNumericLimits<float>::Max();
+		float End = TNumericLimits<float>::Max();
+		bool bArrival = false;
+		bool bComplete = false;
+	};
+
+	FDestinationPreview34393 EvaluateDestination34393(const TArray<FSoccerBallTrajectorySample>& Samples,
+		const FVector& Target, const FVector& Player, float Cap, float Reach, float Arrival,
+		float GroundZ, float MinHeight, float MaxHeight, float StopSpeed)
+	{
+		FDestinationPreview34393 Result;
+		for (const FSoccerBallTrajectorySample& Sample : Samples)
+		{
+			if (Sample.Location.ContainsNaN() || Sample.Velocity.ContainsNaN() || !FMath::IsFinite(Sample.TimeFromNow)) break;
+			const float Distance = FVector::Dist2D(Sample.Location, Target);
+			Result.End = Distance;
+			const float Height = Sample.Location.Z - GroundZ;
+			const bool bPlayable = Height >= MinHeight && Height <= MaxHeight;
+			const bool bStopped = Sample.bBallStopped || (Sample.bNearGround &&
+				Sample.Velocity.Size2D() <= StopSpeed && FMath::Abs(Sample.Velocity.Z) <= 60.f);
+			const bool bReachable = FVector::Dist2D(Player, Sample.Location) <= Reach + Cap * FMath::Max(0.f, Sample.TimeFromNow);
+			if (bPlayable && (bReachable || bStopped))
+			{
+				Result.Best = FMath::Min(Result.Best, Distance);
+				if (Distance <= Arrival) Result.bArrival = true;
+			}
+			if (Sample.bBallStopped || Sample.bTrajectoryTerminated)
+			{
+				Result.bComplete = true;
+				break;
+			}
+		}
+		return Result;
+	}
+
+	bool DestinationNeedsCorrection34393(bool bValid, const FDestinationPreview34393& Preview,
+		bool bSlowGround, bool bToward, float Distance)
+	{
+		if (!bValid) return bSlowGround;
+		if (Preview.bArrival) return false;
+		const bool bStillAdvancing = !Preview.bComplete && bToward && Preview.End < Distance - 50.f;
+		return !bStillAdvancing || bSlowGround;
+	}
+
+	// A rolling correction tries the entire remaining distance, never a fixed
+	// dribble increment. The normal target kick remains a second candidate.
+	float DestinationRollingInput34393(float Distance, float Damping, float Scale, float StopSpeed, float Cap)
+	{
+		if (!FMath::IsFinite(Distance) || !FMath::IsFinite(Damping) || !FMath::IsFinite(Scale) ||
+			!FMath::IsFinite(Cap) || Distance <= 0.f || Damping <= 0.f || Scale <= .01f || Cap <= 0.f) return 0.f;
+		return FMath::Clamp((Distance * Damping + FMath::Max(0.f, StopSpeed)) / Scale, 0.f, Cap);
+	}
+}
+
+void AThirdPersonCppCharacter::ResetAutoPassDestination34393()
+{
+	DestinationBall34393.Reset();
+	NextDestinationForecast34393 = NextDestinationCorrection34393 = -1.f;
+	DestinationRevision34393 = -1;
+	bDestinationNeedsCorrection34393 = false;
+	DestinationBestDistance34393 = DestinationProgressTime34393 = DestinationContactWait34393 = -1.f;
+	DestinationCorrectionCount34393 = 0;
+}
+
+bool AThirdPersonCppCharacter::UpdateAutoPassDestination34393()
+{
+	if (!GetWorld() || !IsValid(ControlledBall) || !IsHumanBallActionAllowedNow() ||
+		IsTackleActive() || IsTackleFallReactionActive() ||
+		(DestinationProgressTime34393 >= 0.f && DestinationBall34393.Get() != ControlledBall) ||
+		(IsValid(MatchManager) && (MatchManager->GetSoccerBall() != ControlledBall ||
+		 (IsValid(MatchManager->GetPossessingCharacter()) && MatchManager->GetPossessingCharacter() != this))))
+	{
+		if (bLogChainedAutoPass3439) UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] ABORT id=%u why=CONTEXT"), ChainedAutoPassSequence3439);
+		EnterManualControl();
+		return false;
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	const FVector BallLocation = ControlledBall->GetActorLocation();
+	const float Distance = FVector::Dist2D(BallLocation, AutoPassTargetLocation);
+	const float Arrival = FMath::Max(10.f, AutoPassTargetArrivalRadius);
+	const FVector BallVelocity = ControlledBall->GetBallPhysicsVelocity();
+	const float Speed = BallVelocity.Size2D();
+	if (DestinationProgressTime34393 < 0.f)
+	{
+		DestinationBall34393 = ControlledBall;
+		DestinationProgressTime34393 = Now;
+		DestinationBestDistance34393 = Distance;
+	}
+	if (Distance <= DestinationBestDistance34393 - 50.f)
+	{
+		DestinationBestDistance34393 = Distance;
+		DestinationProgressTime34393 = Now;
+	}
+	// A swept crossing at high speed is not a successful collection. Reopen
+	// the intention if the ball leaves the destination zone again.
+	const bool bWasFinished = bAutoPassRedirectFinished;
+	bAutoPassRedirectFinished = Distance <= Arrival;
+	LastAutoPassBallLocation = BallLocation;
+	if (bAutoPassRedirectFinished)
+	{
+		bDestinationNeedsCorrection34393 = false;
+		DestinationContactWait34393 = -1.f;
+		DestinationProgressTime34393 = Now;
+		NextDestinationForecast34393 = -1.f;
+		if (!bWasFinished && bLogChainedAutoPass3439)
+			UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] ZONE id=%u d=%.0f b=%.0f"), ChainedAutoPassSequence3439, Distance, Speed);
+		return true;
+	}
+	if (bWasFinished)
+	{
+		DestinationBestDistance34393 = Distance;
+		DestinationProgressTime34393 = Now;
+		if (bLogChainedAutoPass3439)
+			UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] EXIT_ZONE id=%u d=%.0f"), ChainedAutoPassSequence3439, Distance);
+	}
+
+	const int32 Revision = ControlledBall->GetTrajectoryRevision();
+	const bool bNearCorrection34393 = FVector::Dist2D(GetActorLocation(), BallLocation) <= 350.f;
+	if (NextDestinationForecast34393 < 0.f || bWasFinished ||
+		(bNearCorrection34393 && (Now >= NextDestinationForecast34393 || Revision != DestinationRevision34393)))
+	{
+		NextDestinationForecast34393 = Now + (bNearCorrection34393 ? .18f : .08f);
+		DestinationRevision34393 = Revision;
+		TArray<FSoccerBallTrajectorySample> Samples;
+		const UCharacterMovementComponent* Movement = GetCharacterMovement();
+		const UCapsuleComponent* Capsule = GetCapsuleComponent();
+		const bool bValid = Movement && Capsule && ControlledBall->BuildPredictedTrajectory(4.f, .08f, Samples) && Samples.Num() > 1;
+		FDestinationPreview34393 Preview;
+		if (bValid)
+			Preview = EvaluateDestination34393(Samples, AutoPassTargetLocation, GetActorLocation(),
+				FMath::Max(1.f, Movement->GetMaxSpeed()), GetHumanFootImpactMaxDistance3432(), Arrival,
+				GetActorLocation().Z - Capsule->GetScaledCapsuleHalfHeight(), HumanFootContactMinimumHeight,
+				HumanFootContactMaximumHeight, AutoPassLooseBallCollectSpeed);
+		// Unknown moving trajectories are not a reason to hit again. A slow
+		// grounded ball far from the mark is sufficient evidence of a short kick.
+		const bool bSlowGround = ControlledBall->IsNearGroundForPrediction() && Speed <= AutoPassLooseBallCollectSpeed;
+		const bool bToward = FVector::DotProduct(BallVelocity, (AutoPassTargetLocation - BallLocation).GetSafeNormal2D()) > 0.f;
+		bDestinationNeedsCorrection34393 = DestinationNeedsCorrection34393(bValid, Preview, bSlowGround, bToward, Distance);
+		if (!bDestinationNeedsCorrection34393) DestinationContactWait34393 = -1.f;
+		if (bLogChainedAutoPass3439)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] FORE id=%u d=%.0f best=%.0f end=%.0f"), ChainedAutoPassSequence3439,
+				Distance, Preview.Best < TNumericLimits<float>::Max() ? Preview.Best : -1.f,
+				Preview.End < TNumericLimits<float>::Max() ? Preview.End : -1.f);
+			UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] DEC id=%u ok=%d need=%d valid=%d stop=%d"), ChainedAutoPassSequence3439,
+				Preview.bArrival?1:0, bDestinationNeedsCorrection34393?1:0, bValid?1:0, Preview.bComplete?1:0);
+		}
+	}
+	// Real lack of progress, not a fixed total lifetime. Keep going while
+	// meaningful progress is made; do not loop forever at an obstruction.
+	if (Now - DestinationProgressTime34393 >= 4.f && Speed < 220.f &&
+		FVector::Dist2D(GetActorLocation(), BallLocation) <= 350.f && !IsAerialActionQueuedOrPlaying())
+	{
+		EndAutoPassRecovery34392(TEXT("DEST_STALL"), true);
+		return false;
+	}
+	return true;
+}
+
+bool AThirdPersonCppCharacter::TryCorrectAutoPassDestination34393(float DistanceToBall)
+{
+	if (!bDestinationNeedsCorrection34393 || !GetWorld() || !IsValid(ControlledBall) ||
+		!IsAutoPassTouchCooldownReady3433() || !CanCorrectAutoPassDestination34393())
+	{
+		DestinationContactWait34393 = -1.f;
+		return false;
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	const float Remaining = FVector::Dist2D(ControlledBall->GetActorLocation(), AutoPassTargetLocation);
+	const float Arrival = FMath::Max(10.f, AutoPassTargetArrivalRadius);
+	if (Remaining <= Arrival || DistanceToBall > AutoPassRedirectDistance) { DestinationContactWait34393 = -1.f; return false; }
+	const bool bContact = IsBallWithinHumanFootPhysicalContact(ControlledBall) &&
+		CheckHumanFootGeometry3433(TEXT("AUTO_REDIRECT"), bRequireAutoPassRedirectGeometry3433);
+	if (!bContact)
+	{
+		if (GetVelocity().Size2D() < 220.f && ControlledBall->GetBallPhysicsVelocity().Size2D() < 220.f)
+		{
+			if (DestinationContactWait34393 < 0.f) DestinationContactWait34393 = Now;
+			if (Now - DestinationContactWait34393 >= .30f)
+			{
+				DestinationContactWait34393 = -1.f;
+				BeginAutoPassRecovery34392(AutoPassTargetLocation, TEXT("DEST_GEOM"));
+			}
+		}
+		else DestinationContactWait34393 = -1.f;
+		return false;
+	}
+	DestinationContactWait34393 = -1.f;
+	if (Now < NextDestinationCorrection34393) return false;
+	NextDestinationCorrection34393 = Now + .18f;
+	const FVector BallLocation = ControlledBall->GetActorLocation();
+	const FVector Intended = AutoPassTargetLocation;
+	const FVector Direction = (Intended - BallLocation).GetSafeNormal2D();
+	const UCharacterMovementComponent* Movement = GetCharacterMovement();
+	const UCapsuleComponent* Capsule = GetCapsuleComponent();
+	if (Direction.IsNearlyZero() || !Movement || !Capsule) return false;
+	const float Cap = FMath::Max(1.f, Movement->GetMaxSpeed());
+	const float Reach = GetHumanFootImpactMaxDistance3432();
+	const float GroundZ = GetActorLocation().Z - Capsule->GetScaledCapsuleHalfHeight();
+	const float RawTargetInput = FMath::Max(100.f, TargetKickHorizontalSpeed);
+	// Compare actual ball-model previews of the two intended kicks. Choose
+	// the best approach to the mark, not the largest initial velocity.
+	TArray<FSoccerBallTrajectorySample> Samples;
+	const auto Evaluate = [&](const TArray<FSoccerBallTrajectorySample>& Path)
+	{
+		return EvaluateDestination34393(Path, Intended, GetActorLocation(), Cap, Reach, Arrival,
+			GroundZ, HumanFootContactMinimumHeight, HumanFootContactMaximumHeight, AutoPassLooseBallCollectSpeed);
+	};
+	FDestinationPreview34393 TargetPreview, RollingPreview;
+	if (ControlledBall->BuildPredictedTargetKickTrajectory(Intended, RawTargetInput, TargetKickMinTravelTime,
+		TargetKickMaxTravelTime, false, 4.f, .08f, Samples)) TargetPreview = Evaluate(Samples);
+	float Scale = 0.f, Damping = 0.f;
+	float RollingInput = 0.f;
+	if (ControlledBall->GetRollingDribbleModel34391(Scale, Damping))
+	{
+		RollingInput = DestinationRollingInput34393(Remaining, Damping, Scale, ControlledBall->GetRollingStopSpeed34393(), RawTargetInput);
+		if (RollingInput > 0.f && ControlledBall->BuildPredictedRollingAutoPass34393(Direction, RollingInput, 4.f, .08f, Samples))
+			RollingPreview = Evaluate(Samples);
+	}
+	const bool bRolling = RollingPreview.Best < TNumericLimits<float>::Max() &&
+		((RollingPreview.bArrival && !TargetPreview.bArrival) ||
+		 (RollingPreview.bArrival == TargetPreview.bArrival && RollingPreview.Best + 10.f < TargetPreview.Best));
+	const FDestinationPreview34393& Chosen = bRolling ? RollingPreview : TargetPreview;
+	if (bLogChainedAutoPass3439)
+		UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] CAND id=%u d=%.0f roll=%.0f kick=%.0f"), ChainedAutoPassSequence3439,
+			Remaining, RollingPreview.Best < TNumericLimits<float>::Max() ? RollingPreview.Best : -1.f,
+			TargetPreview.Best < TNumericLimits<float>::Max() ? TargetPreview.Best : -1.f);
+	if (Chosen.Best >= Remaining - 10.f && !Chosen.bArrival)
+	{
+		if (bLogChainedAutoPass3439) UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] WAIT id=%u why=NO_PROGRESS"), ChainedAutoPassSequence3439);
+		if (GetVelocity().Size2D() < 220.f && ControlledBall->GetBallPhysicsVelocity().Size2D() < 220.f)
+			BeginAutoPassRecovery34392(Intended, TEXT("DEST_NO_PATH"));
+		return false;
+	}
+	// The intention stays fixed. Apply the existing profile error once to the
+	// actual kick, and let the next real trajectory determine if it succeeded.
+	const FVector Executed = GetProfileAdjustedAutoPassTarget(BallLocation, Intended);
+	const float Input = GetProfileAdjustedDribbleTouchSpeed(bRolling ? RollingInput : RawTargetInput, true);
+	const FVector ActualDirection = (Executed - BallLocation).GetSafeNormal2D();
+	const bool bBlocked = Executed.ContainsNaN() || ActualDirection.IsNearlyZero() ||
+		FVector::Dist2D(Executed, BallLocation) < 10.f || Input <= 0.f || !FMath::IsFinite(Input) ||
+		(bRolling ? ControlledBall->WouldDribbleTouchCrossOwnBody341(this, ActualDirection, Input, 0.f)
+			: ControlledBall->WouldTargetKickCrossOwnBody22(this, Executed, Input, TargetKickMinTravelTime, TargetKickMaxTravelTime));
+	if (bBlocked)
+	{
+		if (bLogChainedAutoPass3439) UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] WAIT id=%u why=SELF_PATH"), ChainedAutoPassSequence3439);
+		BeginAutoPassRecovery34392(Intended, TEXT("DEST_SELF_PATH"));
+		return false;
+	}
+	if (!TryRegisterHumanKickTouchForRules())
+	{
+		EndAutoPassRecovery34392(TEXT("DEST_RULE"), false);
+		return false;
+	}
+	ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Dribble, BallLocation);
+	{
+		const FSoccerHumanKickScope34222 Scope34393(this, ControlledBall, TEXT("AUTO"), TEXT("AUTO_REDIRECT"),
+			GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
+		if (bRolling) ControlledBall->DribbleTouch(ActualDirection, Input, 0.f);
+		else ControlledBall->KickToTarget(Executed, Input, TargetKickMinTravelTime, TargetKickMaxTravelTime);
+	}
+	LastAutoPassRedirectTime = Now;
+	LastKickTime = Now;
+	NextDestinationForecast34393 = -1.f;
+	bDestinationNeedsCorrection34393 = false;
+	++DestinationCorrectionCount34393;
+	if (bLogHumanFootGeometry3433)
+		UE_LOG(LogTemp, Display, TEXT("[HumanFoot3433] REDIRECT t=%.3f d=%.1f"), Now, DistanceToBall);
+	if (bLogChainedAutoPass3439)
+		UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] KICK id=%u n=%d roll=%d d=%.0f v=%.0f"), ChainedAutoPassSequence3439,
+			DestinationCorrectionCount34393, bRolling?1:0, Remaining, ControlledBall->GetBallPhysicsVelocity().Size2D());
+	if (bLogChainedAutoPass3439)
+		UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] AIM id=%u err=%.0f input=%.0f"), ChainedAutoPassSequence3439,
+			FVector::Dist2D(Executed, Intended), Input);
+	return true;
+}
+
+
 void AThirdPersonCppCharacter::UpdateAutoPassFollowTargetState()
 {
 	if (!bIsAutoPassFollowActive)
 	{
+		return;
+	}
+
+	if (bUseAutoPassDestination34393)
+	{
+		UpdateAutoPassDestination34393();
 		return;
 	}
 
@@ -4751,21 +5355,45 @@ void AThirdPersonCppCharacter::CollectAutoPassBallWithoutCollision()
 		return;
 	}
 
-	ClearAutoPassFollowState();
+	if (bUseAutoPassRecovery34392 && IsValid(MatchManager) &&
+		IsValid(MatchManager->GetPossessingCharacter()) && MatchManager->GetPossessingCharacter() != this)
+	{
+		if (bLogChainedAutoPass3439)
+			UE_LOG(LogTemp, Display, TEXT("[HumanChain34392] RELEASE why=COLLECT_OTHER_OWNER"));
+		EnterManualControl();
+		return;
+	}
+	// PossessBall clears the follow itself on success. If collection was refused,
+	// leave the existing follow intact rather than silently abandoning its context.
+	const float CollectedDistance34393 = FVector::Dist2D(ControlledBall->GetActorLocation(), AutoPassTargetLocation);
+	if (!bUseAutoPassRecovery34392 && !bUseAutoPassDestination34393) ClearAutoPassFollowState();
 	PossessBall();
 	if (!IsPossessingBall())
 	{
+		if (bUseAutoPassRecovery34392 && bLogChainedAutoPass3439 && GetWorld() &&
+			GetWorld()->GetTimeSeconds() - LastAutoPassWaitLog3433 >= .15f)
+		{
+			LastAutoPassWaitLog3433 = GetWorld()->GetTimeSeconds();
+			UE_LOG(LogTemp, Display, TEXT("[HumanChain34392] WAIT_COLLECT id=%u"), ChainedAutoPassSequence3439);
+		}
 		EnterChasingBall();
 		return;
 	}
 
+	if (bUseAutoPassDestination34393 && bLogChainedAutoPass3439)
+		UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] ARRIVE id=%u d=%.0f"), ChainedAutoPassSequence3439, CollectedDistance34393);
 	StartControlledReceptionCarry(
-		AutoPassCollectCarryDuration,
+		bUseAutoPassRecovery34392 ? FMath::Min(AutoPassCollectCarryDuration,
+			FMath::Clamp(AutoPassQuickCollectDuration34392, .05f, .35f)) : AutoPassCollectCarryDuration,
 		AutoPassCollectCarryStartSpeedMultiplier,
 		AutoPassCollectCarryMinSpeed,
 		AutoPassCollectSoftTouchSpeed,
 		TEXT("AutoPassCollectionSoftTouch")
 	);
+	bAutoPassCarry34392 = bUseAutoPassRecovery34392 && bIsControlledReceptionCarrying;
+	if (bAutoPassCarry34392 && bLogChainedAutoPass3439)
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain34392] CARRY id=%u ms=%.0f p=%.0f"),
+			ChainedAutoPassSequence3439, ControlledReceptionCarryDuration * 1000.f, GetVelocity().Size2D());
 
 	if (GEngine)
 	{
@@ -4833,10 +5461,81 @@ bool AThirdPersonCppCharacter::CheckHumanFootGeometry3433(const TCHAR* Route, bo
 	return !bEnforce || bNear;
 }
 
+bool AThirdPersonCppCharacter::BuildChainedAutoPassTouch34391(const FVector& Target, bool bRedirect,
+	float LegacyInput, float ProfileFactor, float& OutTouchInput)
+{
+	OutTouchInput = 0.f;
+	if (!bUseChainedAutoPassApproach3439 || !bUseChainedAutoPassFlow34391 || !bIsAutoPassFollowActive ||
+		!IsValid(ControlledBall) || !GetWorld() || !GetCharacterMovement() ||
+		!GetCharacterMovement()->IsMovingOnGround() || !IsBallAtPlayablePossessionHeight(ControlledBall) ||
+		IsAerialActionQueuedOrPlaying() || bIsHumanStealAttemptActive ||
+		(IsValid(MatchManager) && MatchManager->CanHumanFootRestartTakerExecuteNow(this))) return false;
+	const FVector Delta = Target - ControlledBall->GetActorLocation();
+	const FVector Direction = Delta.GetSafeNormal2D();
+	const FVector PlayerVelocity = GetVelocity();
+	const float Distance = Delta.Size2D(), PlayerSpeed = PlayerVelocity.Size2D();
+	const float Arrival = FMath::Max(0.f, AutoPassTargetArrivalRadius);
+	const TCHAR* Route34391 = bRedirect ? TEXT("REDIR") : TEXT("DIRECT");
+	auto Skip34391 = [&](const TCHAR* Reason)
+	{
+		if (bLogChainedAutoPass3439)
+			UE_LOG(LogTemp, Display, TEXT("[HumanChain34391] SKIP id=%u via=%s why=%s d=%.0f p=%.0f"),
+				ChainedAutoPassSequence3439, Route34391, Reason, Distance, PlayerSpeed);
+		return false;
+	};
+	if (Delta.ContainsNaN() || PlayerVelocity.ContainsNaN() || !FMath::IsFinite(LegacyInput) ||
+		!FMath::IsFinite(ProfileFactor) || Direction.IsNearlyZero()) return false;
+	if (Distance <= FMath::Max(140.f, Arrival) || Distance > FMath::Clamp(ChainedAutoPassMaxTouchDistance34391, 150.f, 1000.f))
+		return Skip34391(TEXT("RANGE"));
+	if (PlayerSpeed >= 140.f && FVector::DotProduct(PlayerVelocity.GetSafeNormal2D(), Direction) < .50f)
+		return Skip34391(TEXT("TURN"));
+	float LaunchScale34391 = 0.f, Damping34391 = 0.f;
+	if (!ControlledBall->GetRollingDribbleModel34391(LaunchScale34391, Damping34391)) return Skip34391(TEXT("GROUND"));
+	const float BaseInput34391 = GetBasePhysicalDribbleTouchSpeed34391(PlayerSpeed) * FMath::Clamp(ProfileFactor, .25f, 2.f);
+	const float MaxInput34391 = FMath::Min(DribbleTouchMaxSpeed, AutoPassRedirectMaxSpeed);
+	if (!FMath::IsFinite(BaseInput34391) || !FMath::IsFinite(MaxInput34391) || MaxInput34391 <= 0.f) return Skip34391(TEXT("CAP"));
+	const float Candidate34391 = ChainedRollingInput34391(BaseInput34391, MaxInput34391, PlayerSpeed,
+		LaunchScale34391, Damping34391, Distance, Arrival);
+	const float Physical34391 = Candidate34391 * LaunchScale34391;
+	float LegacyPhysical34391 = LegacyInput * LaunchScale34391;
+	if (!bRedirect)
+	{
+		float Travel34391 = 0.f;
+		if (!ControlledBall->EstimateTargetKickTravelTime(Target, LegacyInput, TargetKickMinTravelTime,
+			TargetKickMaxTravelTime, false, Travel34391) || Travel34391 <= KINDA_SMALL_NUMBER)
+			return Skip34391(TEXT("PREVIEW"));
+		LegacyPhysical34391 = Distance / Travel34391;
+	}
+	// No change when the old launch is already better, or the mark is too
+	// close to provide useful extra forward speed within the rolling envelope.
+	if (!FMath::IsFinite(Physical34391) || !FMath::IsFinite(LegacyPhysical34391)) return Skip34391(TEXT("CAP"));
+	if (Physical34391 / Damping34391 < FMath::Max(0.f, Distance - Arrival))
+		return Skip34391(TEXT("SHORT"));
+	if (Physical34391 < PlayerSpeed + 80.f || Physical34391 < LegacyPhysical34391 + 30.f)
+	{
+		if (bLogChainedAutoPass3439)
+			UE_LOG(LogTemp, Display, TEXT("[HumanChain34391] GAIN id=%u old=%.0f new=%.0f p=%.0f"),
+				ChainedAutoPassSequence3439, LegacyPhysical34391, Physical34391, PlayerSpeed);
+		return Skip34391(TEXT("NO_GAIN"));
+	}
+	if (ControlledBall->WouldDribbleTouchCrossOwnBody341(this, Direction, Candidate34391, 0.f))
+		return Skip34391(TEXT("SELF_PATH"));
+	OutTouchInput = Candidate34391;
+	if (bLogChainedAutoPass3439)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain34391] TOUCH id=%u via=%s d=%.0f p=%.0f old=%.0f new=%.0f"),
+			ChainedAutoPassSequence3439, Route34391, Distance, PlayerSpeed, LegacyPhysical34391, Physical34391);
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain34391] LIMIT id=%u input=%.0f scale=%.2f damp=%.2f range=%.0f"),
+			ChainedAutoPassSequence3439, Candidate34391, LaunchScale34391, Damping34391, Physical34391 / Damping34391);
+	}
+	return true;
+}
+
 bool AThirdPersonCppCharacter::RedirectAutoPassBallTowardTargetIfNeeded(float DistanceToBall)
 {
 	if (!IsValid(ControlledBall) || !GetWorld() || !bIsAutoPassFollowActive || bAutoPassRedirectFinished)
 		return false;
+	if (bUseAutoPassDestination34393) return TryCorrectAutoPassDestination34393(DistanceToBall);
 	if (DistanceToBall > AutoPassRedirectDistance || !IsBallWithinHumanFootPhysicalContact(ControlledBall))
 		return false;
 	if (!IsAutoPassTouchCooldownReady3433())
@@ -4867,6 +5566,9 @@ bool AThirdPersonCppCharacter::RedirectAutoPassBallTowardTargetIfNeeded(float Di
 		AutoPassRedirectMaxSpeed
 	);
 
+	float RollingInput34391 = 0.f;
+	const bool bRolling34391 = bRequireAutoPassRedirectGeometry3433 &&
+		BuildChainedAutoPassTouch34391(AutoPassTargetLocation, true, DesiredRedirectSpeed, 1.f, RollingInput34391);
 	ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Dribble, ControlledBall->GetActorLocation());
 	{
 		const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
@@ -4874,10 +5576,13 @@ bool AThirdPersonCppCharacter::RedirectAutoPassBallTowardTargetIfNeeded(float Di
 			TEXT("AUTO_REDIRECT"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 		ControlledBall->DribbleTouch(
 			DirectionToTarget,
-			DesiredRedirectSpeed,
+			bRolling34391 ? RollingInput34391 : DesiredRedirectSpeed,
 			0.0f
 		);
 	}
+	if (bRolling34391 && bLogChainedAutoPass3439)
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain34391] ACTUAL id=%u via=REDIR b=%.0f z=%.0f"),
+			ChainedAutoPassSequence3439, ControlledBall->GetBallPhysicsVelocity().Size2D(), ControlledBall->GetBallPhysicsVelocity().Z);
 
 	LastAutoPassRedirectTime = CurrentTime;
 	if (bLogHumanFootGeometry3433)
@@ -5013,6 +5718,14 @@ void AThirdPersonCppCharacter::UpdateControlledReceptionCarry()
 		return;
 	}
 
+	if (bUseAutoPassRecovery34392 && (PendingKickMode != ESoccerPendingKickMode::None ||
+		SoccerControlState == ESoccerPlayerControlState::Kicking || SoccerControlState == ESoccerPlayerControlState::DribbleTurning ||
+		(bAutoPassCarry34392 && (!IsPossessingBall() || IsTackleActive() || IsTackleFallReactionActive() ||
+			IsAerialActionQueuedOrPlaying()))))
+	{
+		CancelReceptionCarryForAction34392(TEXT("NEW_ACTION"));
+		return;
+	}
 	const float CurrentTime = GetWorld()->GetTimeSeconds();
 
 	if (
@@ -5020,6 +5733,8 @@ void AThirdPersonCppCharacter::UpdateControlledReceptionCarry()
 		ControlledReceptionCarryDuration <= KINDA_SMALL_NUMBER
 	)
 	{
+		if (bAutoPassCarry34392 && bLogChainedAutoPass3439)
+			UE_LOG(LogTemp, Display, TEXT("[HumanChain34392] CARRY_END why=TIME p=%.0f"), GetVelocity().Size2D());
 		ClearControlledReceptionCarryState();
 		return;
 	}
@@ -5054,6 +5769,7 @@ void AThirdPersonCppCharacter::UpdateControlledReceptionCarry()
 void AThirdPersonCppCharacter::ClearControlledReceptionCarryState()
 {
 	bIsControlledReceptionCarrying = false;
+	bAutoPassCarry34392 = false;
 	ControlledReceptionCarryDuration = 0.0f;
 	ControlledReceptionCarryStartTime = 0.0f;
 	ControlledReceptionCarryEndTime = 0.0f;
@@ -5263,13 +5979,16 @@ bool AThirdPersonCppCharacter::UpdateHumanDribbleRepositionMovement(
 	return true;
 }
 
+float AThirdPersonCppCharacter::GetBasePhysicalDribbleTouchSpeed34391(float PlayerSpeed) const
+{
+	return FMath::Clamp(DribbleTouchSpeed + PlayerSpeed * DribbleTouchPlayerSpeedMultiplier,
+		DribbleTouchSpeed, DribbleTouchMaxSpeed);
+}
+
 FString AThirdPersonCppCharacter::GetPhysicalDribbleDiagnostics6E() const
 {
     const float CurrentPlayerSpeed = GetVelocity().Size2D();
-    const float BaseRequestedSpeed = FMath::Clamp(
-        DribbleTouchSpeed + CurrentPlayerSpeed * DribbleTouchPlayerSpeedMultiplier,
-        DribbleTouchSpeed,
-        DribbleTouchMaxSpeed);
+    const float BaseRequestedSpeed = GetBasePhysicalDribbleTouchSpeed34391(CurrentPlayerSpeed);
     // Do not call GetProfileAdjustedDribbleTouchSpeed here: that function
     // consumes randomness when a profile is installed and would affect play.
     const float MaximumWalkSpeed = GetCharacterMovement()
@@ -5658,11 +6377,7 @@ void AThirdPersonCppCharacter::UpdatePhysicalDribbleControl()
 
 		const float PlayerSpeed2D = GetVelocity().Size2D();
 
-		const float BaseTouchSpeed = FMath::Clamp(
-			DribbleTouchSpeed + PlayerSpeed2D * DribbleTouchPlayerSpeedMultiplier,
-			DribbleTouchSpeed,
-			DribbleTouchMaxSpeed
-		);
+		const float BaseTouchSpeed = GetBasePhysicalDribbleTouchSpeed34391(PlayerSpeed2D);
 
 		const float TouchSpeedToUse = GetProfileAdjustedDribbleTouchSpeed(
 			BaseTouchSpeed,
@@ -6195,11 +6910,7 @@ bool AThirdPersonCppCharacter::TryStartStrongRunDribbleTurnForDirection(
 		}
 	}
 
-	const float TouchSpeedToUse = FMath::Clamp(
-		DribbleTouchSpeed + PlayerSpeed2D * DribbleTouchPlayerSpeedMultiplier,
-		DribbleTouchSpeed,
-		DribbleTouchMaxSpeed
-	);
+	const float TouchSpeedToUse = GetBasePhysicalDribbleTouchSpeed34391(PlayerSpeed2D);
 
 	StartStrongRunDribbleTurn(
 		SafeDesiredDirection,
@@ -6456,6 +7167,9 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 	{
 		bActiveStrongRunDribbleTurnPhysicalContactMissed = true;
 		LogHumanTurnResult34(TEXT("StrongTurnDirectionalContactMiss"));
+		if (bHumanTurnNotifyMode34 && bActiveStrongRunDribbleTurnShouldKickToTarget &&
+			ActiveStrongRunDribbleTurnKickMode == ESoccerPendingKickMode::KickAndFollow &&
+			QueueAutoPassRecovery34392(TEXT("TURN_CONTACT"))) return;
         ReleaseHumanPhysicalPossession(
 			false,
 			TEXT("StrongTurnDirectionalContactMiss")
@@ -6495,7 +7209,7 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 				ExecutedKickHorizontalSpeed,
 				true
 			);
-			ActiveStrongRunDribbleTurnKickTarget = ExecutedKickTarget;
+			// Keep the unadjusted click target until the physical launch is accepted.
 		}
 		else
 		{
@@ -6523,13 +7237,17 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
             if (bBlocked || !TryRegisterHumanKickTouchForRules())
             {
                 bActiveStrongRunDribbleTurnPhysicalContactMissed = true;
+                LogHumanTurnResult34(bBlocked ? TEXT("SELF_PATH") : TEXT("RULE"));
+                if (bBlocked && ActiveStrongRunDribbleTurnKickMode == ESoccerPendingKickMode::KickAndFollow &&
+                    QueueAutoPassRecovery34392(TEXT("TURN_SELF_PATH"))) return;
                 bActiveStrongRunDribbleTurnShouldKickToTarget = false;
                 ActiveStrongRunDribbleTurnKickMode = ESoccerPendingKickMode::None;
-                LogHumanTurnResult34(bBlocked ? TEXT("SELF_PATH") : TEXT("RULE"));
                 ReleaseHumanPhysicalPossession(false, TEXT("HumanTurnKickRejected341"));
                 return;
             }
         }
+		if (!bUseAutoPassDestination34393 && ActiveStrongRunDribbleTurnKickMode == ESoccerPendingKickMode::KickAndFollow)
+			ActiveStrongRunDribbleTurnKickTarget = ExecutedKickTarget;
 		if (bActiveStrongRunDribbleTurnUsesChargedTrajectory)
 		{
 			ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Kick, ControlledBall->GetActorLocation());
@@ -6702,6 +7420,8 @@ void AThirdPersonCppCharacter::FinishStrongRunDribbleTurnAnimation()
     }
 	if (bPhysicalContactMissed)
 	{
+		if (bAutoPassRetryQueued34392 && bShouldKickToTarget && FinishedKickMode == ESoccerPendingKickMode::KickAndFollow &&
+			AutoPassRetryBall34392.Get() == ControlledBall && BeginAutoPassRecovery34392(FinishedKickTarget, TEXT("TURN_FINISH"))) return;
         if (bNotify34 && IsValid(MatchManager) && MatchManager->GetPossessingCharacter() == this)
             MatchManager->ReleaseControlledBallPossession(this);
 		EnterManualControl();
@@ -6853,11 +7573,7 @@ bool AThirdPersonCppCharacter::TryStartStrongRunDribbleTurnForPendingKick()
 		}
 	}
 
-	const float TouchSpeedToUse = FMath::Clamp(
-		DribbleTouchSpeed + PlayerSpeed2D * DribbleTouchPlayerSpeedMultiplier,
-		DribbleTouchSpeed,
-		DribbleTouchMaxSpeed
-	);
+	const float TouchSpeedToUse = GetBasePhysicalDribbleTouchSpeed34391(PlayerSpeed2D);
 
 	float HorizontalSpeedToUse = TargetKickHorizontalSpeed;
 
@@ -7053,11 +7769,7 @@ bool AThirdPersonCppCharacter::TryStartNormalRunDribbleTurnForDirection(
 		}
 	}
 
-	const float TouchSpeedToUse = FMath::Clamp(
-		DribbleTouchSpeed + PlayerSpeed2D * DribbleTouchPlayerSpeedMultiplier,
-		DribbleTouchSpeed,
-		DribbleTouchMaxSpeed
-	);
+	const float TouchSpeedToUse = GetBasePhysicalDribbleTouchSpeed34391(PlayerSpeed2D);
 
 	StartNormalRunDribbleTurn(
 		SafeDesiredDirection,
@@ -8721,6 +9433,9 @@ void AThirdPersonCppCharacter::StoreKickTarget(ESoccerPendingKickMode KickMode)
 		MatchManager->CommitActiveRestartLivePositioningForHumanAction();
 	}
 
+	CancelReceptionCarryForAction34392(TEXT("CLICK"));
+	ResetAutoPassRecovery34392(TEXT("NEW_TARGET"));
+	ResetAutoPassDestination34393();
 	ResetFreeShotPlan6AO5();
 
 	// A valid follow-up click replaces the first-click reception with the
@@ -9059,7 +9774,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	// Open-play turn montages get first refusal, before immediate self-passes.
 	// A completed fallback setup must not start the same rejected turn again.
 	if (!bHumanRestartExecution && !bPlannedFreeShot6AO5 &&
-		!bHumanDribbleRepositionPreparedTouch &&
+		!bHumanDribbleRepositionPreparedTouch && AutoPassRetryUntil34392 < 0.f &&
 		TryStartStrongRunDribbleTurnForPendingKick())
 	{
 		if (bLogHumanTurnContactNotify34)
@@ -9139,6 +9854,17 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 			EnterChasingBall();
 			ActivateHumanBallClaim();
 		}
+		if (bUseAutoPassRecovery34392 && (bIsAutoPassFollowActive || AutoPassRetryUntil34392 >= 0.f) &&
+			CanRecoverAutoPass34392() && GetVelocity().Size2D() < 220.f && ControlledBall->GetBallPhysicsVelocity().Size2D() < 220.f)
+		{
+			const float WaitNow34392 = GetWorld()->GetTimeSeconds();
+			if (AutoPassGeometryWait34392 < 0.f || WaitNow34392 - AutoPassGeometryLast34392 > .15f)
+				AutoPassGeometryWait34392 = WaitNow34392;
+			AutoPassGeometryLast34392 = WaitNow34392;
+			if (WaitNow34392 - AutoPassGeometryWait34392 >= .30f &&
+				BeginAutoPassRecovery34392(PendingKickTarget, TEXT("GEOM_WAIT"))) return;
+		}
+		else AutoPassGeometryWait34392 = AutoPassGeometryLast34392 = -1.f;
 		// MoveTowardBall returns after ExecutePendingKick. Supply movement here
 		// instead of stalling inside the radial reach. Retain the prepared flag
 		// while already chasing, so a rejected turn is not started repeatedly.
@@ -9160,7 +9886,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 		if (bPlan) Direction = PlannedDirection;
 		if (!Direction.IsNearlyZero())
 		{
-			AddMovementInput(Direction, bPlan ? InputScale3437 : 1.f);
+			AddMovementInput(Direction, bPlan ? InputScale3437 : (AutoPassRetryUntil34392 >= 0.f ? .30f : 1.f));
 			// Preserve bounded yaw for the experimental steering, not a snap.
 			const float Yaw = GetActorRotation().Yaw;
 			const float MaxYaw = FMath::Abs(GetCharacterMovement()->RotationRate.Yaw) *
@@ -9171,6 +9897,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 		return;
 	}
 
+	const bool bHadPreparedAuto34391 = bHumanDribbleRepositionPreparedTouch || bHumanDribbleRepositioningBehindBall;
 	if (bImmediateAutoPass6AO55 || bHumanDribbleRepositionPreparedTouch)
 	{
 		ClearHumanDribbleRepositionState();
@@ -9185,38 +9912,48 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	if (KickMontage == nullptr)
 	{
 		FVector ExecutedTarget = PendingKickTarget;
+		const FVector IntendedTarget34393 = ExecutedTarget;
 		const ESoccerPendingKickMode ExecutedMode = PendingKickMode;
 
-		if (!TryRegisterHumanKickTouchForRules())
+		const bool bRetryDirect34392 = bDirectAuto3434 && AutoPassRetryUntil34392 >= 0.f;
+		// For retries, preview the actual outgoing path before registering the rule touch.
+		const auto RegisterDirect34392 = [&]() -> bool
 		{
-			PendingKickMode = ESoccerPendingKickMode::None;
-
-			bHasPendingKickHorizontalSpeedOverride = false;
-			PendingKickHorizontalSpeedOverride = 0.0f;
-
-			if (bHumanRestartExecution)
+			if (!TryRegisterHumanKickTouchForRules())
 			{
-				EnterManualControl();
-			}
-			else
-			{
-				ReleaseHumanPhysicalPossession(
-					false,
-					TEXT("DirectKickRejectedByMatchRules")
-				);
+				PendingKickMode = ESoccerPendingKickMode::None;
+
+				bHasPendingKickHorizontalSpeedOverride = false;
+				PendingKickHorizontalSpeedOverride = 0.0f;
+
+				if (bHumanRestartExecution)
+				{
+					EnterManualControl();
+				}
+				else
+				{
+					ReleaseHumanPhysicalPossession(
+						false,
+						TEXT("DirectKickRejectedByMatchRules")
+					);
+				}
+
+				return false;
 			}
 
-			return;
-		}
+			if (bDirectAuto3434)
+				LocomotionContact34223->ReportDirectAutoPassContact3435(ControlledBall, PendingKickTarget);
 
-		if (bDirectAuto3434)
-			LocomotionContact34223->ReportDirectAutoPassContact3435(ControlledBall, PendingKickTarget);
+			return true;
+		};
+		if (!bRetryDirect34392 && !RegisterDirect34392()) return;
 
 		// KickAndFollow is normally a self-pass/dribble action, except when the
 		// human is the authorised restart taker. Restarts are true passes/shots.
 		const bool bTreatAsSelfPass =
 			ExecutedMode == ESoccerPendingKickMode::KickAndFollow &&
 			!bHumanRestartExecution;
+		const float OriginalTargetInput34391 = HorizontalSpeedToUse;
 
 		if (bTreatAsSelfPass)
 		{
@@ -9245,6 +9982,23 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 			);
 		}
 
+		if (bRetryDirect34392)
+		{
+			if (AutoPassRetryBall34392.Get() != ControlledBall || !CanRecoverAutoPass34392())
+			{
+				EndAutoPassRecovery34392(TEXT("DIRECT_INVALID"), false);
+				return;
+			}
+			if (ControlledBall->WouldTargetKickCrossOwnBody22(this, ExecutedTarget, HorizontalSpeedToUse,
+				TargetKickMinTravelTime, TargetKickMaxTravelTime))
+			{
+				if (!BeginAutoPassRecovery34392(PendingKickTarget, TEXT("DIRECT_SELF_PATH")))
+					EndAutoPassRecovery34392(TEXT("DIRECT_INVALID"), false);
+				return;
+			}
+			if (!RegisterDirect34392()) return;
+		}
+		AutoPassGeometryWait34392 = AutoPassGeometryLast34392 = -1.f;
 		if (!bHumanRestartExecution && !bDirectAuto3434)
 			CheckHumanFootGeometry3433(bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), false);
 		if (bUseChargedTrajectory)
@@ -9272,18 +10026,27 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 		}
 		else
 		{
+			float RollingInput34391 = 0.f;
+			const bool bRolling34391 = bDirectAuto3434 && !bHadPreparedAuto34391 && !bRetryDirect34392 &&
+				BuildChainedAutoPassTouch34391(ExecutedTarget, false, HorizontalSpeedToUse,
+					HorizontalSpeedToUse / FMath::Max(1.f, OriginalTargetInput34391), RollingInput34391);
 			ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Kick, ControlledBall->GetActorLocation());
 			{
 				const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 					bHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bUseChargedTrajectory || IsPlayerProfileShotTarget(ExecutedTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
 					bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
-				ControlledBall->KickToTarget(
-					ExecutedTarget,
-					HorizontalSpeedToUse,
-					TargetKickMinTravelTime,
-					TargetKickMaxTravelTime
-				);
+				if (bRolling34391)
+				{
+					// Same release as KickToTarget, followed by the existing physical touch.
+					ControlledBall->SetPossessed(false);
+					ControlledBall->DribbleTouch((ExecutedTarget - ControlledBall->GetActorLocation()).GetSafeNormal2D(), RollingInput34391, 0.f);
+				}
+				else
+					ControlledBall->KickToTarget(ExecutedTarget, HorizontalSpeedToUse, TargetKickMinTravelTime, TargetKickMaxTravelTime);
 			}
+			if (bRolling34391 && bLogChainedAutoPass3439)
+				UE_LOG(LogTemp, Display, TEXT("[HumanChain34391] ACTUAL id=%u via=DIRECT b=%.0f z=%.0f"),
+					ChainedAutoPassSequence3439, ControlledBall->GetBallPhysicsVelocity().Size2D(), ControlledBall->GetBallPhysicsVelocity().Z);
 		}
         if (ASoccerTrainingMovementGameMode6B* GroundPassTraining = Cast<ASoccerTrainingMovementGameMode6B>(GetWorld()->GetAuthGameMode()))
         {
@@ -9317,7 +10080,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 			!bHumanRestartExecution
 		)
 		{
-			StartAutoPassFollow(ExecutedTarget);
+			StartAutoPassFollow(bUseAutoPassDestination34393 ? IntendedTarget34393 : ExecutedTarget);
 		}
 		else
 		{
@@ -9377,6 +10140,8 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	ActiveKickRawChargedHorizontalSpeed = bUseChargedTrajectory
 		? PendingKickHorizontalSpeedOverride : 0.0f;
 	ActiveKickMode = PendingKickMode;
+	AutoPassMontageBall34392 = (bUseAutoPassRecovery34392 && !bHumanRestartExecution &&
+		ActiveKickMode == ESoccerPendingKickMode::KickAndFollow) ? ControlledBall : nullptr;
 	bActiveKickHasImpactedBall = false;
 	bActiveKickPhysicalContactMissed = false;
 	bActiveKickUsesChargedTrajectory = bUseChargedTrajectory;
@@ -9549,6 +10314,8 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 
 		bActiveKickHasImpactedBall = true;
 		bActiveKickPhysicalContactMissed = true;
+		if (!bActiveKickWasHumanRestartExecution && ActiveKickMode == ESoccerPendingKickMode::KickAndFollow &&
+			AutoPassMontageBall34392.Get() == ControlledBall && QueueAutoPassRecovery34392(TEXT("MONTAGE_CONTACT"))) return;
 		ReleaseHumanPhysicalPossession(
 			false,
 			TEXT("KickFootContactMissAtImpact")
@@ -9571,33 +10338,40 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 
 	bActiveKickHasImpactedBall = true;
 
-	if (!TryRegisterHumanKickTouchForRules())
+	const bool bRetryMontage34392 = bUseAutoPassRecovery34392 && AutoPassRetryUntil34392 >= 0.f &&
+		!bActiveKickWasHumanRestartExecution && ActiveKickMode == ESoccerPendingKickMode::KickAndFollow;
+	const auto RegisterMontage34392 = [&]() -> bool
 	{
-		bActiveKickPhysicalContactMissed = true;
-		if (bActiveKickWasHumanRestartExecution)
+		if (!TryRegisterHumanKickTouchForRules())
 		{
-			EnterManualControl();
-		}
-		else
-		{
-			ReleaseHumanPhysicalPossession(
-				false,
-				TEXT("KickRejectedByMatchRulesAtImpact")
-			);
-			if (RondoReleasedKickDeadline10 >= 0.f && GetWorld()->GetTimeSeconds() < RondoReleasedKickDeadline10 &&
-				ActiveKickMode == ESoccerPendingKickMode::KickAndRelease && bActiveKickUsesChargedTrajectory)
+			bActiveKickPhysicalContactMissed = true;
+			if (bActiveKickWasHumanRestartExecution)
 			{
-				PendingKickMode = ESoccerPendingKickMode::KickAndRelease;
-				PendingKickTarget = ActiveKickTarget;
-				bHasPendingKickHorizontalSpeedOverride = true;
-				PendingKickHorizontalSpeedOverride = ActiveKickRawChargedHorizontalSpeed;
-				ActivateHumanBallClaim();
-				ShowReleaseTargetMarker(PendingKickTarget);
-				UE_LOG(LogTemp,Display,TEXT("[Rondo10] SHOT RESUME impact blocked"));
+				EnterManualControl();
 			}
+			else
+			{
+				ReleaseHumanPhysicalPossession(
+					false,
+					TEXT("KickRejectedByMatchRulesAtImpact")
+				);
+				if (RondoReleasedKickDeadline10 >= 0.f && GetWorld()->GetTimeSeconds() < RondoReleasedKickDeadline10 &&
+					ActiveKickMode == ESoccerPendingKickMode::KickAndRelease && bActiveKickUsesChargedTrajectory)
+				{
+					PendingKickMode = ESoccerPendingKickMode::KickAndRelease;
+					PendingKickTarget = ActiveKickTarget;
+					bHasPendingKickHorizontalSpeedOverride = true;
+					PendingKickHorizontalSpeedOverride = ActiveKickRawChargedHorizontalSpeed;
+					ActivateHumanBallClaim();
+					ShowReleaseTargetMarker(PendingKickTarget);
+					UE_LOG(LogTemp,Display,TEXT("[Rondo10] SHOT RESUME impact blocked"));
+				}
+			}
+			return false;
 		}
-		return;
-	}
+		return true;
+	};
+	if (!bRetryMontage34392 && !RegisterMontage34392()) return;
 
 	FVector ExecutedKickTarget = ActiveKickTarget;
 	float ExecutedKickHorizontalSpeed = ActiveKickHorizontalSpeed;
@@ -9619,7 +10393,7 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 
 		// FinishPendingKickAnimation starts the follow using ActiveKickTarget. Keep
 		// it aligned with the actual ball path rather than the ideal click point.
-		ActiveKickTarget = ExecutedKickTarget;
+		if (!bUseAutoPassDestination34393 && !bRetryMontage34392) ActiveKickTarget = ExecutedKickTarget;
 	}
 	else
 	{
@@ -9636,6 +10410,21 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 			ExecutedKickHorizontalSpeed,
 			bProfileShot
 		);
+	}
+
+	if (bRetryMontage34392)
+	{
+		if (!CanRecoverAutoPass34392() || AutoPassRetryBall34392.Get() != ControlledBall ||
+			ControlledBall->WouldTargetKickCrossOwnBody22(this, ExecutedKickTarget, ExecutedKickHorizontalSpeed,
+				TargetKickMinTravelTime, TargetKickMaxTravelTime))
+		{
+			bActiveKickPhysicalContactMissed = true;
+			if (AutoPassRetryBall34392.Get() == ControlledBall && QueueAutoPassRecovery34392(TEXT("MONTAGE_SELF_PATH"))) return;
+			ReleaseHumanPhysicalPossession(false, TEXT("AutoPassRetryMontageInvalid34392"));
+			return;
+		}
+		if (!RegisterMontage34392()) return;
+		if (!bUseAutoPassDestination34393) ActiveKickTarget = ExecutedKickTarget;
 	}
 
 	if (bActiveKickUsesChargedTrajectory)
@@ -9745,6 +10534,11 @@ void AThirdPersonCppCharacter::FinishPendingKickAnimation()
 	bActiveKickUsesChargedTrajectory = false;
 	bActiveKickWasHumanRestartExecution = false;
 
+	if (bPhysicalContactMissed && bAutoPassRetryQueued34392 && !bFinishedHumanRestartExecution &&
+		FinishedKickMode == ESoccerPendingKickMode::KickAndFollow && AutoPassRetryBall34392.Get() == ControlledBall &&
+		SoccerControlState == ESoccerPlayerControlState::Kicking &&
+		BeginAutoPassRecovery34392(FinishedKickTarget, TEXT("MONTAGE_FINISH"))) return;
+	AutoPassMontageBall34392.Reset();
 	if (bRetryPendingChargedShot)
 	{
 		EnterChasingBall();
@@ -11248,6 +12042,13 @@ void AThirdPersonCppCharacter::ReleaseHumanPhysicalPossession(
 	const TCHAR* Reason
 )
 {
+	if (bUseAutoPassRecovery34392 && bLogChainedAutoPass3439 &&
+		(bIsAutoPassFollowActive || bAutoPassCarry34392 || AutoPassRetryUntil34392 >= 0.f ||
+			PendingKickMode == ESoccerPendingKickMode::KickAndFollow ||
+			ActiveStrongRunDribbleTurnKickMode == ESoccerPendingKickMode::KickAndFollow ||
+			ActiveKickMode == ESoccerPendingKickMode::KickAndFollow))
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain34392] RELEASE why=%s chase=%d d=%.0f"), Reason,
+			bContinueChasing ? 1 : 0, IsValid(ControlledBall) ? FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()) : -1.f);
 	LogHumanPossessionDebugEvent(
 		TEXT("RELEASE"),
 		Reason,
