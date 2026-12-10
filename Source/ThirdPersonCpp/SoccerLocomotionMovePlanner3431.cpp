@@ -40,7 +40,7 @@ namespace SoccerLocomotionMovePlanner3431
         {
             bool bEligible=false,bNear=false,bClear=false,bOutside=false;
         };
-        FCandidate Evaluate(const FInput& In,const FCommand& C,const TArray<FSlice>& Slices,float Dt, FCandidate* Direct3435, float MinDirectTime3435, FSteerProbe3436* Probe)
+        FCandidate Evaluate(const FInput& In,const FCommand& C,const TArray<FSlice>& Slices,float Dt, FCandidate* Direct3435, float MinDirectTime3435, FSteerProbe3436* Probe, const TArray<FBlendFrame3438>* Dynamic=nullptr)
         {
             FCandidate Best; Best.Command=C;
             FState State=Start(In);
@@ -48,7 +48,8 @@ namespace SoccerLocomotionMovePlanner3431
             const float LimitDistance=In.BallRadius+10.f;
             for (int32 I=0;I<Slices.Num();++I)
             {
-                if (I>0) Step(In,C,Dt,State);
+                if (Dynamic) State=(*Dynamic)[I].Motion;
+                else if (I>0) Step(In,C,Dt,State);
                 const auto& S=Slices[I];
                 if (!S.bBall) break;
                 const float T=I*Dt;
@@ -93,6 +94,93 @@ namespace SoccerLocomotionMovePlanner3431
                 }
             }
             return Best;
+        }
+        float Weight3438(const TArray<FBlendWeight3438>& W,int32 Index)
+        {
+            for (const auto& X:W) if (X.Index==Index) return X.Weight;
+            return 0.f;
+        }
+        void MixWeights3438(const TArray<FBlendWeight3438>& A,const TArray<FBlendWeight3438>& B,float Alpha,TArray<FBlendWeight3438>& Out)
+        {
+            Out.Reset();
+            for (const auto& X:A) { FBlendWeight3438 W; W.Index=X.Index; W.Weight=X.Weight*(1.f-Alpha)+Weight3438(B,X.Index)*Alpha; Out.Add(W); }
+            for (const auto& X:B) { bool bFound=false; for (const auto& Y:A) bFound|=Y.Index==X.Index;
+                if (!bFound) { FBlendWeight3438 W; W.Index=X.Index; W.Weight=X.Weight*Alpha; Out.Add(W); } }
+        }
+        bool Bracket3438(const FBlendProfile3438& P,float Speed,const FBlendAnchor3438*& A,const FBlendAnchor3438*& B,float& Alpha)
+        {
+            A=B=nullptr; Alpha=0.f;
+            for (const auto& X:P.Anchors)
+            {
+                if (X.Speed<=Speed && (!A || X.Speed>A->Speed)) A=&X;
+                if (X.Speed>=Speed && (!B || X.Speed<B->Speed)) B=&X;
+            }
+            // Only a tiny endpoint allowance for physical/model noise; no free extrapolation.
+            if (!A && B && B->Speed-Speed<=10.f) A=B;
+            if (!B && A && Speed-A->Speed<=10.f) B=A;
+            if (!A || !B || B->Speed-A->Speed>300.f) return false;
+            if (A!=B)
+            {
+                // Do not infer a phase relationship between disjoint unobserved clips.
+                bool bShared=false;
+                for (const auto& X:A->Clips) for (const auto& Y:B->Clips) bShared|=X.Clip==Y.Clip;
+                if (!bShared) return false;
+                Alpha=FMath::Clamp((Speed-A->Speed)/(B->Speed-A->Speed),0.f,1.f);
+            }
+            return true;
+        }
+        bool AnchorPose3438(const FBlendAnchor3438& A,float Cycle,SoccerLocomotionGeometry34224::FPose& Out,float& L,float& R)
+        {
+            auto W=A.Clips;
+            float Phase=FMath::Fmod(Cycle,1.f); if (Phase<0.f) Phase+=1.f;
+            for (auto& X:W) { if (!X.Clip || !X.bLoop || !X.Clip->bLoopContinuous) return false; X.Phase=Phase*X.Clip->Length; }
+            return SoccerLocomotionTiming342241::BlendPose(W,0.f,Out,L,R);
+        }
+        bool BuildDynamic3438(const FInput& In,const FCommand& C,const FBlendProfile3438& Profile,const FVector& Reference,
+            const FTransform& MeshWorld,float FloorZ,const TArray<FSlice>& Frozen,float Dt,
+            TArray<FBlendFrame3438>& Frames,TArray<FSlice>& Slices)
+        {
+            Frames.Reset(); Slices.Reset();
+            FState State=Start(In); float Cycle=Profile.Cycle;
+            const FVector Forward=RotateYaw(FVector(1,0,0),In.Yaw);
+            FCommand Before=C; Before.SpeedFraction=1.f; Before.Direction=Unit(Reference);
+            for (int32 I=0;I<Frozen.Num();++I)
+            {
+                const float T=I*Dt;
+                if (T>.42f+Dt) break;
+                const FBlendAnchor3438 *A=nullptr,*B=nullptr; float Alpha=0.f;
+                if (I>0)
+                {
+                    const float First=FMath::Clamp(Profile.Delay-(T-Dt),0.f,Dt);
+                    if (First>0.f) Step(In,Before,First,State);
+                    if (Dt-First>0.f) Step(In,C,Dt-First,State);
+                }
+                if (!Bracket3438(Profile,State.Velocity.Size2D(),A,B,Alpha)) break;
+                const float Rate=A->CycleRate*(1.f-Alpha)+B->CycleRate*Alpha;
+                if (I>0) Cycle+=Rate*Dt;
+                SoccerLocomotionGeometry34224::FPose P,Q; float L,R,QL,QR;
+                if (!AnchorPose3438(*A,Cycle,P,L,R) || !AnchorPose3438(*B,Cycle,Q,QL,QR)) break;
+                FBlendFrame3438 F; F.Time=T; F.Cycle=Cycle; F.Motion=State;
+                F.Left=L*(1.f-Alpha)+QL*Alpha; F.Right=R*(1.f-Alpha)+QR*Alpha;
+                MixWeights3438(A->Weights,B->Weights,Alpha,F.Weights);
+                for (int32 J=0;J<4;++J) F.Pose.Point[J]=P.Point[J]*(1.f-Alpha)+Q.Point[J]*Alpha;
+                FSlice S=Frozen[I];
+                for (int32 J=0;J<4;++J) S.Point[J]=MeshWorld.TransformPosition(F.Pose.Point[J]);
+                for (int32 Side=0;Side<2;++Side)
+                {
+                    const int32 J=2*Side;
+                    S.Eligible[Side]=false;
+                    if (I>0)
+                    {
+                        const FVector Old=(Slices.Last().Point[J]+Slices.Last().Point[J+1])*.5f;
+                        S.Adv[Side]=FVector::DotProduct((S.Point[J]+S.Point[J+1])*.5f-Old,Forward)/Dt;
+                        const float Height=FMath::Min(S.Point[J].Z,S.Point[J+1].Z)-FloorZ;
+                        S.Eligible[Side]=(Side==0?F.Left:F.Right)>=.5f && S.Adv[Side]>=30.f && Height>=0.f && Height<=30.f;
+                    }
+                }
+                Frames.Add(F); Slices.Add(S);
+            }
+            return Frames.Num()>=2 && Frames.Last().Time>=.14f;
         }
     }
     bool ValidInput(const FInput& In)
@@ -189,10 +277,29 @@ namespace SoccerLocomotionMovePlanner3431
     {
         return State.Position+RotateYaw(WorldAtOrigin-In.Origin,YawDelta(In.Yaw,State.Yaw));
     }
+    bool ReadBlendFrame3438(const TArray<FBlendFrame3438>& Frames,float Time,FBlendFrame3438& Out)
+    {
+        if (!FMath::IsFinite(Time) || Frames.Num()<2 || Time<0.f || Time>Frames.Last().Time+.0001f) return false;
+        for (int32 I=1;I<Frames.Num();++I)
+        {
+            const auto& A=Frames[I-1]; const auto& B=Frames[I];
+            if (Time>B.Time && I+1<Frames.Num()) continue;
+            const float Alpha=FMath::Clamp((Time-A.Time)/(B.Time-A.Time),0.f,1.f);
+            Out=A; Out.Time=Time; Out.Cycle=A.Cycle*(1.f-Alpha)+B.Cycle*Alpha;
+            Out.Motion.Position=A.Motion.Position*(1.f-Alpha)+B.Motion.Position*Alpha;
+            Out.Motion.Velocity=A.Motion.Velocity*(1.f-Alpha)+B.Motion.Velocity*Alpha;
+            Out.Motion.Yaw=A.Motion.Yaw+YawDelta(A.Motion.Yaw,B.Motion.Yaw)*Alpha;
+            Out.Left=A.Left*(1.f-Alpha)+B.Left*Alpha; Out.Right=A.Right*(1.f-Alpha)+B.Right*Alpha;
+            for (int32 J=0;J<4;++J) Out.Pose.Point[J]=A.Pose.Point[J]*(1.f-Alpha)+B.Pose.Point[J]*Alpha;
+            MixWeights3438(A.Weights,B.Weights,Alpha,Out.Weights);
+            return true;
+        }
+        return false;
+    }
     FResult Search(const FInput& In,const FTransform& MeshWorld,float FloorZ,
         const TArray<SoccerLocomotionTiming342241::FWeightedClip>& Clips,
         const TArray<FSoccerBallTrajectorySample>& BallSamples,float Horizon,
-        const FVector* DirectReference3435, bool bTryReduced3437)
+        const FVector* DirectReference3435, bool bTryReduced3437, const FBlendProfile3438* Dynamic3438)
     {
         FResult Result;
         if (!ValidInput(In) || Clips.Num()==0 || !FMath::IsFinite(FloorZ) || !FMath::IsFinite(Horizon) || Horizon<=0.f || Horizon>.6f) return Result;
@@ -310,7 +417,19 @@ namespace SoccerLocomotionMovePlanner3431
                     if (FMath::Max(In.MaxSpeed*Fraction,In.MinAnalogSpeed3437)>=In.MaxSpeed-1.f) continue;
                     ++Result.ReducedTested3437;
                     FCandidate Candidate;
-                    Evaluate(In,Analog,Slices,Dt,&Candidate,.08f,nullptr);
+                    if (Dynamic3438)
+                    {
+                        ++Result.DynamicTested3438;
+                        TArray<FBlendFrame3438> Frames; TArray<FSlice> MovingSlices;
+                        if (!BuildDynamic3438(In,Analog,*Dynamic3438,*DirectReference3435,MeshWorld,FloorZ,Slices,Dt,Frames,MovingSlices)) continue;
+                        ++Result.DynamicCovered3438;
+                        Evaluate(In,Analog,MovingSlices,Dt,&Candidate,.08f,nullptr,&Frames);
+                        // Need support beyond the nominal hit for the next post-physics sample.
+                        if (Candidate.bValid && Frames.Last().Time>=Candidate.Time+.06f)
+                        { Candidate.Blend3438=MoveTemp(Frames); Candidate.Delay3438=Dynamic3438->Delay; }
+                        else Candidate.bValid=false;
+                    }
+                    else Evaluate(In,Analog,Slices,Dt,&Candidate,.08f,nullptr);
                     if (Candidate.bValid) ++Result.ReducedValid3437;
                     if (Better(Candidate,BestAtFraction)) BestAtFraction=Candidate;
                 }

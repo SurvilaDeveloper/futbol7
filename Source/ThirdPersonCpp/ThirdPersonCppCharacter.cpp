@@ -45,6 +45,31 @@
 
 namespace
 {
+
+	// Relative closing speed budget, including one frame of reaction time.
+	// a is a conservative estimate, not a guarantee of engine stopping distance.
+	float ChainedClosingBudget3439(float Gap, float Deceleration, float Reaction)
+	{
+		const float AR = Deceleration * Reaction;
+		return FMath::Max(0.f, FMath::Sqrt(AR * AR + 2.f * Deceleration * FMath::Max(0.f, Gap)) - AR);
+	}
+
+	float ChainedWantedSpeed3439(float Long, float Lat, float Lead, float BallForward,
+		float Speed, float Cap, float Decel, float Reaction, bool bNeedContact, bool bBrake, bool bRecover)
+	{
+		const float Gap = FMath::Max(0.f, Long - Lead);
+		const float Budget = ChainedClosingBudget3439(Gap, Decel, Reaction);
+		// A close ball decelerates on its own; keep a modest reserve instead of
+		// matching its current speed exactly while already inside the lead zone.
+		const float Reserve = FMath::Max(0.f, BallForward) * .05f * (1.f - FMath::Clamp(Gap / 60.f, 0.f, 1.f));
+		const float Deficit = FMath::Clamp((Lead - Long) * 4.f, 0.f, 300.f);
+		float Wanted = FMath::Clamp(BallForward + Budget - Reserve - Deficit, 0.f, Cap);
+		if (bNeedContact && Speed < 180.f && !bBrake)
+			Wanted = FMath::Max(Wanted, FMath::Min(Cap, 120.f + FMath::Min(60.f, FMath::Abs(Lat))));
+		if (bRecover) Wanted = FMath::Min(Wanted, 220.f);
+		return bBrake ? 0.f : Wanted;
+	}
+
 	const TCHAR* GetHumanPossessionDebugControlStateName(
 		ESoccerPlayerControlState ControlState
 	)
@@ -2513,6 +2538,9 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 			if (AutoPassMoveDirection.IsNearlyZero()) AutoPassMoveDirection = ToBall.GetSafeNormal();
 		}
 
+		if (ApplyChainedAutoPassApproach3439(AutoPassMoveDirection, false, IsAutoPassTouchCooldownReady3433()))
+			return;
+
 		if (!AutoPassMoveDirection.IsNearlyZero())
 		{
 			AddMovementInput(AutoPassMoveDirection, 1.0f);
@@ -2521,7 +2549,19 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 			TargetRotation.Pitch = 0.0f;
 			TargetRotation.Roll = 0.0f;
 
-			SetActorRotation(TargetRotation);
+			if (bUseChainedAutoPassApproach3439 && GetCharacterMovement() &&
+				GetCharacterMovement()->IsMovingOnGround() && IsBallAtPlayablePossessionHeight(ControlledBall))
+			{
+				if (!GetCharacterMovement()->bOrientRotationToMovement)
+				{
+					const float Yaw = GetActorRotation().Yaw;
+					const float Step = FMath::Clamp(GetCharacterMovement()->RotationRate.Yaw, 0.f, 540.f) *
+						FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.f, .10f);
+					TargetRotation.Yaw = Yaw + FMath::Clamp(FMath::FindDeltaAngleDegrees(Yaw, TargetRotation.Yaw), -Step, Step);
+					SetActorRotation(TargetRotation);
+				}
+			}
+			else SetActorRotation(TargetRotation);
 		}
 
 		return;
@@ -2572,6 +2612,14 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 		(!bWithinContact3432 && DistanceToBall <= FMath::Max(RequiredDistanceToBall, GetHumanFootImpactMaxDistance3432()))
 		? ToBall.GetSafeNormal() : ToPursuitTarget.GetSafeNormal();
 
+	// A consecutive self-pass retains the follow context. The closing-speed
+	// guard takes precedence only when a speed/recovery correction is needed.
+	if (bIsAutoPassFollowActive && PendingKickMode == ESoccerPendingKickMode::KickAndFollow &&
+		!bRestart3432 && !bIsHumanStealAttemptActive && !bHumanDribbleRepositioningBehindBall &&
+		!bHumanDribbleRepositionPreparedTouch && !bHumanJumpHeaderRequestActive &&
+		ApplyChainedAutoPassApproach3439(DirectionToPursuitTarget, true, bCanPossessBall))
+		return;
+
 	// Only ordinary open-play pending self-pass pursuit may request assistance.
 	// Start outside the impact radius, leaving active setups and aerial plans alone.
 	bool bSteered3435 = false;
@@ -2595,7 +2643,13 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 		TargetRotation.Pitch = 0.0f;
 		TargetRotation.Roll = 0.0f;
 
-		if (bSteered3435)
+		const bool bChainedYaw3439 = bUseChainedAutoPassApproach3439 && bIsAutoPassFollowActive &&
+			PendingKickMode == ESoccerPendingKickMode::KickAndFollow && !bRestart3432 && !bIsHumanStealAttemptActive &&
+			!bHumanJumpHeaderRequestActive && GetCharacterMovement() && GetCharacterMovement()->IsMovingOnGround() &&
+			IsBallAtPlayablePossessionHeight(ControlledBall);
+		if (!bSteered3435 && bChainedYaw3439 && GetCharacterMovement()->bOrientRotationToMovement)
+			return; // CharacterMovement owns the bounded rotation.
+		if (bSteered3435 || bChainedYaw3439)
 		{
 			const float Yaw = GetActorRotation().Yaw;
 			const float MaxYaw = FMath::Abs(GetCharacterMovement()->RotationRate.Yaw) *
@@ -4398,8 +4452,149 @@ bool AThirdPersonCppCharacter::IsHumanBallActionAllowedNow()
 		MatchManager->CanHumanStartBallActionNow(this);
 }
 
+void AThirdPersonCppCharacter::ResetChainedAutoPass3439()
+{
+	ChainedAutoPassAxis3439 = FVector::ZeroVector;
+	bChainedAutoPassBrake3439 = false;
+	bChainedAutoPassRecover3439 = false;
+	bChainedAutoPassOvershot3439 = false;
+	LastChainedAutoPassUpdate3439 = -1000.f;
+	LastChainedAutoPassLog3439 = -1000.f;
+}
+
+bool AThirdPersonCppCharacter::ApplyChainedAutoPassApproach3439(
+	const FVector& FallbackDirection, bool bPending, bool bNeedContact)
+{
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	if (!bUseChainedAutoPassApproach3439 || !bIsAutoPassFollowActive || !IsValid(ControlledBall) ||
+		!GetWorld() || !Move || !Move->IsMovingOnGround() || !IsBallAtPlayablePossessionHeight(ControlledBall) ||
+		IsAerialActionQueuedOrPlaying() || bIsHumanStealAttemptActive ||
+		(IsValid(MatchManager) && MatchManager->CanHumanFootRestartTakerExecuteNow(this)))
+	{
+		ResetChainedAutoPass3439();
+		return false;
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	const float Frame = FMath::Clamp(GetWorld()->GetDeltaSeconds(), .008f, .10f);
+	FVector Offset = ControlledBall->GetActorLocation() - GetActorLocation(); Offset.Z = 0.f;
+	FVector BallVel = ControlledBall->GetBallPhysicsVelocity(); BallVel.Z = 0.f;
+	FVector PlayerVel = GetVelocity(); PlayerVel.Z = 0.f;
+	const float Distance = Offset.Size2D(), Speed = PlayerVel.Size2D();
+	const float Cap = Move->GetMaxSpeed();
+	if (Offset.ContainsNaN() || BallVel.ContainsNaN() || PlayerVel.ContainsNaN() || !FMath::IsFinite(Cap) || Cap <= 1.f)
+		return false;
+	if (Now - LastChainedAutoPassUpdate3439 > .25f || Now < LastChainedAutoPassUpdate3439)
+		ResetChainedAutoPass3439();
+	LastChainedAutoPassUpdate3439 = Now;
+	const FVector LiveDir = Offset.GetSafeNormal2D();
+	if (Distance > 350.f)
+	{
+		// Far pursuit remains unchanged; do not retain a stale recovery direction.
+		ResetChainedAutoPass3439();
+		return false;
+	}
+	if (ChainedAutoPassAxis3439.IsNearlyZero())
+	{
+		// In the near zone preserve the incoming direction, not the direction
+		// to the center of the ball which can reverse as the capsule crosses it.
+		ChainedAutoPassAxis3439 = Speed > 140.f ? PlayerVel.GetSafeNormal2D() : GetActorForwardVector().GetSafeNormal2D();
+		if (ChainedAutoPassAxis3439.IsNearlyZero()) ChainedAutoPassAxis3439 = LiveDir;
+		if (ChainedAutoPassAxis3439.IsNearlyZero()) ChainedAutoPassAxis3439 = FallbackDirection.GetSafeNormal2D();
+		if (ChainedAutoPassAxis3439.IsNearlyZero()) return false;
+	}
+	const FVector Facing = GetActorForwardVector().GetSafeNormal2D();
+	const float FacingLong = FVector::DotProduct(Offset, Facing);
+	const float FacingLat = FVector::DotProduct(Offset, FVector(-Facing.Y, Facing.X, 0.f));
+	const float Closing = FVector::DotProduct(PlayerVel - BallVel, LiveDir);
+	if (!bChainedAutoPassOvershot3439 && FacingLong < -18.f && Distance < 180.f)
+	{
+		bChainedAutoPassOvershot3439 = true;
+		if (bLogChainedAutoPass3439)
+			UE_LOG(LogTemp, Display, TEXT("[HumanChain3439] OVER id=%u t=%.3f f=%.1f l=%.1f p=%.0f b=%.0f"),
+				ChainedAutoPassSequence3439, Now, FacingLong, FacingLat, Speed, BallVel.Size2D());
+	}
+	else if (bChainedAutoPassOvershot3439 && (FacingLong > 35.f || Distance > 200.f))
+		bChainedAutoPassOvershot3439 = false;
+
+	float Long = FVector::DotProduct(Offset, ChainedAutoPassAxis3439);
+	const bool bWasBrake = bChainedAutoPassBrake3439;
+	const bool bWasRecover = bChainedAutoPassRecover3439;
+	if (!bChainedAutoPassBrake3439 && Long < -18.f)
+		bChainedAutoPassBrake3439 = true;
+	if (bChainedAutoPassBrake3439 && (Speed <= 140.f || (Long > 45.f && Closing <= 0.f)))
+	{
+		bChainedAutoPassBrake3439 = false;
+		if (Long < 35.f && !LiveDir.IsNearlyZero())
+		{
+			ChainedAutoPassAxis3439 = LiveDir;
+			bChainedAutoPassRecover3439 = true;
+		}
+	}
+	Long = FVector::DotProduct(Offset, ChainedAutoPassAxis3439);
+	if (bChainedAutoPassRecover3439 && Long > 75.f && (Distance > 140.f || BallVel.Size2D() > 300.f))
+		bChainedAutoPassRecover3439 = false;
+	// Far enough to steer toward the ball without flipping the near axis.
+	if (!bChainedAutoPassBrake3439 && !bChainedAutoPassRecover3439 && Distance > 150.f &&
+		FVector::DotProduct(ChainedAutoPassAxis3439, LiveDir) > .50f)
+	{
+		ChainedAutoPassAxis3439 = (ChainedAutoPassAxis3439 * .75f + LiveDir * .25f).GetSafeNormal2D();
+		Long = FVector::DotProduct(Offset, ChainedAutoPassAxis3439);
+	}
+	const FVector Right(-ChainedAutoPassAxis3439.Y, ChainedAutoPassAxis3439.X, 0.f);
+	const float Lat = FVector::DotProduct(Offset, Right);
+	const float Lead = FMath::Clamp(ChainedAutoPassLead3439, 15.f, 60.f);
+	const float BallForward = FVector::DotProduct(BallVel, ChainedAutoPassAxis3439);
+	const float Friction = Move->bUseSeparateBrakingFriction ? Move->BrakingFriction : Move->GroundFriction;
+	const float Decel = FMath::Clamp(Move->GetMaxBrakingDeceleration() + .5f * FMath::Max(0.f, Friction) *
+		FMath::Max(0.f, Move->BrakingFrictionFactor) * Speed, 250.f, 2400.f);
+	const float Reaction = FMath::Clamp(Frame + .045f, .06f, .15f);
+	const float Gap = FMath::Max(0.f, Long - Lead);
+	const float Wanted = ChainedWantedSpeed3439(Long, Lat, Lead, BallForward, Speed, Cap, Decel, Reaction,
+		bNeedContact, bChainedAutoPassBrake3439, bChainedAutoPassRecover3439);
+	const float MinAnalog = FMath::Max(0.f, Move->MinAnalogWalkSpeed);
+	const float Scale = Wanted < FMath::Max(25.f, MinAnalog) ? 0.f : FMath::Clamp(Wanted / Cap, 0.f, 1.f);
+	// Aim at a moving strike zone, not the capsule center. A positive look
+	// ahead maintains the incoming heading even during a close overlap.
+	const float Ahead = FMath::Max(24.f, Long - Lead + FMath::Max(0.f, BallForward) * .08f);
+	const float SideLimit = FMath::Min(160.f, Ahead * 1.2f);
+	const float Side = FMath::Clamp(Lat + FVector::DotProduct(BallVel, Right) * .08f, -SideLimit, SideLimit);
+	const FVector Direction = (ChainedAutoPassAxis3439 * Ahead + Right * Side).GetSafeNormal2D();
+	// Preserve the existing direct/dynamic planner where no guard is needed.
+	// Do not request a plan and then silently override its command.
+	const bool bOwn = !bPending || bChainedAutoPassBrake3439 || bChainedAutoPassRecover3439 || Scale < .98f || Distance < 105.f;
+	if (bLogChainedAutoPass3439 && (Now - LastChainedAutoPassLog3439 >= .12f || bWasBrake != bChainedAutoPassBrake3439 || bWasRecover != bChainedAutoPassRecover3439))
+	{
+		LastChainedAutoPassLog3439 = Now;
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain3439] POS id=%u t=%.3f pend=%d own=%d f=%.1f l=%.1f d=%.1f"),
+			ChainedAutoPassSequence3439, Now, bPending?1:0, bOwn?1:0, FacingLong, FacingLat, Distance);
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain3439] VEL id=%u p=%.0f b=%.0f close=%.0f want=%.0f in=%.2f"),
+			ChainedAutoPassSequence3439, Speed, BallVel.Size2D(), Closing, Wanted, Scale);
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain3439] STATE id=%u brake=%d rec=%d need=%d gap=%.1f along=%.1f"),
+			ChainedAutoPassSequence3439, bChainedAutoPassBrake3439?1:0, bChainedAutoPassRecover3439?1:0, bNeedContact?1:0, Gap, Long);
+	}
+	if (!bOwn) return false;
+	if (Scale > 0.f && !Direction.IsNearlyZero())
+	{
+		AddMovementInput(Direction, Scale);
+		// Normally CharacterMovement already rotates at RotationRate. Only if
+		// that mode is disabled use a bounded manual yaw, never an instant snap.
+		if (!Move->bOrientRotationToMovement)
+		{
+			const float Yaw = GetActorRotation().Yaw;
+			const float MaxYaw = FMath::Clamp(Move->RotationRate.Yaw, 0.f, 540.f) * Frame;
+			const float DeltaYaw = FMath::FindDeltaAngleDegrees(Yaw, Direction.Rotation().Yaw);
+			SetActorRotation(FRotator(0.f, Yaw + FMath::Clamp(DeltaYaw, -MaxYaw, MaxYaw), 0.f));
+		}
+	}
+	// Zero input invokes normal CharacterMovement braking; no velocity reset.
+	return true;
+}
+
 void AThirdPersonCppCharacter::ClearAutoPassFollowState()
 {
+	if (bIsAutoPassFollowActive && bLogChainedAutoPass3439 && GetWorld())
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain3439] CLEAR id=%u t=%.3f"), ChainedAutoPassSequence3439, GetWorld()->GetTimeSeconds());
+	ResetChainedAutoPass3439();
 	bIsAutoPassFollowActive = false;
 	bAutoPassRedirectFinished = false;
 	AutoPassTargetLocation = FVector::ZeroVector;
@@ -4410,6 +4605,11 @@ void AThirdPersonCppCharacter::ClearAutoPassFollowState()
 
 void AThirdPersonCppCharacter::StartAutoPassFollow(const FVector& TargetLocation)
 {
+	ResetChainedAutoPass3439();
+	++ChainedAutoPassSequence3439;
+	if (bLogChainedAutoPass3439 && GetWorld())
+		UE_LOG(LogTemp, Display, TEXT("[HumanChain3439] START id=%u t=%.3f chained=%d"),
+			ChainedAutoPassSequence3439, GetWorld()->GetTimeSeconds(), bIsAutoPassFollowActive?1:0);
 	bInitialClickControlledReceptionPending = false;
 	bIsAutoPassFollowActive = true;
 	bAutoPassRedirectFinished = false;
@@ -8947,6 +9147,10 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 		// behind the requested direction using normal movement, not a teleport.
 		if (LiveDirection.IsNearlyZero())
 			LiveDirection = (ControlledBall->GetActorLocation() - PendingKickTarget).GetSafeNormal2D();
+		if (bIsAutoPassFollowActive && !bHumanDribbleRepositionPreparedTouch &&
+			!bHumanDribbleRepositioningBehindBall && !bHumanJumpHeaderRequestActive &&
+			ApplyChainedAutoPassApproach3439(LiveDirection, true, true))
+			return;
 		FVector Direction = LiveDirection;
 		FVector PlannedDirection;
 		uint32 PlanId = 0;

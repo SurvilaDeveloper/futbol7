@@ -61,6 +61,8 @@ public:
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Foot Contact 3437")
     bool bUseDirectAutoPassSpeed3437 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Foot Contact 3438")
+    bool bUseDynamicBlend3438 = true;
     // Called only when normal gameplay actually requests pending auto-pass pursuit.
     bool RequestDirectAutoPassSteering3435(ASoccerBall* Ball, const FVector& Target,
         const FVector& Fallback, FVector& OutDirection, uint32& OutId, float& OutInputScale3437);
@@ -150,6 +152,18 @@ private:
         USkeletalMeshComponent* InMesh, float Now, float FloorZ, bool bMontage);
     bool ResolveTimingClips342241(const SoccerLocomotionTiming342241::FClock& Clock,
         TArray<SoccerLocomotionTiming342241::FWeightedClip>& Out) const;
+    // Calibrated speed anchors (no borrowed clip pointers survive a tick).
+    struct FObservedBlend3438
+    {
+        float Speed=0.f;
+        SoccerLocomotionTiming342241::FClock Clock;
+    };
+    TArray<FObservedBlend3438> BlendAnchors3438;
+    float PreviousBlendSpeed3438=-1.f;
+    bool MakeBlendAnchor3438(const SoccerLocomotionTiming342241::FClock& Clock,float Speed,
+        SoccerLocomotionMovePlanner3431::FBlendAnchor3438& Out,float& Cycle) const;
+    bool BuildBlendProfile3438(const SoccerLocomotionTiming342241::FClock& Clock,float Speed,float Delay,
+        SoccerLocomotionMovePlanner3431::FBlendProfile3438& Out) const;
     FSweepHistory34224 SweepHistory34224[2];
     // Independent continuous history, including frames outside Notify windows.
     FSweepHistory34224 ContinuousHistory3434[2];
@@ -173,6 +187,8 @@ private:
         SoccerLocomotionTiming342241::FClock Clock3436;
         FTransform MeshWorld3436 = FTransform::Identity;
         TArray<FSoccerBallTrajectorySample> BallSamples3436;
+        TArray<SoccerLocomotionMovePlanner3431::FBlendFrame3438> Blend3438;
+        float Delay3438=0.f;
     };
     FSteering3434 Steering3434;
     // A request expires when gameplay stops asking for this pursuit. No component

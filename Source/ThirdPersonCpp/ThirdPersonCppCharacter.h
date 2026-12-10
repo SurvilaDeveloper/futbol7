@@ -277,6 +277,8 @@ protected:
 
 	void StartAutoPassFollow(const FVector& TargetLocation);
 	void ClearAutoPassFollowState();
+	void ResetChainedAutoPass3439();
+	bool ApplyChainedAutoPassApproach3439(const FVector& FallbackDirection, bool bPending, bool bNeedContact);
 	void UpdateAutoPassFollowTargetState();
 	void CollectAutoPassBallWithoutCollision();
 	bool RedirectAutoPassBallTowardTargetIfNeeded(float DistanceToBall);
@@ -735,6 +737,25 @@ private:
 
 	float LastAutoPassRedirectTime = -1000.0f;
 	float LastAutoPassWaitLog3433 = -1000.f;
+
+	// Only the follow of an already executed self-pass and its next pending
+	// self-pass use this governor. It never authorizes a ball touch.
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 3439")
+		bool bUseChainedAutoPassApproach3439 = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 3439")
+		bool bLogChainedAutoPass3439 = true;
+
+	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 3439", meta = (ClampMin = "15.0", ClampMax = "60.0"))
+		float ChainedAutoPassLead3439 = 38.f;
+
+	FVector ChainedAutoPassAxis3439 = FVector::ZeroVector;
+	bool bChainedAutoPassBrake3439 = false;
+	bool bChainedAutoPassRecover3439 = false;
+	bool bChainedAutoPassOvershot3439 = false;
+	float LastChainedAutoPassUpdate3439 = -1000.f;
+	float LastChainedAutoPassLog3439 = -1000.f;
+	uint32 ChainedAutoPassSequence3439 = 0;
 
 	// First live rollout: only automatic intermediate self-pass touches use the
 	// geometry as a gate. Other direct touches are observed, not restricted.

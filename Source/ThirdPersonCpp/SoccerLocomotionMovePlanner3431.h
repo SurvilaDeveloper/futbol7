@@ -29,6 +29,27 @@ namespace SoccerLocomotionMovePlanner3431
         FVector Position=FVector::ZeroVector, Velocity=FVector::ZeroVector;
         float Yaw=0.f;
     };
+    // Empirical one-dimensional blend model. Clip pointers are borrowed only
+    // during Search; the selected timeline owns poses and sample indices.
+    struct FBlendWeight3438 { int32 Index=INDEX_NONE; float Weight=0.f; };
+    struct FBlendAnchor3438
+    {
+        float Speed=0.f, CycleRate=0.f;
+        TArray<SoccerLocomotionTiming342241::FWeightedClip> Clips;
+        TArray<FBlendWeight3438> Weights;
+    };
+    struct FBlendProfile3438
+    {
+        TArray<FBlendAnchor3438> Anchors;
+        float Cycle=0.f, Delay=0.f;
+    };
+    struct FBlendFrame3438
+    {
+        float Time=0.f, Cycle=0.f, Left=0.f, Right=0.f;
+        FState Motion;
+        SoccerLocomotionGeometry34224::FPose Pose;
+        TArray<FBlendWeight3438> Weights;
+    };
     struct FCandidate
     {
         FCommand Command;
@@ -36,6 +57,8 @@ namespace SoccerLocomotionMovePlanner3431
         float Time=-1.f, Distance=-1.f, Advance=0.f, Score=0.f;
         int32 Side=INDEX_NONE;
         bool bValid=false, bNear=false, bBodyRisk=false;
+        TArray<FBlendFrame3438> Blend3438; // populated only for selected dynamic candidate
+        float Delay3438=0.f;
     };
     struct FSteerDiagnostics3436
     {
@@ -48,6 +71,7 @@ namespace SoccerLocomotionMovePlanner3431
         FCandidate Direct3435, DirectBase3435, DirectObserved3435, DirectPursuit3435;
         FCandidate Reduced3437;
         int32 ReducedTested3437=0, ReducedValid3437=0;
+        int32 DynamicTested3438=0, DynamicCovered3438=0;
         int32 Evaluated=0, Valid=0, Near=0, ClearNear=0;
         FSteerDiagnostics3436 Steer3436;
     };
@@ -58,8 +82,9 @@ namespace SoccerLocomotionMovePlanner3431
     void Step(const FInput& In,const FCommand& C,float Dt,FState& State);
     FState Simulate(const FInput& In,const FCommand& C,float T);
     FVector MovePoint(const FInput& In,const FState& State,const FVector& WorldAtOrigin);
+    bool ReadBlendFrame3438(const TArray<FBlendFrame3438>& Frames,float Time,FBlendFrame3438& Out);
     FResult Search(const FInput& In,const FTransform& MeshWorld,float FloorZ,
         const TArray<SoccerLocomotionTiming342241::FWeightedClip>& Clips,
         const TArray<FSoccerBallTrajectorySample>& BallSamples,float Horizon,
-        const FVector* DirectReference3435=nullptr, bool bTryReduced3437=false);
+        const FVector* DirectReference3435=nullptr, bool bTryReduced3437=false, const FBlendProfile3438* Dynamic3438=nullptr);
 }

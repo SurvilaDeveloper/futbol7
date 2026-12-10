@@ -211,6 +211,8 @@ void USoccerLocomotionContact34223Component::FinishSteering3435(const TCHAR* Rea
         if (bLogFootContact3434)
             UE_LOG(LogTemp,Display,TEXT("[HumanFoot3437] END id=%u why=%s frac=%.2f n=%d"),A.Id,Reason,A.Plan3436.InputScale3437,A.Frames);
     }
+    if (A.Plan3436.Blend3438.Num()>0 && bLogFootContact3434)
+        UE_LOG(LogTemp,Display,TEXT("[HumanFoot3438] END id=%u why=%s n=%d ms=%.0f"),A.Id,Reason,A.Frames,(Now-A.Start)*1000.f);
     A=FApplied3435();
     Steering3434.bValid=false;
 }
@@ -229,6 +231,7 @@ const TCHAR* USoccerLocomotionContact34223Component::ActiveContextFailure3436(co
     const auto* Anim=Player->GetMesh()?Player->GetMesh()->GetAnimInstance():nullptr;
     if (!Anim || Anim->IsAnyMontagePlaying()) return TEXT("MONTAGE");
     const auto& M=A.Plan3436.Motion3436;
+    if (A.Plan3436.Blend3438.Num()>0 && !bUseDynamicBlend3438) return TEXT("BLEND_OFF");
     if (A.Plan3436.InputScale3437<.99f && (!bUseDirectAutoPassSpeed3437 ||
         FMath::Abs(Move->MinAnalogWalkSpeed-M.MinAnalogSpeed3437)>5.f)) return TEXT("SPEED_OFF");
     if (FMath::Abs(Move->GetMaxSpeed()-M.MaxSpeed)>5.f ||
@@ -257,7 +260,11 @@ bool USoccerLocomotionContact34223Component::SampleActiveSteering3436(const ASoc
     if (!FMath::IsFinite(Dt) || Dt<0.f || Dt>.42f) { FinishSteering3435(TEXT("TIME_GAP")); return false; }
     FCommand C; C.Mode=EMode::Steer; C.Direction=S.Direction;
     C.SpeedFraction=S.InputScale3437; C.bAnalog3437=S.InputScale3437<.99f;
-    const FState P=Simulate(S.Motion3436,C,Dt);
+    FBlendFrame3438 Dynamic;
+    const bool bDynamic=S.Blend3438.Num()>0;
+    if (bDynamic && !ReadBlendFrame3438(S.Blend3438,Dt,Dynamic))
+    { FinishSteering3435(TEXT("BLEND_TIME")); return false; }
+    const FState P=bDynamic?Dynamic.Motion:Simulate(S.Motion3436,C,Dt);
     FVector ExpectedBall;
     if (!SoccerTurnPlanner3422::SampleBall(S.BallSamples3436,Dt,ExpectedBall))
     { FinishSteering3435(TEXT("BALL_SAMPLE")); return false; }
@@ -274,7 +281,8 @@ bool USoccerLocomotionContact34223Component::SampleActiveSteering3436(const ASoc
     float ModelDistance=-1.f;
     TArray<FWeightedClip> W;
     SoccerLocomotionGeometry34224::FPose Pose; float LW,RW;
-    if (ResolveTimingClips342241(S.Clock3436,W) && BlendPose(W,Dt,Pose,LW,RW))
+    if (bDynamic) Pose=Dynamic.Pose;
+    if (bDynamic || (ResolveTimingClips342241(S.Clock3436,W) && BlendPose(W,Dt,Pose,LW,RW)))
     {
         const int32 J=2*A.Side;
         ModelDistance=SegmentDistance34223(ExpectedBall,
@@ -404,6 +412,8 @@ bool USoccerLocomotionContact34223Component::RequestDirectAutoPassSteering3435(
     auto Reject=[&](const TCHAR* Why) { return RejectSteering3435(Why,S.Id,Age,Left); };
     if (Ball!=S.Ball.Get() || Ball->GetTrajectoryRevision()!=S.Revision) return Reject(TEXT("REVISION"));
     if (Age<0.f || Age>.10f) return Reject(TEXT("AGE"));
+    if (S.Blend3438.Num()>0 && (!bUseDynamicBlend3438 || FMath::Abs(Age-S.Delay3438)>.030f))
+        return Reject(TEXT("BLEND_DELAY"));
     const float Lead=FMath::Clamp(GetWorld()->GetDeltaSeconds()*.5f,.012f,.025f);
     if (Left<Lead || Left>.30f) return Reject(TEXT("LEAD"));
     if (FMath::Abs(Move->GetMaxSpeed()-S.MaxSpeed)>5.f) return Reject(TEXT("SPEED"));
@@ -426,6 +436,8 @@ bool USoccerLocomotionContact34223Component::RequestDirectAutoPassSteering3435(
     if (bLogFootContact3434)
         UE_LOG(LogTemp,Display,TEXT("[HumanFoot3435] APPLY id=%u t=%.3f age=%.0f left=%.0f dot=%.3f"),S.Id,Now,Age*1000.f,Left*1000.f,Dot);
     OutDirection=A.Plan3436.Direction; OutId=A.Id; OutInputScale3437=A.Plan3436.InputScale3437;
+    if (A.Plan3436.Blend3438.Num()>0 && bLogFootContact3434)
+        UE_LOG(LogTemp,Display,TEXT("[HumanFoot3438] APPLY id=%u age=%.0f delay=%.0f"),A.Id,Age*1000.f,A.Plan3436.Delay3438*1000.f);
     if (bReduced3437 && bLogFootContact3434)
         UE_LOG(LogTemp,Display,TEXT("[HumanFoot3437] APPLY id=%u frac=%.2f cap=%.0f"),A.Id,OutInputScale3437,
             FMath::Max(S.MaxSpeed*OutInputScale3437,S.Motion3436.MinAnalogSpeed3437));
@@ -749,6 +761,7 @@ void USoccerLocomotionContact34223Component::ResetTiming342241(const TCHAR* Reas
     TimingForecasts342241.Reset();
     Steering3434.bValid = false;
     PreviousClock342241=SoccerLocomotionTiming342241::FClock();
+    PreviousBlendSpeed3438=-1.f;
     LastTimingForecast342241=-10.f;
 }
 
@@ -769,6 +782,67 @@ bool USoccerLocomotionContact34223Component::ResolveTimingClips342241(
         Out.Add(W);
     }
     return Out.Num()>0;
+}
+
+bool USoccerLocomotionContact34223Component::MakeBlendAnchor3438(
+    const SoccerLocomotionTiming342241::FClock& Clock,float Speed,
+    SoccerLocomotionMovePlanner3431::FBlendAnchor3438& Out,float& Cycle) const
+{
+    using namespace SoccerLocomotionTiming342241;
+    Out=SoccerLocomotionMovePlanner3431::FBlendAnchor3438();
+    if (!Clock.bBlend || !Clock.bLoop || Clock.bPerBone || Clock.NodeWeight<.90f || Clock.OtherWeight>.10f ||
+        !FMath::IsFinite(Speed) || Speed<60.f || !ResolveTimingClips342241(Clock,Out.Clips)) return false;
+    const FClockSample* Dominant=nullptr;
+    for (const auto& S:Clock.Samples) if (!Dominant || S.Weight>Dominant->Weight) Dominant=&S;
+    if (!Dominant || Dominant->Length<=SMALL_NUMBER) return false;
+    Cycle=Dominant->Phase/Dominant->Length;
+    float Sum=0.f,Rate=0.f;
+    for (const auto& S:Clock.Samples)
+    {
+        if (S.Index<0 || S.Length<=SMALL_NUMBER || S.Rate<=0.f || !FMath::IsFinite(S.Rate)) return false;
+        const float Phase=S.Phase/S.Length, Frequency=S.Rate/S.Length;
+        if (PhaseError(Cycle,Phase,1.f,true)>.025f ||
+            FMath::Abs(Frequency-Dominant->Rate/Dominant->Length)>.12f) return false;
+        Rate+=Frequency*S.Weight; Sum+=S.Weight;
+        SoccerLocomotionMovePlanner3431::FBlendWeight3438 W; W.Index=S.Index; W.Weight=S.Weight; Out.Weights.Add(W);
+    }
+    if (Sum<.90f || Sum>1.10f) return false;
+    for (const auto& C:Out.Clips) if (!C.Clip || !C.Clip->bLoopContinuous) return false;
+    for (auto& W:Out.Weights) W.Weight/=Sum;
+    Out.Speed=Speed; Out.CycleRate=Rate/Sum;
+    return FMath::IsFinite(Out.CycleRate) && Out.CycleRate>.05f && Out.CycleRate<10.f;
+}
+
+bool USoccerLocomotionContact34223Component::BuildBlendProfile3438(
+    const SoccerLocomotionTiming342241::FClock& Clock,float Speed,float Delay,
+    SoccerLocomotionMovePlanner3431::FBlendProfile3438& Out) const
+{
+    using namespace SoccerLocomotionMovePlanner3431;
+    using namespace SoccerLocomotionTiming342241;
+    Out=FBlendProfile3438();
+    FBlendAnchor3438 Origin;
+    if (!MakeBlendAnchor3438(Clock,Speed,Origin,Out.Cycle)) return false;
+    if (!FMath::IsFinite(Delay) || Delay<=0.f || Delay>.12f) return false;
+    // Check the common-cycle approximation at the origin before using it.
+    SoccerLocomotionGeometry34224::FPose ActualClockPose,SharedPhasePose;
+    float L,R;
+    auto Common=Origin.Clips;
+    for (auto& C:Common) C.Phase=SoccerLocomotionGeometry34224::Wrap(Out.Cycle*C.Clip->Length,C.Clip->Length);
+    if (!BlendPose(Origin.Clips,0.f,ActualClockPose,L,R) || !BlendPose(Common,0.f,SharedPhasePose,L,R) ||
+        FeetRms342241(ActualClockPose,SharedPhasePose)>3.f) return false;
+    Out.Delay=FMath::Clamp(Delay,.01f,.08f);
+    Out.Anchors.Add(Origin);
+    bool bLower=false;
+    for (const auto& H:BlendAnchors3438)
+    {
+        if (!SamePlayer(H.Clock,Clock) || FMath::Abs(H.Clock.ConfiguredRate-Clock.ConfiguredRate)>.05f ||
+            FMath::Abs(H.Speed-Speed)<15.f) continue;
+        FBlendAnchor3438 Anchor; float Unused;
+        if (!MakeBlendAnchor3438(H.Clock,H.Speed,Anchor,Unused)) continue;
+        bLower|=H.Speed<Speed-15.f && Speed-H.Speed<=300.f;
+        Out.Anchors.Add(MoveTemp(Anchor));
+    }
+    return bLower;
 }
 
 void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Character342241,
@@ -822,8 +896,14 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
         }
     }
     const bool bStableOrigin=bConsecutive && Continuity(PreviousClock342241,Current,Step)==0;
+    const float Speed3438=Character342241->GetVelocity().Size2D();
+    const float SpeedChange3438=PreviousBlendSpeed3438>=0.f?FMath::Abs(Speed3438-PreviousBlendSpeed3438):9999.f;
+    PreviousBlendSpeed3438=Speed3438;
     PreviousClock342241=Current;
-    if (!bStableOrigin || Rates != Current.Samples.Num() || Current.NodeWeight < .90f || Current.OtherWeight > .10f)
+    const bool bDynamicActive3438=Applied3435.bActive && Applied3435.Plan3436.Blend3438.Num()>0;
+    const bool bExpectedNode3438=bDynamicActive3438 && bUseDynamicBlend3438 && bConsecutive &&
+        SamePlayer(Applied3435.Plan3436.Clock3436,Current) && Current.NodeWeight>=.90f && Current.OtherWeight<=.10f && !Current.bPerBone;
+    if ((!bExpectedNode3438) && (!bStableOrigin || Rates != Current.Samples.Num() || Current.NodeWeight < .90f || Current.OtherWeight > .10f))
     {
         if (Applied3435.bActive && Applied3435.Plan3436.InputScale3437<.99f && bLogFootContact3434)
             UE_LOG(LogTemp,Display,TEXT("[HumanFoot3437] POSE_SKIP id=%u why=%s v=%.0f input=%.2f"),
@@ -843,6 +923,27 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
         LiveWorld.Point[2*Side]=Foot; LiveWorld.Point[2*Side+1]=Toe;
         Live.Point[2*Side]=MeshWorld.InverseTransformPosition(Foot);
         Live.Point[2*Side+1]=MeshWorld.InverseTransformPosition(Toe);
+    }
+    // Learn only stable, well-fitted snapshots with nearly constant measured
+    // speed. Keep a small bounded cache; no new UObject/AnimBP mutation.
+    if (bUseDynamicBlend3438 && bStableOrigin && SpeedChange3438<=15.f && !Applied3435.bActive)
+    {
+        using namespace SoccerLocomotionMovePlanner3431;
+        if (BlendAnchors3438.Num()>0 && !SamePlayer(BlendAnchors3438[0].Clock,Current)) BlendAnchors3438.Reset();
+        bool bKnownSpeed=false;
+        for (const auto& H:BlendAnchors3438) if (FMath::Abs(H.Speed-Speed3438)<25.f) { bKnownSpeed=true; break; }
+        FBlendAnchor3438 Anchor; float Cycle;
+        FPose P; float L,R;
+        if (!bKnownSpeed && BlendAnchors3438.Num()<48 && MakeBlendAnchor3438(Current,Speed3438,Anchor,Cycle) &&
+            BlendPose(Anchor.Clips,0.f,P,L,R) && FeetRms342241(P,Live)<=5.f)
+        {
+            FObservedBlend3438 H; H.Speed=Speed3438; H.Clock=Current; BlendAnchors3438.Add(MoveTemp(H));
+            if (bLogFootContact3434)
+            {
+                UE_LOG(LogTemp,Display,TEXT("[HumanFoot3438] ANCHOR v=%.0f n=%d hz=%.2f"),Speed3438,Current.Samples.Num(),Anchor.CycleRate);
+                for (const auto& W:Anchor.Weights) UE_LOG(LogTemp,Display,TEXT("[HumanFoot3438] WEIGHT v=%.0f i=%d w=%.2f"),Speed3438,W.Index,W.Weight);
+            }
+        }
     }
     const FVector ActorPosition=Character342241->GetActorLocation();
     const FVector BallPosition=Ball342241->GetActorLocation();
@@ -929,10 +1030,43 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
     if (Applied3435.bActive)
     {
         // Validate the current phase fit even on frames without a shadow forecast.
-        TArray<FWeightedClip> W; FPose Approx; float L,R;
+        TArray<FWeightedClip> CurrentClips3438; FPose Approx; float L,R;
         const auto& S=Applied3435.Plan3436;
         const int32 Drift=Continuity(S.Clock3436,Current,Now-S.Time);
-        if (S.InputScale3437<.99f)
+        if (S.Blend3438.Num()>0)
+        {
+            using namespace SoccerLocomotionMovePlanner3431;
+            FBlendFrame3438 Expected;
+            if (!bExpectedNode3438 || !ReadBlendFrame3438(S.Blend3438,Now-S.Time,Expected))
+                FinishSteering3435(TEXT("BLEND_NODE_TIME"));
+            else
+            {
+                float Sum=0.f, WeightError=0.f, PhaseErrorMax=0.f;
+                for (const auto& X:Current.Samples) Sum+=X.Weight;
+                auto ActualWeight=[&](int32 Index) { for (const auto& X:Current.Samples) if (X.Index==Index) return Sum>0.f?X.Weight/Sum:0.f; return 0.f; };
+                for (const auto& W:Expected.Weights) WeightError+=FMath::Abs(W.Weight-ActualWeight(W.Index));
+                for (const auto& X:Current.Samples)
+                {
+                    bool bKnown=false; for (const auto& W:Expected.Weights) bKnown|=W.Index==X.Index;
+                    if (!bKnown && Sum>0.f) WeightError+=X.Weight/Sum;
+                    if (X.Weight>.05f && X.Length>SMALL_NUMBER)
+                        PhaseErrorMax=FMath::Max(PhaseErrorMax,PhaseError(Expected.Cycle,X.Phase/X.Length,1.f,true));
+                }
+                const float Error=FeetRms342241(Expected.Pose,Live);
+                TArray<FWeightedClip> Frozen; FPose FrozenPose; float FL,FR;
+                const float FrozenError=ResolveTimingClips342241(S.Clock3436,Frozen) && BlendPose(Frozen,Now-S.Time,FrozenPose,FL,FR)?FeetRms342241(FrozenPose,Live):-1.f;
+                if (bLogFootContact3434)
+                {
+                    UE_LOG(LogTemp,Display,TEXT("[HumanFoot3438] POSE id=%u dyn=%.1f fixed=%.1f mix=%.2f phase=%.3f"),Applied3435.Id,Error,FrozenError,WeightError,PhaseErrorMax);
+                    UE_LOG(LogTemp,Display,TEXT("[HumanFoot3438] MOTION id=%u v=%.0f model=%.0f drift=%d"),Applied3435.Id,Speed3438,Expected.Motion.Velocity.Size2D(),Drift);
+                    for (const auto& W:Expected.Weights) if (W.Weight>.05f || ActualWeight(W.Index)>.05f)
+                        UE_LOG(LogTemp,Display,TEXT("[HumanFoot3438] MIX id=%u i=%d pred=%.2f real=%.2f"),Applied3435.Id,W.Index,W.Weight,ActualWeight(W.Index));
+                }
+                if (!FMath::IsFinite(Error) || Error>8.f || WeightError>.30f || PhaseErrorMax>.08f || Sum<.90f || Sum>1.10f)
+                    FinishSteering3435(TEXT("BLEND_DRIFT"));
+            }
+        }
+        else if (S.InputScale3437<.99f)
         {
             TArray<FWeightedClip> Frozen;
             FPose Predicted; float PL,PR;
@@ -946,9 +1080,10 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
                 FinishSteering3435(TEXT("SPEED_POSE"));
         }
         if (!Applied3435.bActive) { /* already ended by the reduced-pose guard */ }
+        else if (S.Blend3438.Num()>0) { /* dynamic validation above replaces frozen continuity, not physical guards */ }
         else if (Drift!=0)
             FinishSteering3435(TEXT("POSE_DRIFT"));
-        else if (!ResolveTimingClips342241(Current,W) || !BlendPose(W,0.f,Approx,L,R))
+        else if (!ResolveTimingClips342241(Current,CurrentClips3438) || !BlendPose(CurrentClips3438,0.f,Approx,L,R))
             FinishSteering3435(TEXT("PROFILE"));
         else
         {
@@ -1024,9 +1159,13 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
             F.Motion3431=CurrentMotion3431;
             F.bMotion3431=true;
             const auto& M=F.Motion3431;
+            const bool bReduced=bIntent3435 && !Applied3435.bActive && bUseDirectAutoPassSpeed3437 && FitError<=5.f && Now>=NextReducedTime3437;
+            FBlendProfile3438 Profile;
+            const bool bDynamic=bReduced && bUseDynamicBlend3438 && BuildBlendProfile3438(F.Clock,M.Velocity.Size2D(),Step,Profile);
             const auto Result=Search(M,MeshWorld,FloorZ,Weighted,F.BallSamples,Horizon,
-                bIntent3435?&IntentDirection3435:nullptr,
-                bIntent3435 && !Applied3435.bActive && bUseDirectAutoPassSpeed3437 && FitError<=5.f && Now>=NextReducedTime3437);
+                bIntent3435?&IntentDirection3435:nullptr,bReduced,bDynamic?&Profile:nullptr);
+            if (bReduced && bUseDynamicBlend3438 && bLogFootContact3434)
+                UE_LOG(LogTemp,Display,TEXT("[HumanFoot3438] SEARCH id=%u ready=%d anchors=%d n=%d covered=%d"),Id,bDynamic?1:0,Profile.Anchors.Num(),Result.DynamicTested3438,Result.DynamicCovered3438);
             UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] START id=%u p=%.0f acc=%.0f cap=%.0f"),Id,M.Velocity.Size2D(),M.Acceleration.Size2D(),M.MaxSpeed);
             UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] LIMIT id=%u a=%.0f b=%.0f turn=%.0f"),Id,M.MaxAcceleration,M.Brake,M.TurnRate);
             UE_LOG(LogTemp,Display,TEXT("[LocoMove3431] FRICTION id=%u f=%.2f brake=%.2f"),Id,M.Friction,M.BrakeFriction);
@@ -1071,6 +1210,9 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
                     S.InputScale3437=Candidate.Command.SpeedFraction;
                     S.Motion3436=M; S.Clock3436=F.Clock; S.MeshWorld3436=MeshWorld;
                     S.BallSamples3436=F.BallSamples;
+                    S.Blend3438=Candidate.Blend3438; S.Delay3438=Candidate.Delay3438;
+                    if (S.Blend3438.Num()>0 && bLogFootContact3434)
+                        UE_LOG(LogTemp,Display,TEXT("[HumanFoot3438] PLAN id=%u frac=%.2f ms=%.0f delay=%.0f"),Id,S.InputScale3437,S.ContactTime*1000.f,S.Delay3438*1000.f);
                     S.bValid=!S.Direction.IsNearlyZero();
                     if (S.bValid && bLogFootContact3434)
                     {
