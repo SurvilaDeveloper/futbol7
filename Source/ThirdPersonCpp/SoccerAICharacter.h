@@ -459,6 +459,17 @@ private:
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|KickDiag3")
         bool bLogKickDiag3 = true;
 
+    // 34310.5.2: shadow prediction only. Never changes the AI turn decision.
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Approach 3431052")
+    bool bLogAITurnApproach3431052 = true;
+    float LastAITurnApproach3431052 = -1000.f;
+    uint32 AITurnApproachId3431052 = 0;
+    uint32 AITurnApproachPossession3431052 = 0;
+    TWeakObjectPtr<ASoccerBall> AITurnApproachBall3431052;
+    FVector AITurnApproachTarget3431052 = FVector::ZeroVector;
+    void ObserveAITurnApproach3431052(const FVector& Target, UAnimMontage* LegacyMontage,
+        const TCHAR* Via, int32 LegacyReady, float LegacyDelay, float LegacyMargin, float LegacyDistance);
+
     uint32 TurnDiag3Id = 0;
     uint32 TurnDiag3StartPossession = 0;
     uint32 TurnDiag3Attempt = 0;

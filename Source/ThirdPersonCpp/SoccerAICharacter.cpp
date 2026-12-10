@@ -3,6 +3,8 @@
 #include "SoccerAICharacter.h"
 #include "AnimNotify_SoccerTurnContact34.h"
 #include "SoccerTurnPhysics341.h"
+#include "SoccerTurnApproachCapture343105.h"
+#include "HAL/PlatformTime.h"
 #include "Rondo/SoccerRondoGameMode.h"
 
 #include "GameFramework/CharacterMovementComponent.h"
@@ -3188,6 +3190,17 @@ void ASoccerAICharacter::BeginTurnDiag3(UAnimMontage* Montage, float Angle,
     TurnDiag3LastResult = TEXT("NONE");
     UE_LOG(LogTemp, Display, TEXT("[KickDiag3] START id=%u type=%s"),
         TurnDiag3Id, SoccerKickIntentNameDiag1(PendingTurnIntentDiag1));
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (bLogAITurnApproach3431052 && AITurnApproachId3431052 != 0 &&
+        AITurnApproachBall3431052.Get() == ControlledBall && AITurnApproachPossession3431052 == AIPossessionSequence &&
+        FVector::DistSquared(Target, AITurnApproachTarget3431052) <= 1.f &&
+        TurnDiag3StartTime >= LastAITurnApproach3431052 && TurnDiag3StartTime - LastAITurnApproach3431052 <= 1.5f)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] LINK id=%u turn=%u ms=%.0f"),
+            AITurnApproachId3431052, TurnDiag3Id, (TurnDiag3StartTime-LastAITurnApproach3431052)*1000.f);
+        AITurnApproachId3431052 = 0;
+    }
+#endif
     if (TurnPrep31CommitId != 0)
         UE_LOG(LogTemp, Display, TEXT("[KickDiag31] LINK id=%u turn=%u"), TurnPrep31CommitId, TurnDiag3Id);
     UE_LOG(LogTemp, Display, TEXT("[KickDiag3] BOT id=%u %s"), TurnDiag3Id, *GetName());
@@ -3817,6 +3830,126 @@ void ASoccerAICharacter::ObserveTurnPreparationOwner32(ASoccerCharacterBase* Glo
     UE_LOG(LogTemp, Display, TEXT("[KickDiag32] CARRIER id=%u %s"), TurnPrep31Id, *GetNameSafe(GlobalOwner));
 }
 
+// 34310.5.2: the legacy radial gate and the shared progressive model are
+// observations of DIFFERENT physical policies. The result must never authorize
+// a legacy bot turn (which stops immediately and rotates with SmoothStep).
+void ASoccerAICharacter::ObserveAITurnApproach3431052(const FVector& Target, UAnimMontage* LegacyMontage,
+    const TCHAR* Via, int32 LegacyReady, float LegacyDelay, float LegacyMargin, float LegacyDistance)
+{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (!bLogAITurnApproach3431052 || !bLogKickDiag3 || !GetWorld() || !bAIIsPossessingBall ||
+        !IsValid(ControlledBall) || !ControlledBall->IsKickDiag1Enabled() || !IsValid(LegacyMontage) ||
+        bAIKickMontageActive || bAIAutoPassActive || bAIDribbleTurnAutoPassActive || IsTackleActive() ||
+        IsTackleEvasionActive() || IsTackleFallReactionActive() || IsAerialActionQueuedOrPlaying()) return;
+    const float Now=GetWorld()->GetTimeSeconds();
+    if (Now>=LastAITurnApproach3431052 && Now-LastAITurnApproach3431052<.25f) return;
+    // Limit the expensive observation across all bots, not just each bot.
+    static uint64 LastFrame3431052=static_cast<uint64>(-1);
+    static double LastGlobal3431052=-1000.0;
+    const double Started=FPlatformTime::Seconds();
+    if (LastFrame3431052==GFrameCounter || Started-LastGlobal3431052<.10) return;
+    LastFrame3431052=GFrameCounter;
+    LastGlobal3431052=Started;
+    LastAITurnApproach3431052=Now;
+    AITurnApproachId3431052=0;
+    static uint32 NextId3431052=0;
+    const uint32 Id=++NextId3431052;
+    const FVector Velocity=GetVelocity();
+    const FVector BallVelocity=ControlledBall->GetBallPhysicsVelocity();
+    const FVector BallLocation=ControlledBall->GetActorLocation();
+    const float Speed=Velocity.Size2D();
+    const FVector Incoming=Velocity.GetSafeNormal2D();
+    const FVector Direction=(Target-BallLocation).GetSafeNormal2D();
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] START id=%u via=%s p=%.0f b=%.0f"), Id, Via, Speed, BallVelocity.Size2D());
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] BOT id=%u %s"), Id, *GetName());
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] CTX id=%u seq=%u t=%.3f d=%.1f"),
+        Id, static_cast<uint32>(AIPossessionSequence), Now, FVector::Dist2D(GetActorLocation(),BallLocation));
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] LEGACY id=%u ok=%d pred=%.1f"), Id, LegacyReady, LegacyDistance);
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] WINDOW id=%u hit=%.0f margin=%.0f"), Id, LegacyDelay*1000.f, LegacyMargin*1000.f);
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] OLD_MONT id=%u %s"), Id, *GetNameSafe(LegacyMontage));
+    const auto Skip=[&](const TCHAR* Reason) { UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] SKIP id=%u why=%s"), Id, Reason); };
+    if (Target.ContainsNaN() || BallLocation.ContainsNaN() || Velocity.ContainsNaN() || BallVelocity.ContainsNaN())
+        { Skip(TEXT("NONFINITE")); return; }
+    // Keep stationary-ball turns visible as a separate population, not as moving-ball successes.
+    if (BallVelocity.Size2D()<150.f) { Skip(TEXT("BALL_SPEED")); return; }
+    if (Incoming.IsNearlyZero() || Direction.IsNearlyZero()) { Skip(TEXT("DIRECTION")); return; }
+    const bool bStrong=Speed>=AIStrongRunDribbleTurnMinPlayerSpeed;
+    if (!bStrong && (Speed<AINormalRunDribbleTurnMinPlayerSpeed || Speed>=AINormalRunDribbleTurnMaxPlayerSpeed))
+        { Skip(TEXT("SPEED")); return; }
+    const float Angle=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Incoming,Direction),-1.f,1.f)));
+    const bool bRight=FVector::CrossProduct(Incoming,Direction).Z>0.f;
+    const float MinAngle=bStrong?AIStrongRunDribbleTurnMinAngleDegrees:AINormalRunDribbleTurnMinAngleDegrees;
+    const float HardAngle=bStrong?AIStrongRunDribbleTurnHardAngleDegrees:AINormalRunDribbleTurnHardAngleDegrees;
+    if (Angle<MinAngle) { Skip(TEXT("ANGLE")); return; }
+    const bool bHard=Angle>=HardAngle;
+    // Hypothetical selection from measured velocity, not the cached carry direction.
+    UAnimMontage* ModelMontage=nullptr;
+    if (bStrong)
+        ModelMontage=bHard?(bRight?AIStrongRunDribbleTurnRightOver90Montage:AIStrongRunDribbleTurnLeftOver90Montage)
+                          :(bRight?AIStrongRunDribbleTurnRight45To90Montage:AIStrongRunDribbleTurnLeft45To90Montage);
+    else
+        ModelMontage=bHard?(bRight?AINormalRunDribbleTurnRightOver90Montage:AINormalRunDribbleTurnLeftOver90Montage)
+                          :(bRight?AINormalRunDribbleTurnRight45To90Montage:AINormalRunDribbleTurnLeft45To90Montage);
+    if (!IsValid(ModelMontage)) { Skip(TEXT("MONTAGE")); return; }
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] MODEL id=%u fast=%d ang=%.0f same=%d"),
+        Id,bStrong?1:0,Angle,ModelMontage==LegacyMontage?1:0);
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] MONT id=%u %s"), Id,*GetNameSafe(ModelMontage));
+    bool bNotify=false; float Marker=-1.f;
+    const float Hit=ResolveTurnImpactDelay34(ModelMontage,bStrong,bNotify,Marker);
+    if (!bNotify) { Skip(TEXT("NOTIFY")); return; }
+    SoccerTurnApproachPlanner343101::FInput In;
+    const TCHAR* Failure=nullptr;
+    if (!SoccerTurnApproachCapture343105::Capture(this,ControlledBall,ModelMontage,Marker,Hit,Direction,In,&Failure))
+        { Skip(Failure?Failure:TEXT("SNAPSHOT")); return; }
+    // Test the human progressive model using the bot's actual profile and family.
+    // These are the 34310.4 human defaults, NOT the bot's current stop/rotation law.
+    In.Turn.Brake=.18f;
+    In.Turn.QuickTime=bStrong?AIStrongRunDribbleTurnQuickRotationDuration:AINormalRunDribbleTurnQuickRotationDuration;
+    In.Turn.QuickDegrees=bStrong?90.f:45.f;
+    In.Turn.Agility=GetPlayerProfileAgilityTurnDurationMultiplier();
+    In.Turn.bStrong=bStrong;
+    In.Turn.MaxRate=FMath::Clamp(1.6f,1.f,FMath::Max(1.f,AIKickMontageMaximumPhysicalPlayRate));
+    In.Turn.ContactDistance=In.Move.BallRadius+10.f;
+    In.Target=Target;
+    In.MinSpeed=bStrong?AIStrongRunDribbleTurnMinPlayerSpeed:AINormalRunDribbleTurnMinPlayerSpeed;
+    In.MaxSpeedExclusive343104=bStrong?0.f:FMath::Min(AINormalRunDribbleTurnMaxPlayerSpeed,AIStrongRunDribbleTurnMinPlayerSpeed);
+    In.MinAngle=MinAngle; In.HardAngle=HardAngle;
+    In.StartReach=FMath::Max(1.f,AIPendingKickMaxPhysicalContactDistance)+65.f;
+    In.Reach=FMath::Max(1.f,AIPendingKickMaxPhysicalContactDistance-12.f);
+    In.MinHeight=AIPendingKickMinimumPhysicalContactHeight; In.MaxHeight=AIPendingKickMaximumPhysicalContactHeight;
+    In.RearTolerance=10.f; In.Lateral=65.f; In.bDirectional=true;
+    TArray<FSoccerBallTrajectorySample> Samples;
+    if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,.20f+Hit+In.Turn.Frame,Samples))
+        { Skip(TEXT("TRAJECTORY")); return; }
+    const auto R=SoccerTurnApproachPlanner343101::Search(In,Samples);
+    using EReject=SoccerTurnApproachPlanner343101::EReject;
+    const auto N=[&](EReject E) { return R.Rejected[static_cast<int32>(E)]; };
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] RESULT id=%u n=%d now=%d prep=%d exec=%d"),
+        Id,R.Tested,R.Immediate.bValid?1:0,R.PreparedNear,R.Executable.bValid?1:0);
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] REJ1 id=%u path=%d speed=%d fam=%d start=%d"),
+        Id,N(EReject::Path),N(EReject::Speed),N(EReject::Family),N(EReject::Start));
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] REJ2 id=%u body=%d time=%d h=%d"),
+        Id,N(EReject::Body),N(EReject::Time),N(EReject::Height));
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] REJ3 id=%u reach=%d dir=%d foot=%d"),
+        Id,N(EReject::Reach),N(EReject::Direction),N(EReject::Foot));
+    if (R.Immediate.bValid)
+        UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] NOW id=%u foot=%.1f rate=%.2f"),Id,R.Immediate.WorstFoot,R.Immediate.Rate);
+    const auto& Best=R.Executable.bValid?R.Executable:R.Prepared;
+    if (Best.bValid)
+    {
+        UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] PREP id=%u ms=%.0f yaw=%.0f frac=%.2f"),
+            Id,Best.Wait*1000.f,Best.Offset,Best.Fraction);
+        UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] HIT id=%u p=%.0f rate=%.2f foot=%.1f side=%d"),
+            Id,Best.Speed,Best.Rate,Best.WorstFoot,Best.Side);
+    }
+    UE_LOG(LogTemp, Display, TEXT("[AIPrep3431052] COST id=%u ms=%.2f"),Id,(FPlatformTime::Seconds()-Started)*1000.0);
+    AITurnApproachId3431052=Id;
+    AITurnApproachPossession3431052=AIPossessionSequence;
+    AITurnApproachBall3431052=ControlledBall;
+    AITurnApproachTarget3431052=Target;
+#endif
+}
+
 int32 ASoccerAICharacter::PlanTurnPreparation31(const FVector& Target, float Speed, float MinTime,
     float MaxTime, ESoccerKickIntentDiag1 Intent, bool bTraining)
 {
@@ -3832,7 +3965,9 @@ int32 ASoccerAICharacter::PlanTurnPreparation31(const FVector& Target, float Spe
     float Angle = 0.f, Forced = 0.f, Delay = 0.f, Margin = 0.f, Predicted = -1.f;
     UAnimMontage* Montage = SelectTurnCandidate31(Target, GetVelocity().Size2D(), Direction, Angle, Forced);
     if (!Montage) return 0;
-    if (IsTurnWindowViable31(Montage, Forced, Delay, Margin, Predicted)) return 0;
+    const bool bLegacyReady = IsTurnWindowViable31(Montage, Forced, Delay, Margin, Predicted);
+    ObserveAITurnApproach3431052(Target, Montage, TEXT("PLAN"), bLegacyReady?1:0, Delay, Margin, Predicted);
+    if (bLegacyReady) return 0;
     // A failed preparation cannot indefinitely suppress normal tactical alternatives.
     if (bTurnPrep31Tried && TurnPrep31Sequence == AIPossessionSequence)
     {
@@ -3978,8 +4113,10 @@ bool ASoccerAICharacter::TryStartAIDribbleTurnAutoPassToLocation(
     UAnimMontage* Montage = SelectTurnCandidate31(TargetLocation, GetVelocity().Size2D(), Direction, Angle, Forced);
     if (!Montage) return false;
     float Delay = 0.f, Margin = 0.f, Predicted = -1.f;
-    if (bUseTurnPreparation31 && !ASoccerRondoGameMode::Find(this) &&
-        !IsTurnWindowViable31(Montage, Forced, Delay, Margin, Predicted))
+    const bool bLegacyGate = bUseTurnPreparation31 && !ASoccerRondoGameMode::Find(this);
+    const bool bLegacyReady = !bLegacyGate || IsTurnWindowViable31(Montage, Forced, Delay, Margin, Predicted);
+    ObserveAITurnApproach3431052(TargetLocation, Montage, TEXT("DIRECT"), bLegacyGate?(bLegacyReady?1:0):-1, Delay, Margin, Predicted);
+    if (!bLegacyReady)
     {
         // Direct callers without a preparation adapter can choose their normal
         // alternative. Never begin a turn that is already known to miss.
