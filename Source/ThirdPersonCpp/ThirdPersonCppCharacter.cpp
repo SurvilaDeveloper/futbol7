@@ -26,6 +26,7 @@
 #include "SoccerTurnPhysics341.h"
 #include "SoccerTurnGeometry3421.h"
 #include "SoccerTurnApproachPlanner343101.h"
+#include "SoccerTurnApproachCapture343105.h"
 #include "SoccerLocomotionContact34223Component.h"
 
 #include "SoccerAICharacter.h"
@@ -4738,36 +4739,15 @@ bool AThirdPersonCppCharacter::ApplyChainedAutoPassApproach3439(
 bool AThirdPersonCppCharacter::BuildTurnApproachInput343102(UAnimMontage* Montage, float Marker,
     float AuthoredHit, const FVector& Direction, SoccerTurnApproachPlanner343101::FInput& In, const TCHAR** OutFailure, bool bStrong)
 {
-    const auto Fail=[&](const TCHAR* Reason) { if (OutFailure) *OutFailure=Reason; return false; };
-#if WITH_EDITOR && WITH_EDITORONLY_DATA
-    if (!GetWorld() || !IsValid(ControlledBall) || !IsValid(Montage)) return Fail(TEXT("OBJECT"));
-    const UCharacterMovementComponent* Move=GetCharacterMovement();
-    const UCapsuleComponent* Capsule=GetCapsuleComponent();
-    if (!Move || !Capsule || !GetMesh()) return Fail(TEXT("COMPONENT"));
-    if (Move->RotationRate.Yaw<0.f) return Fail(TEXT("ROTATION"));
-    if (!FMath::IsFinite(Montage->RateScale) || Montage->RateScale<=KINDA_SMALL_NUMBER ||
-        !FMath::IsFinite(AuthoredHit) || AuthoredHit<=0.f || AuthoredHit>.60f ||
-        !FMath::IsFinite(Marker) || Marker<0.f) return Fail(TEXT("MARKER"));
-    if (Direction.ContainsNaN() || Direction.IsNearlyZero()) return Fail(TEXT("DIRECTION"));
-    if (!ControlledBall->IsNearGroundForPrediction()) return Fail(TEXT("GROUND"));
-    const float Frame=GetWorld()->GetDeltaSeconds();
-    if (!FMath::IsFinite(Frame) || Frame<=0.f || Frame>.08f) return Fail(TEXT("FRAME"));
-    In.Move.Origin=GetActorLocation(); In.Move.Velocity=GetVelocity();
-    In.Move.Acceleration=Move->GetCurrentAcceleration(); In.Move.Yaw=GetActorRotation().Yaw;
-    In.Move.MaxSpeed=Move->GetMaxSpeed(); In.Move.MaxAcceleration=Move->GetMaxAcceleration();
-    In.Move.MinAnalogSpeed3437=FMath::Max(0.f,Move->MinAnalogWalkSpeed);
-    In.Move.Brake=Move->GetMaxBrakingDeceleration(); In.Move.Friction=FMath::Max(0.f,Move->GroundFriction);
-    In.Move.BrakeFriction=FMath::Max(0.f,Move->bUseSeparateBrakingFriction?Move->BrakingFriction:Move->GroundFriction)*FMath::Max(0.f,Move->BrakingFrictionFactor);
-    In.Move.TurnRate=Move->bOrientRotationToMovement?Move->RotationRate.Yaw:FMath::Min(540.f,Move->RotationRate.Yaw); In.Move.bOrientToMovement=Move->bOrientRotationToMovement;
-    In.Move.CapsuleRadius=Capsule->GetScaledCapsuleRadius(); In.Move.HalfHeight=Capsule->GetScaledCapsuleHalfHeight();
-    In.Move.BallRadius=ControlledBall->GetBallRadiusCm();
-    In.Turn.Actor=GetActorTransform(); In.Turn.Velocity=In.Move.Velocity; In.Turn.Direction=Direction;
-    In.Turn.AuthoredHit=AuthoredHit; In.Turn.AuthoredDuration=FMath::Max(.05f,Montage->GetPlayLength())/Montage->RateScale;
+    // Shared, read-only capture. Human policy remains local; future AI
+    // callers must explicitly supply their own family and physical parameters.
+    if (!SoccerTurnApproachCapture343105::Capture(this,ControlledBall,Montage,Marker,AuthoredHit,Direction,In,OutFailure))
+        return false;
     In.Turn.Brake=bStrong?StrongRunDribbleTurnZeroSpeedTime:NormalRunDribbleTurnZeroSpeedTime;
     In.Turn.QuickTime=bStrong?StrongRunDribbleTurnQuickRotationDuration:NormalRunDribbleTurnQuickRotationDuration;
     In.Turn.QuickDegrees=bStrong?StrongRunDribbleTurnQuickRotationDegrees:NormalRunDribbleTurnQuickRotationDegrees;
     In.Turn.Agility=GetPlayerProfileAgilityTurnDurationMultiplier();
-    In.Turn.Frame=FMath::Max(.008f,Frame); In.Turn.Rate=1.f; In.Turn.bStrong=bStrong;
+    In.Turn.bStrong=bStrong;
     In.Turn.MaxRate=FMath::Clamp(HumanTurnMaxPlayRate341,1.f,FMath::Max(1.f,HumanKickMontageMaximumPhysicalPlayRate));
     In.Turn.ContactDistance=In.Move.BallRadius+FMath::Clamp(HumanTurnPlannerFootExtra3422,0.f,20.f);
     In.Target=PendingKickTarget;
@@ -4780,18 +4760,7 @@ bool AThirdPersonCppCharacter::BuildTurnApproachInput343102(UAnimMontage* Montag
     In.MinHeight=HumanFootContactMinimumHeight; In.MaxHeight=HumanFootContactMaximumHeight;
     In.RearTolerance=FMath::Max(0.f,HumanDribbleTurnContactRearTolerance);
     In.Lateral=FMath::Max(1.f,HumanDribbleTurnContactMaxLateralOffset); In.bDirectional=bRequireDirectionalDribbleTurnContact;
-    const FVector Incoming=In.Move.Velocity.GetSafeNormal2D();
-    const FVector Desired=Direction.GetSafeNormal2D();
-    In.ReferenceAngle=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Incoming,Desired),-1.f,1.f)));
-    In.bReferenceRight=FVector::CrossProduct(Incoming,Desired).Z>0.f;
-    if (!SoccerLocomotionMovePlanner3431::ValidInput(In.Move)) return Fail(TEXT("LOCOMOTION"));
-    if (!SoccerTurnGeometry3421::SampleContactLocal(this,GetMesh(),Montage,Marker,In.Turn.Feet))
-        return Fail(TEXT("FOOT_ASSET"));
-    if (OutFailure) *OutFailure=TEXT("OK");
     return true;
-#else
-    return Fail(TEXT("EDITOR_ONLY"));
-#endif
 }
 
 bool AThirdPersonCppCharacter::CanPrepareTurn343102(const TCHAR** OutFailure)
@@ -4879,7 +4848,7 @@ bool AThirdPersonCppCharacter::UpdateTurnPreparation343102()
     const bool bDue=Remaining<=.5f*Frame;
     const float Wait=bDue?0.f:FMath::Min(.20f,Frame*FMath::Max(1,FMath::CeilToInt(Remaining/Frame-.5f)));
     TArray<FSoccerBallTrajectorySample> Samples;
-    if (!ControlledBall->BuildDiagnosticTrajectory34224(Wait+Hit+In.Turn.Frame,.02f,Samples) || Samples.Num()<2)
+    if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,Wait+Hit+In.Turn.Frame,Samples))
     { CancelTurnPreparation343102(TEXT("PATH")); return false; }
     const Prep::FResult R=Prep::Search(In,Samples,&TurnPreparationCommand343102,TurnPreparationFraction343102,Wait);
     const bool bReady=R.Immediate.bValid && R.Immediate.WorstFoot<=FMath::Max(0.f,In.Turn.ContactDistance-2.f);
@@ -5009,7 +4978,7 @@ bool AThirdPersonCppCharacter::DiagnoseTurnApproach343101(UAnimMontage* Montage,
         return false;
     }
     TArray<FSoccerBallTrajectorySample> Samples;
-    if (!ControlledBall->BuildDiagnosticTrajectory34224(.20f+AuthoredHit+In.Turn.Frame,.02f,Samples) || Samples.Num()<2)
+    if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,.20f+AuthoredHit+In.Turn.Frame,Samples))
     {
         if (bLogTurnApproach343101) UE_LOG(LogTemp,Display,TEXT("[HumanPrep343101] SKIP id=%u why=PATH"),Id); return false;
     }
