@@ -36,7 +36,7 @@ namespace SoccerLocomotionMovePlanner3431
             bool Eligible[2]={false,false};
             bool bBall=false;
         };
-        FCandidate Evaluate(const FInput& In,const FCommand& C,const TArray<FSlice>& Slices,float Dt)
+        FCandidate Evaluate(const FInput& In,const FCommand& C,const TArray<FSlice>& Slices,float Dt, FCandidate* Direct3435, float MinDirectTime3435)
         {
             FCandidate Best; Best.Command=C;
             FState State=Start(In);
@@ -64,6 +64,10 @@ namespace SoccerLocomotionMovePlanner3431
                     Q.Score=(Q.bNear?0.f:1000.f)+(Q.bBodyRisk?200.f:0.f)+D+40.f*T;
                     Q.Score+=.04f*FMath::Abs(YawDelta(In.Yaw,State.Yaw));
                     if (Better(Q,Best)) Best=Q;
+                    // Select among eligible samples, not just the global winner.
+                    // The extra lead time allows the next game-thread tick to act.
+                    if (Direct3435 && T>=MinDirectTime3435 && T<=.30f && Q.bNear && !Q.bBodyRisk &&
+                        Better(Q,*Direct3435)) *Direct3435=Q;
                 }
                 // Check the 3D capsule axis (not an infinite horizontal cylinder). Do not
                 // classify initial overlap or the contact sample itself as prior obstruction.
@@ -150,7 +154,8 @@ namespace SoccerLocomotionMovePlanner3431
     }
     FResult Search(const FInput& In,const FTransform& MeshWorld,float FloorZ,
         const TArray<SoccerLocomotionTiming342241::FWeightedClip>& Clips,
-        const TArray<FSoccerBallTrajectorySample>& BallSamples,float Horizon)
+        const TArray<FSoccerBallTrajectorySample>& BallSamples,float Horizon,
+        const FVector* DirectReference3435)
     {
         FResult Result;
         if (!ValidInput(In) || Clips.Num()==0 || !FMath::IsFinite(FloorZ) || !FMath::IsFinite(Horizon) || Horizon<=0.f || Horizon>.6f) return Result;
@@ -184,7 +189,20 @@ namespace SoccerLocomotionMovePlanner3431
         if (Slices.Num()<2) return Result;
         auto Add=[&](const FCommand& C)
         {
-            const auto Q=Evaluate(In,C,Slices,Dt);
+            FCandidate* Direct=nullptr;
+            float MinDirectTime=0.f;
+            if (DirectReference3435 && !DirectReference3435->IsNearlyZero())
+            {
+                if (C.Mode==EMode::Constant) Direct=&Result.DirectBase3435;
+                else if (C.Mode==EMode::Observed) Direct=&Result.DirectObserved3435;
+                else if (C.Mode==EMode::Steer && C.SpeedFraction>=.99f)
+                {
+                    const float Dot=FVector::DotProduct(Unit(C.Direction),Unit(*DirectReference3435));
+                    if (Dot>=.9993908f) Direct=&Result.DirectPursuit3435; // <=2 degrees: normal pursuit
+                    else if (Dot>=.9396926f) { Direct=&Result.Direct3435; MinDirectTime=.08f; }
+                }
+            }
+            const auto Q=Evaluate(In,C,Slices,Dt,Direct,MinDirectTime);
             ++Result.Evaluated;
             if (Q.bValid) ++Result.Valid;
             if (Q.bNear) { ++Result.Near; if (!Q.bBodyRisk) ++Result.ClearNear; }
@@ -203,7 +221,12 @@ namespace SoccerLocomotionMovePlanner3431
             for (const auto& Old:Directions) if (FVector::DotProduct(D,Old)>.998f) return;
             Directions.Add(D);
         };
+        // Put the exact pursuit direction first: deduplication must not silently
+        // replace it with a nearby candidate when testing the no-assist path.
+        if (DirectReference3435) AddDirection(*DirectReference3435);
         AddDirection(Forward); AddDirection(In.Velocity); AddDirection(In.Acceleration);
+        if (DirectReference3435)
+            for (float Offset: {-15.f,15.f}) AddDirection(RotateYaw(*DirectReference3435,Offset));
         for (float T: {0.f,.15f,.30f,.45f})
         {
             FVector Ball;

@@ -38,6 +38,7 @@ namespace SoccerLocomotionMovePlanner3431
     struct FResult
     {
         FCandidate Baseline, Observed, Best;
+        FCandidate Direct3435, DirectBase3435, DirectObserved3435, DirectPursuit3435;
         int32 Evaluated=0, Valid=0, Near=0, ClearNear=0;
     };
     bool ValidInput(const FInput& In);
@@ -49,5 +50,6 @@ namespace SoccerLocomotionMovePlanner3431
     FVector MovePoint(const FInput& In,const FState& State,const FVector& WorldAtOrigin);
     FResult Search(const FInput& In,const FTransform& MeshWorld,float FloorZ,
         const TArray<SoccerLocomotionTiming342241::FWeightedClip>& Clips,
-        const TArray<FSoccerBallTrajectorySample>& BallSamples,float Horizon);
+        const TArray<FSoccerBallTrajectorySample>& BallSamples,float Horizon,
+        const FVector* DirectReference3435=nullptr);
 }

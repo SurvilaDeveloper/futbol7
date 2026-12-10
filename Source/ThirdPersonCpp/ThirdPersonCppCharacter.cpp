@@ -2568,10 +2568,24 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 		return;
 	}
 
-	const FVector DirectionToPursuitTarget =
+	FVector DirectionToPursuitTarget =
 		(!bWithinContact3432 && DistanceToBall <= FMath::Max(RequiredDistanceToBall, GetHumanFootImpactMaxDistance3432()))
 		? ToBall.GetSafeNormal() : ToPursuitTarget.GetSafeNormal();
 
+	// Only ordinary open-play pending self-pass pursuit may request assistance.
+	// Start outside the impact radius, leaving active setups and aerial plans alone.
+	bool bSteered3435 = false;
+	if (bOpenAuto3432 && bCanPossessBall && !bWithinContact3432 && DistanceToBall <= 350.f &&
+		!bHumanDribbleRepositioningBehindBall && !bHumanDribbleRepositionPreparedTouch &&
+		!bHumanJumpHeaderRequestActive && !IsAerialActionQueuedOrPlaying() && IsValid(LocomotionContact34223) &&
+		GetCharacterMovement() && GetCharacterMovement()->IsMovingOnGround() &&
+		IsBallAtPlayablePossessionHeight(ControlledBall))
+	{
+		FVector Planned; uint32 PlanId = 0;
+		bSteered3435 = LocomotionContact34223->RequestDirectAutoPassSteering3435(
+			ControlledBall, PendingKickTarget, DirectionToPursuitTarget, Planned, PlanId);
+		if (bSteered3435) DirectionToPursuitTarget = Planned;
+	}
 	AddMovementInput(DirectionToPursuitTarget, 1.0f);
 
 	if (!DirectionToPursuitTarget.IsNearlyZero())
@@ -2580,6 +2594,13 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 		TargetRotation.Pitch = 0.0f;
 		TargetRotation.Roll = 0.0f;
 
+		if (bSteered3435)
+		{
+			const float Yaw = GetActorRotation().Yaw;
+			const float MaxYaw = FMath::Abs(GetCharacterMovement()->RotationRate.Yaw) *
+				FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.f, .05f);
+			TargetRotation.Yaw = Yaw + FMath::Clamp(FMath::FindDeltaAngleDegrees(Yaw, TargetRotation.Yaw), -MaxYaw, MaxYaw);
+		}
 		SetActorRotation(TargetRotation);
 	}
 }
@@ -8929,7 +8950,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 		FVector PlannedDirection;
 		uint32 PlanId = 0;
 		const bool bPlan = !bHumanDribbleRepositionPreparedTouch &&
-			LocomotionContact34223->ReadDirectAutoPassSteering3434(ControlledBall, LiveDirection, PlannedDirection, PlanId);
+			LocomotionContact34223->RequestDirectAutoPassSteering3435(ControlledBall, PendingKickTarget, LiveDirection, PlannedDirection, PlanId);
 		if (bPlan) Direction = PlannedDirection;
 		if (!Direction.IsNearlyZero())
 		{
@@ -8941,9 +8962,6 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 			const float DeltaYaw = FMath::FindDeltaAngleDegrees(Yaw, Direction.Rotation().Yaw);
 			SetActorRotation(FRotator(0.f, Yaw + FMath::Clamp(DeltaYaw, -MaxYaw, MaxYaw), 0.f));
 		}
-		if (bPlan && LocomotionContact34223->bLogFootContact3434)
-			UE_LOG(LogTemp, Display, TEXT("[HumanFoot3434] APPLY id=%u t=%.3f dot=%.3f"), PlanId, GetWorld()->GetTimeSeconds(),
-				FVector::DotProduct(LiveDirection, Direction));
 		return;
 	}
 
@@ -8984,6 +9002,9 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 
 			return;
 		}
+
+		if (bDirectAuto3434)
+			LocomotionContact34223->ReportDirectAutoPassContact3435(ControlledBall, PendingKickTarget);
 
 		// KickAndFollow is normally a self-pass/dribble action, except when the
 		// human is the authorised restart taker. Restarts are true passes/shots.

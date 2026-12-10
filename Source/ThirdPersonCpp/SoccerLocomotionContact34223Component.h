@@ -13,7 +13,7 @@ class ACharacter;
 class USkeletalMeshComponent;
 class UAnimSequenceBase;
 
-// Per-character observer. No changes to animation, movement, physics or orders.
+// Per-character observer and bounded steering advice. No direct movement or impulses.
 UCLASS(ClassGroup=(Soccer), meta=(BlueprintSpawnableComponent))
 class THIRDPERSONCPP_API USoccerLocomotionContact34223Component : public UActorComponent
 {
@@ -58,8 +58,10 @@ public:
     // 0 = current callback, 1 = previous completed post-physics sample,
     // -1 = no synchronized evidence. Neither value authorizes an impulse.
     int32 ReadSynchronizedPhase3434(int32 Side, int32 CallbackAge) const;
-    bool ReadDirectAutoPassSteering3434(const ASoccerBall* Ball,
-        const FVector& Fallback, FVector& OutDirection, uint32& OutId) const;
+    // Called only when normal gameplay actually requests pending auto-pass pursuit.
+    bool RequestDirectAutoPassSteering3435(ASoccerBall* Ball, const FVector& Target,
+        const FVector& Fallback, FVector& OutDirection, uint32& OutId);
+    void ReportDirectAutoPassContact3435(const ASoccerBall* Ball, const FVector& Target);
 
     void SetObservedBall34223(ASoccerBall* InBall);
     void ObserveWindow34223(USkeletalMeshComponent* InMesh, UAnimSequenceBase* Animation,
@@ -158,12 +160,35 @@ private:
         FVector Velocity = FVector::ZeroVector;
         FVector BallPosition = FVector::ZeroVector;
         FVector BallVelocity = FVector::ZeroVector;
-        float Time = -1.f, ContactTime = -1.f, Yaw = 0.f, MaxSpeed = 0.f;
-        int32 Revision = 0;
+        float Time = -1.f, ContactTime = -1.f, Yaw = 0.f, MaxSpeed = 0.f, Distance = -1.f;
+        int32 Revision = 0, Side = INDEX_NONE;
         uint32 Id = 0;
         bool bValid = false;
     };
     FSteering3434 Steering3434;
+    // A request expires when gameplay stops asking for this pursuit. No component
+    // dependency on the private state or header of ThirdPersonCppCharacter.
+    TWeakObjectPtr<ASoccerBall> IntentBall3435;
+    FVector IntentTarget3435 = FVector::ZeroVector, IntentDirection3435 = FVector::ZeroVector;
+    uint64 IntentFrame3435 = 0;
+    float LastRejectTime3435 = -10.f;
+    const TCHAR* LastRejectReason3435 = nullptr;
+    uint32 LastRejectId3435 = 0;
+    struct FApplied3435
+    {
+        TWeakObjectPtr<ASoccerBall> Ball;
+        FVector Target = FVector::ZeroVector;
+        uint32 Id = 0;
+        int32 Revision = 0, Frames = 0, Side = INDEX_NONE;
+        uint64 LastFrame = 0;
+        float Deadline = 0.f, Start = 0.f, Predicted = -1.f, Closest = -1.f;
+        bool bActive = false;
+    };
+    FApplied3435 Applied3435;
+    bool RejectSteering3435(const TCHAR* Reason, uint32 Id, float Age=-1.f, float Remaining=-1.f);
+    void FinishSteering3435(const TCHAR* Reason, float Distance=-1.f);
+    void ObserveAppliedSteering3435(const ASoccerBall* Ball, float Now);
+    bool HasDirectIntent3435(const ASoccerBall* Ball) const;
     FForecast34224 Forecast34224;
     TArray<SoccerLocomotionGeometry34224::FClip> Clips34224;
     TWeakObjectPtr<UAnimSequenceBase> RecentSource34224;
