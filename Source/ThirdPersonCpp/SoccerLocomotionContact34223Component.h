@@ -58,9 +58,12 @@ public:
     // 0 = current callback, 1 = previous completed post-physics sample,
     // -1 = no synchronized evidence. Neither value authorizes an impulse.
     int32 ReadSynchronizedPhase3434(int32 Side, int32 CallbackAge) const;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Foot Contact 3437")
+    bool bUseDirectAutoPassSpeed3437 = true;
     // Called only when normal gameplay actually requests pending auto-pass pursuit.
     bool RequestDirectAutoPassSteering3435(ASoccerBall* Ball, const FVector& Target,
-        const FVector& Fallback, FVector& OutDirection, uint32& OutId);
+        const FVector& Fallback, FVector& OutDirection, uint32& OutId, float& OutInputScale3437);
     void ReportDirectAutoPassContact3435(const ASoccerBall* Ball, const FVector& Target);
 
     void SetObservedBall34223(ASoccerBall* InBall);
@@ -161,6 +164,7 @@ private:
         FVector BallPosition = FVector::ZeroVector;
         FVector BallVelocity = FVector::ZeroVector;
         float Time = -1.f, ContactTime = -1.f, Yaw = 0.f, MaxSpeed = 0.f, Distance = -1.f;
+        float InputScale3437 = 1.f;
         int32 Revision = 0, Side = INDEX_NONE;
         uint32 Id = 0;
         bool bValid = false;
@@ -179,6 +183,7 @@ private:
     float LastRejectTime3435 = -10.f;
     const TCHAR* LastRejectReason3435 = nullptr;
     uint32 LastRejectId3435 = 0;
+    float NextReducedTime3437 = -1.f;
     struct FApplied3435
     {
         TWeakObjectPtr<ASoccerBall> Ball;

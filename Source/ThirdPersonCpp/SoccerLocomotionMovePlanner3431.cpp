@@ -99,7 +99,7 @@ namespace SoccerLocomotionMovePlanner3431
     {
         return !In.Origin.ContainsNaN() && !In.Velocity.ContainsNaN() && !In.Acceleration.ContainsNaN() &&
             FMath::IsFinite(In.Yaw) && Nonnegative(In.MaxSpeed) && In.MaxSpeed>0.f &&
-            Nonnegative(In.MaxAcceleration) && Nonnegative(In.Brake) && Nonnegative(In.Friction) &&
+            Nonnegative(In.MinAnalogSpeed3437) && Nonnegative(In.MaxAcceleration) && Nonnegative(In.Brake) && Nonnegative(In.Friction) &&
             Nonnegative(In.BrakeFriction) && Nonnegative(In.TurnRate) && Nonnegative(In.CapsuleRadius) &&
             Nonnegative(In.HalfHeight) && In.HalfHeight>=In.CapsuleRadius && Nonnegative(In.BallRadius) && In.BallRadius>0.f;
     }
@@ -127,23 +127,46 @@ namespace SoccerLocomotionMovePlanner3431
         FVector Dir=Unit(C.Direction);
         float Accel=In.MaxAcceleration;
         float Cap=In.MaxSpeed*FMath::Clamp(C.SpeedFraction,0.f,1.f);
-        if (C.Mode==EMode::Observed)
+        if (C.Mode==EMode::Steer && C.bAnalog3437)
         {
-            Dir=Unit(In.Acceleration);
-            Accel=FMath::Min(In.MaxAcceleration,Flat(In.Acceleration).Size());
-            // Actual analog-input cap is not available from this observer.
-            Cap=In.MaxSpeed;
-        }
-        const bool bBrake=C.Mode==EMode::Brake || Accel<=SMALL_NUMBER || Dir.SizeSquared()<.5f;
-        if (bBrake || Old.Size()>Cap+1.f)
-        {
-            State.Velocity=BrakeVelocity(In,Old,Dt);
+            // Approximate UE walking CalcVelocity with analog input: both
+            // acceleration and input speed cap scale with input magnitude.
+            // Above the cap, brake instead of clipping the current velocity.
+            const float Fraction=FMath::Clamp(C.SpeedFraction,0.f,1.f);
+            Accel*=Fraction;
+            Cap=FMath::Max(Cap,In.MinAnalogSpeed3437);
+            const float OldSpeed=Old.Size();
+            if (OldSpeed>Cap*1.01f)
+            {
+                State.Velocity=BrakeVelocity(In,Old,Dt);
+                if (State.Velocity.Size()<Cap && FVector::DotProduct(Dir,Old)>0.f)
+                    State.Velocity=Old*(Cap/OldSpeed);
+            }
+            else
+                State.Velocity=Old+(Dir*OldSpeed-Old)*FMath::Clamp(In.Friction*Dt,0.f,1.f);
+            const float InputCap=FMath::Max(Cap,State.Velocity.Size());
+            State.Velocity=Limit(State.Velocity+Dir*(Accel*Dt),InputCap);
         }
         else
         {
-            // UE walking friction changes the direction of velocity before acceleration.
-            State.Velocity=Old+(Dir*Old.Size()-Old)*FMath::Clamp(In.Friction*Dt,0.f,1.f);
-            State.Velocity=Limit(State.Velocity+Dir*(Accel*Dt),Cap);
+            if (C.Mode==EMode::Observed)
+            {
+                Dir=Unit(In.Acceleration);
+                Accel=FMath::Min(In.MaxAcceleration,Flat(In.Acceleration).Size());
+                // Actual analog-input cap is not available from this observer.
+                Cap=In.MaxSpeed;
+            }
+            const bool bBrake=C.Mode==EMode::Brake || Accel<=SMALL_NUMBER || Dir.SizeSquared()<.5f;
+            if (bBrake || Old.Size()>Cap+1.f)
+            {
+                State.Velocity=BrakeVelocity(In,Old,Dt);
+            }
+            else
+            {
+                // UE walking friction changes the direction of velocity before acceleration.
+                State.Velocity=Old+(Dir*Old.Size()-Old)*FMath::Clamp(In.Friction*Dt,0.f,1.f);
+                State.Velocity=Limit(State.Velocity+Dir*(Accel*Dt),Cap);
+            }
         }
         State.Position+=(Old+State.Velocity)*(.5f*Dt);
         // Observed mode approximates orientation-to-movement only. The project also
@@ -169,7 +192,7 @@ namespace SoccerLocomotionMovePlanner3431
     FResult Search(const FInput& In,const FTransform& MeshWorld,float FloorZ,
         const TArray<SoccerLocomotionTiming342241::FWeightedClip>& Clips,
         const TArray<FSoccerBallTrajectorySample>& BallSamples,float Horizon,
-        const FVector* DirectReference3435)
+        const FVector* DirectReference3435, bool bTryReduced3437)
     {
         FResult Result;
         if (!ValidInput(In) || Clips.Num()==0 || !FMath::IsFinite(FloorZ) || !FMath::IsFinite(Horizon) || Horizon<=0.f || Horizon>.6f) return Result;
@@ -266,6 +289,34 @@ namespace SoccerLocomotionMovePlanner3431
         {
             C.Direction=D; C.Mode=EMode::Steer;
             for (float Fraction: {.5f,.75f,1.f}) { C.SpeedFraction=Fraction; Add(C); }
+        }
+        // Extra gameplay search uses the analog motion model only if the
+        // normal and full-speed steering solutions fail. Keep BEST and old
+        // diagnostic counts comparable. Reuse the sampled animation slices:
+        // this is conditional on unchanged blend weights/phase rates.
+        if (bTryReduced3437 && DirectReference3435 && !DirectReference3435->IsNearlyZero() &&
+            !Result.Direct3435.bValid && !Result.DirectBase3435.bValid &&
+            !Result.DirectObserved3435.bValid && !Result.DirectPursuit3435.bValid)
+        {
+            for (float Fraction: {.90f,.80f,.75f})
+            {
+                FCandidate BestAtFraction;
+                for (const auto& D:Directions)
+                {
+                    if (FVector::DotProduct(D,Unit(*DirectReference3435))<.9396926f) continue;
+                    FCommand Analog; Analog.Mode=EMode::Steer; Analog.Direction=D;
+                    Analog.SpeedFraction=Fraction; Analog.bAnalog3437=true;
+                    // If the analog floor erases the reduction it is not a useful candidate.
+                    if (FMath::Max(In.MaxSpeed*Fraction,In.MinAnalogSpeed3437)>=In.MaxSpeed-1.f) continue;
+                    ++Result.ReducedTested3437;
+                    FCandidate Candidate;
+                    Evaluate(In,Analog,Slices,Dt,&Candidate,.08f,nullptr);
+                    if (Candidate.bValid) ++Result.ReducedValid3437;
+                    if (Better(Candidate,BestAtFraction)) BestAtFraction=Candidate;
+                }
+                // Prefer the smallest sufficient intervention, not the most aggressive one.
+                if (BestAtFraction.bValid) { Result.Reduced3437=BestAtFraction; break; }
+            }
         }
         C.Mode=EMode::Brake; C.SpeedFraction=0.f; C.Direction=FVector::ZeroVector; Add(C);
         C.Direction=Unit(Slices.Last().Ball-In.Origin); if (C.Direction.SizeSquared()>.5f) Add(C);

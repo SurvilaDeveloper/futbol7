@@ -2575,6 +2575,7 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 	// Only ordinary open-play pending self-pass pursuit may request assistance.
 	// Start outside the impact radius, leaving active setups and aerial plans alone.
 	bool bSteered3435 = false;
+	float InputScale3437 = 1.f;
 	if (bOpenAuto3432 && bCanPossessBall && !bWithinContact3432 && DistanceToBall <= 350.f &&
 		!bHumanDribbleRepositioningBehindBall && !bHumanDribbleRepositionPreparedTouch &&
 		!bHumanJumpHeaderRequestActive && !IsAerialActionQueuedOrPlaying() && IsValid(LocomotionContact34223) &&
@@ -2583,10 +2584,10 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 	{
 		FVector Planned; uint32 PlanId = 0;
 		bSteered3435 = LocomotionContact34223->RequestDirectAutoPassSteering3435(
-			ControlledBall, PendingKickTarget, DirectionToPursuitTarget, Planned, PlanId);
+			ControlledBall, PendingKickTarget, DirectionToPursuitTarget, Planned, PlanId, InputScale3437);
 		if (bSteered3435) DirectionToPursuitTarget = Planned;
 	}
-	AddMovementInput(DirectionToPursuitTarget, 1.0f);
+	AddMovementInput(DirectionToPursuitTarget, bSteered3435 ? InputScale3437 : 1.f);
 
 	if (!DirectionToPursuitTarget.IsNearlyZero())
 	{
@@ -8949,12 +8950,13 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 		FVector Direction = LiveDirection;
 		FVector PlannedDirection;
 		uint32 PlanId = 0;
+		float InputScale3437 = 1.f;
 		const bool bPlan = !bHumanDribbleRepositionPreparedTouch &&
-			LocomotionContact34223->RequestDirectAutoPassSteering3435(ControlledBall, PendingKickTarget, LiveDirection, PlannedDirection, PlanId);
+			LocomotionContact34223->RequestDirectAutoPassSteering3435(ControlledBall, PendingKickTarget, LiveDirection, PlannedDirection, PlanId, InputScale3437);
 		if (bPlan) Direction = PlannedDirection;
 		if (!Direction.IsNearlyZero())
 		{
-			AddMovementInput(Direction, 1.f);
+			AddMovementInput(Direction, bPlan ? InputScale3437 : 1.f);
 			// Preserve bounded yaw for the experimental steering, not a snap.
 			const float Yaw = GetActorRotation().Yaw;
 			const float MaxYaw = FMath::Abs(GetCharacterMovement()->RotationRate.Yaw) *

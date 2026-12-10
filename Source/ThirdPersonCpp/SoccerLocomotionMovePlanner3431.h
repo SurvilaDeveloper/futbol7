@@ -12,6 +12,7 @@ namespace SoccerLocomotionMovePlanner3431
     {
         FVector Origin=FVector::ZeroVector, Velocity=FVector::ZeroVector, Acceleration=FVector::ZeroVector;
         float Yaw=0.f, MaxSpeed=0.f, MaxAcceleration=0.f, Brake=0.f;
+        float MinAnalogSpeed3437=0.f;
         float Friction=0.f, BrakeFriction=0.f, TurnRate=0.f;
         float CapsuleRadius=0.f, HalfHeight=0.f, BallRadius=0.f;
         bool bOrientToMovement=true;
@@ -21,6 +22,7 @@ namespace SoccerLocomotionMovePlanner3431
         EMode Mode=EMode::Constant;
         FVector Direction=FVector::ZeroVector;
         float SpeedFraction=1.f;
+        bool bAnalog3437=false; // gameplay input magnitude, not a persistent MaxWalkSpeed change
     };
     struct FState
     {
@@ -44,6 +46,8 @@ namespace SoccerLocomotionMovePlanner3431
     {
         FCandidate Baseline, Observed, Best;
         FCandidate Direct3435, DirectBase3435, DirectObserved3435, DirectPursuit3435;
+        FCandidate Reduced3437;
+        int32 ReducedTested3437=0, ReducedValid3437=0;
         int32 Evaluated=0, Valid=0, Near=0, ClearNear=0;
         FSteerDiagnostics3436 Steer3436;
     };
@@ -57,5 +61,5 @@ namespace SoccerLocomotionMovePlanner3431
     FResult Search(const FInput& In,const FTransform& MeshWorld,float FloorZ,
         const TArray<SoccerLocomotionTiming342241::FWeightedClip>& Clips,
         const TArray<FSoccerBallTrajectorySample>& BallSamples,float Horizon,
-        const FVector* DirectReference3435=nullptr);
+        const FVector* DirectReference3435=nullptr, bool bTryReduced3437=false);
 }
