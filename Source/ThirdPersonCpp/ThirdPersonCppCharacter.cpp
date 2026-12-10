@@ -4587,9 +4587,11 @@ bool AThirdPersonCppCharacter::CheckHumanFootGeometry3433(const TCHAR* Route, bo
 	const bool bNearL = L >= 0.f && L <= Limit && Limit > 0.f;
 	const bool bNearR = R >= 0.f && R <= Limit && Limit > 0.f;
 	const bool bNear = bNearL || bNearR;
-	// Notify age 0 is current-frame evidence. Age 1 is uncertain due to tick
-	// ordering; phase remains diagnostic until post-physics timing is validated.
-	const bool bPhase = (bNearL && AgeL == 0) || (bNearR && AgeR == 0);
+	// Correlate the callback with the last completed post-physics pose.
+	// Age 1 is explicitly previous-frame evidence, never impact permission.
+	const int32 SyncL = IsValid(LocomotionContact34223) ? LocomotionContact34223->ReadSynchronizedPhase3434(0, AgeL) : -1;
+	const int32 SyncR = IsValid(LocomotionContact34223) ? LocomotionContact34223->ReadSynchronizedPhase3434(1, AgeR) : -1;
+	const bool bPhase = (bNearL && SyncL >= 0) || (bNearR && SyncR >= 0);
 	if (bLogHumanFootGeometry3433 && GetWorld())
 	{
 		const float Now = GetWorld()->GetTimeSeconds();
@@ -4602,6 +4604,8 @@ bool AThirdPersonCppCharacter::CheckHumanFootGeometry3433(const TCHAR* Route, bo
 				Route, Now, bNear ? 1 : 0, bPhase ? 1 : 0);
 			UE_LOG(LogTemp, Display, TEXT("[HumanFoot3433] GEO L=%.1f R=%.1f lim=%.1f"), L, R, Limit);
 			UE_LOG(LogTemp, Display, TEXT("[HumanFoot3433] PHASE L=%d R=%d p=%.0f"), AgeL, AgeR, GetVelocity().Size2D());
+			if (IsValid(LocomotionContact34223) && LocomotionContact34223->bLogFootContact3434)
+				UE_LOG(LogTemp, Display, TEXT("[HumanFoot3434] SYNC %s L=%d R=%d near=%d"), Route, SyncL, SyncR, bNear ? 1 : 0);
 		}
 	}
 	return !bEnforce || bNear;
@@ -8843,16 +8847,6 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	}
 
 	const bool bImmediateAutoPass6AO55 = !bHumanRestartExecution && CanExecuteImmediateAutoPass6AO55();
-	if (bImmediateAutoPass6AO55 || bHumanDribbleRepositionPreparedTouch)
-	{
-		ClearHumanDribbleRepositionState();
-	}
-	if (bImmediateAutoPass6AO55 && bHumanAerialCalibrationLog6AO1)
-	{
-		UE_LOG(LogTemp, Display, TEXT("[KickTiming6AO55] LEFT FIRST CONTACT distance=%.1f playerSpeed=%.1f ballSpeed=%.1f"),
-			FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()),
-			GetVelocity().Size2D(), ControlledBall->GetBallPhysicsVelocity().Size2D());
-	}
 
 	const bool bUseChargedTrajectory =
 		bHasPendingKickHorizontalSpeedOverride &&
@@ -8907,6 +8901,62 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 		);
 	}
 
+	// HumanTurn3434: keep the original intent until there is actual live
+	// geometry for a montage-free self pass. Rules and strong turns have
+	// already had first refusal. No changes to charged shots or restarts.
+	const bool bDirectAuto3434 = KickMontage == nullptr && !bHumanRestartExecution &&
+		!bIsHumanStealAttemptActive && !IsAerialActionQueuedOrPlaying() &&
+		PendingKickMode == ESoccerPendingKickMode::KickAndFollow &&
+		IsValid(LocomotionContact34223) && LocomotionContact34223->bRequireDirectAutoPassGeometry3434 &&
+		GetWorld() && GetCharacterMovement() && GetCharacterMovement()->IsMovingOnGround();
+	if (bDirectAuto3434 && !CheckHumanFootGeometry3433(
+		bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), true))
+	{
+		if (SoccerControlState != ESoccerPlayerControlState::ChasingBall)
+		{
+			EnterChasingBall();
+			ActivateHumanBallClaim();
+		}
+		// MoveTowardBall returns after ExecutePendingKick. Supply movement here
+		// instead of stalling inside the radial reach. Retain the prepared flag
+		// while already chasing, so a rejected turn is not started repeatedly.
+		FVector LiveDirection = (ControlledBall->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+		// An exact center overlap must not freeze a pending order. Make room
+		// behind the requested direction using normal movement, not a teleport.
+		if (LiveDirection.IsNearlyZero())
+			LiveDirection = (ControlledBall->GetActorLocation() - PendingKickTarget).GetSafeNormal2D();
+		FVector Direction = LiveDirection;
+		FVector PlannedDirection;
+		uint32 PlanId = 0;
+		const bool bPlan = !bHumanDribbleRepositionPreparedTouch &&
+			LocomotionContact34223->ReadDirectAutoPassSteering3434(ControlledBall, LiveDirection, PlannedDirection, PlanId);
+		if (bPlan) Direction = PlannedDirection;
+		if (!Direction.IsNearlyZero())
+		{
+			AddMovementInput(Direction, 1.f);
+			// Preserve bounded yaw for the experimental steering, not a snap.
+			const float Yaw = GetActorRotation().Yaw;
+			const float MaxYaw = FMath::Abs(GetCharacterMovement()->RotationRate.Yaw) *
+				FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.f, .05f);
+			const float DeltaYaw = FMath::FindDeltaAngleDegrees(Yaw, Direction.Rotation().Yaw);
+			SetActorRotation(FRotator(0.f, Yaw + FMath::Clamp(DeltaYaw, -MaxYaw, MaxYaw), 0.f));
+		}
+		if (bPlan && LocomotionContact34223->bLogFootContact3434)
+			UE_LOG(LogTemp, Display, TEXT("[HumanFoot3434] APPLY id=%u t=%.3f dot=%.3f"), PlanId, GetWorld()->GetTimeSeconds(),
+				FVector::DotProduct(LiveDirection, Direction));
+		return;
+	}
+
+	if (bImmediateAutoPass6AO55 || bHumanDribbleRepositionPreparedTouch)
+	{
+		ClearHumanDribbleRepositionState();
+	}
+	if (bImmediateAutoPass6AO55 && bHumanAerialCalibrationLog6AO1)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[KickTiming6AO55] LEFT FIRST CONTACT distance=%.1f playerSpeed=%.1f ballSpeed=%.1f"),
+			FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()),
+			GetVelocity().Size2D(), ControlledBall->GetBallPhysicsVelocity().Size2D());
+	}
 	// Si no hay montaje, por ejemplo pase corto, pateamos inmediatamente.
 	if (KickMontage == nullptr)
 	{
@@ -8968,7 +9018,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 			);
 		}
 
-		if (!bHumanRestartExecution)
+		if (!bHumanRestartExecution && !bDirectAuto3434)
 			CheckHumanFootGeometry3433(bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), false);
 		if (bUseChargedTrajectory)
 		{

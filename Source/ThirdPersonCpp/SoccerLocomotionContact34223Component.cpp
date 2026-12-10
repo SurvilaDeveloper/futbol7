@@ -163,6 +163,43 @@ void USoccerLocomotionContact34223Component::ReadWindowEvidence34223(int32& OutL
     }
 }
 
+int32 USoccerLocomotionContact34223Component::ReadSynchronizedPhase3434(int32 Side, int32 CallbackAge) const
+{
+    if (Side < 0 || Side > 1) return -1;
+    if (CallbackAge == 0) return 0;
+    if (CallbackAge == 1 && LastPostFrame3434 + 1 == GFrameCounter && PostPhase3434[Side]) return 1;
+    return -1;
+}
+
+bool USoccerLocomotionContact34223Component::ReadDirectAutoPassSteering3434(
+    const ASoccerBall* Ball, const FVector& Fallback, FVector& OutDirection, uint32& OutId) const
+{
+    OutDirection = FVector::ZeroVector;
+    OutId = 0;
+    const ACharacter* Player = Cast<ACharacter>(GetOwner());
+    const UCharacterMovementComponent* Move = Player ? Player->GetCharacterMovement() : nullptr;
+    if (!bUseDirectAutoPassSteering3434 || !bLogLocomotionContact34223 || !bLogLocomotionGeometry34224 ||
+        !bUseLocomotionTiming342241 || !bLogLocomotionMovePlanner3431 || !Steering3434.bValid || !IsValid(Ball) ||
+        Ball != Steering3434.Ball.Get() || !GetWorld() || !Move || !Move->IsMovingOnGround() ||
+        Ball->GetTrajectoryRevision() != Steering3434.Revision) return false;
+    const UAnimInstance* Anim = Player->GetMesh() ? Player->GetMesh()->GetAnimInstance() : nullptr;
+    if (!Anim || Anim->IsAnyMontagePlaying()) return false;
+    const auto& S = Steering3434;
+    const float Age = GetWorld()->GetTimeSeconds() - S.Time;
+    if (Age < 0.f || Age > .10f || S.ContactTime - Age < .025f || S.ContactTime - Age > .30f ||
+        FMath::Abs(Move->GetMaxSpeed() - S.MaxSpeed) > 5.f ||
+        FVector::Dist2D(Player->GetVelocity(), S.Velocity) > 180.f ||
+        FVector::Dist2D(Player->GetActorLocation(), S.Origin + S.Velocity * Age) > 25.f ||
+        FVector::Dist(Ball->GetActorLocation(), S.BallPosition + S.BallVelocity * Age) > 30.f ||
+        FMath::Abs(SoccerLocomotionMovePlanner3431::YawDelta(S.Yaw, Player->GetActorRotation().Yaw)) > 20.f)
+        return false;
+    const FVector Direct = Fallback.GetSafeNormal2D();
+    if (Direct.IsNearlyZero() || FVector::DotProduct(Direct, S.Direction) < .9396926f) return false; // 20 degrees
+    OutDirection = S.Direction;
+    OutId = S.Id;
+    return true;
+}
+
 void USoccerLocomotionContact34223Component::ReadLiveFootDistances3433(
     const ASoccerBall* Ball, float& OutLeft, float& OutRight) const
 {
@@ -214,11 +251,13 @@ void USoccerLocomotionContact34223Component::TickComponent(float DeltaTime, ELev
     const float FloorZ = Capsule34223 ? Capsule34223->GetComponentLocation().Z - Capsule34223->GetScaledCapsuleHalfHeight() : Character34223->GetActorLocation().Z;
     const UAnimInstance* Anim34223 = LocoMesh34223->GetAnimInstance();
     const bool bMontage = Anim34223 && Anim34223->IsAnyMontagePlaying();
+    LastPostFrame3434 = GFrameCounter;
+    PostPhase3434[0] = PostPhase3434[1] = false;
     for (int32 Side = 0; Side < 2; ++Side)
     {
         FVector Foot, Toe;
         auto& Prev = PreviousFeet34223[Side];
-        if (!ReadFoot34223(LocoMesh34223, Side, Foot, Toe)) { Prev.bValid = false; SweepHistory34224[Side].bValid = false; continue; }
+        if (!ReadFoot34223(LocoMesh34223, Side, Foot, Toe)) { Prev.bValid = false; SweepHistory34224[Side].bValid = false; ContinuousHistory3434[Side].bValid = false; continue; }
         const FVector Mid = (Foot + Toe) * .5f;
         const FVector LocalMid = Character34223->GetActorTransform().InverseTransformPosition(Mid);
         const float Dt = Now - Prev.Time;
@@ -245,6 +284,42 @@ void USoccerLocomotionContact34223Component::TickComponent(float DeltaTime, ELev
             UE_LOG(LogTemp, Display, TEXT("[LocoContact34223] HEIGHT w=%u foot=%.1f toe=%.1f"), FirstId, Foot.Z - FloorZ, Toe.Z - FloorZ);
             UE_LOG(LogTemp, Display, TEXT("[LocoContact34223] V w=%u p=%.0f adv=%.0f world=%.0f ok=%d"), FirstId, Character34223->GetVelocity().Size2D(), Advance, WorldForward, bVelocity ? 1 : 0);
         }
+        PostPhase3434[Side] = Count > 0 && !bMontage;
+        // Observe missed inter-frame contacts, but never apply a retrospective kick.
+        auto& Continuous = ContinuousHistory3434[Side];
+        if (bLogFootContact3434 && !bMontage)
+        {
+            const int32 Revision = Ball34223->GetTrajectoryRevision();
+            const float DtSweep = Now - Continuous.Time;
+            const float Limit = Ball34223->GetBallRadiusCm() + 10.f;
+            if (Continuous.bValid && Continuous.Frame + 1 == GFrameCounter &&
+                Continuous.Revision == Revision && DtSweep > SMALL_NUMBER && DtSweep <= .12f &&
+                FVector::Dist(Continuous.Foot, Foot) < 200.f && FVector::Dist(Continuous.Toe, Toe) < 200.f &&
+                FVector::Dist(Continuous.Ball, BallPosition) < 300.f)
+            {
+                const float Before = SegmentDistance34223(Continuous.Ball, Continuous.Foot, Continuous.Toe);
+                const float RelativeSpan = FMath::Max(
+                    ((Foot - BallPosition) - (Continuous.Foot - Continuous.Ball)).Size(),
+                    ((Toe - BallPosition) - (Continuous.Toe - Continuous.Ball)).Size());
+                // A conservative cheap rejection avoids sweeping remote feet each frame.
+                if (Before > Limit && Distance > Limit && FMath::Min(Before, Distance) <= Limit + RelativeSpan)
+                {
+                    const auto Sweep = SoccerLocomotionGeometry34224::Sweep(Continuous.Ball, Continuous.Foot,
+                        Continuous.Toe, BallPosition, Foot, Toe);
+                    if (Sweep.Distance >= 0.f && Sweep.Distance <= Limit)
+                    {
+                        UE_LOG(LogTemp, Display, TEXT("[HumanFoot3434] BETWEEN t=%.3f side=%s d=%.1f end=%.1f"),
+                            Now, Side34223(Side), Sweep.Distance, FMath::Min(Before, Distance));
+                        UE_LOG(LogTemp, Display, TEXT("[HumanFoot3434] SWEEP ms=%.1f a=%.2f err=%.2f phase=%d/%d"),
+                            DtSweep * 1000.f, Sweep.Alpha, Sweep.Bound, Continuous.Window != 0 ? 1 : 0, Count > 0 ? 1 : 0);
+                    }
+                }
+            }
+            Continuous.Foot = Foot; Continuous.Toe = Toe; Continuous.Ball = BallPosition;
+            Continuous.Frame = GFrameCounter; Continuous.Time = Now; Continuous.Revision = Revision;
+            Continuous.Window = Count > 0 ? 1u : 0u; Continuous.bValid = true;
+        }
+        else Continuous.bValid = false;
         auto& History = SweepHistory34224[Side];
         if (bLogLocomotionGeometry34224 && Count == 1 && !bMontage)
         {
@@ -276,6 +351,9 @@ void USoccerLocomotionContact34223Component::ResetPrediction34224()
 {
     ResetTiming342241(TEXT("RESET"));
     SweepHistory34224[0].bValid = SweepHistory34224[1].bValid = false;
+    ContinuousHistory3434[0].bValid = ContinuousHistory3434[1].bValid = false;
+    PostPhase3434[0] = PostPhase3434[1] = false;
+    LastPostFrame3434 = 0;
     if (Forecast34224.bValid && bLogLocomotionGeometry34224)
         UE_LOG(LogTemp,Display,TEXT("[LocoGeo34224] CHECK_SKIP id=%u reset=1"),Forecast34224.Id);
     Forecast34224 = FForecast34224();
@@ -433,6 +511,7 @@ void USoccerLocomotionContact34223Component::ResetTiming342241(const TCHAR* Reas
     for (const auto& F:TimingForecasts342241)
         if (F.Pending) UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] DROP id=%u mask=%d why=%s"),F.Id,static_cast<int32>(F.Pending),Reason);
     TimingForecasts342241.Reset();
+    Steering3434.bValid = false;
     PreviousClock342241=SoccerLocomotionTiming342241::FClock();
     LastTimingForecast342241=-10.f;
 }
@@ -500,6 +579,8 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
     }
     const bool bStableOrigin=bConsecutive && Continuity(PreviousClock342241,Current,Step)==0;
     PreviousClock342241=Current;
+    if (!bStableOrigin || Rates != Current.Samples.Num() || Current.NodeWeight < .90f || Current.OtherWeight > .10f)
+        Steering3434.bValid = false;
     // Read pose AFTER obtaining the synchronized game-thread proxy snapshot.
     // These are post-physics samples, never used to authorize a retroactive kick.
     FPose Live,LiveWorld;
@@ -618,6 +699,7 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
     FPose Approx; float LW,RW;
     if (!ResolveTimingClips342241(Current,Weighted) || !BlendPose(Weighted,0.f,Approx,LW,RW))
     {
+        Steering3434.bValid = false;
         UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] SKIP id=%u why=PROFILE"),Id);
         return;
     }
@@ -627,11 +709,13 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
     UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] NOTIFY id=%u L=%d R=%d"),Id,LeftAge,RightAge);
     if (!FMath::IsFinite(FitError) || FitError>15.f)
     {
+        Steering3434.bValid = false;
         UE_LOG(LogTemp,Display,TEXT("[LocoTime342241] SKIP id=%u why=FIT"),Id);
         return;
     }
     if (Now-LastTimingForecast342241<Interval || TimingForecasts342241.Num()>=4) return;
     LastTimingForecast342241=Now;
+    Steering3434.bValid = false;
     TArray<FSoccerBallTrajectorySample> BallSamples;
     constexpr float Horizon=.60f;
     if (!Ball342241->BuildDiagnosticTrajectory34224(Horizon,.02f,BallSamples))
@@ -662,6 +746,25 @@ void USoccerLocomotionContact34223Component::ObserveTiming342241(ACharacter* Cha
             LogCandidate3431(Id,TEXT("BASE"),Result.Baseline);
             LogCandidate3431(Id,TEXT("OBS"),Result.Observed);
             LogCandidate3431(Id,TEXT("BEST"),Result.Best);
+            const auto& Candidate = Result.Best;
+            // Only full-speed, forward-swing, low-risk steering. Do not enact
+            // braking, speed caps or large turns from the frozen-pose model yet.
+            const bool bObservedClear = Result.Observed.bValid && Result.Observed.bNear && !Result.Observed.bBodyRisk;
+            const bool bBaselineClear = Result.Baseline.bValid && Result.Baseline.bNear && !Result.Baseline.bBodyRisk;
+            if (bUseDirectAutoPassSteering3434 && FitError <= 5.f && Candidate.bValid && Candidate.bNear &&
+                !Candidate.bBodyRisk && Candidate.Command.Mode == EMode::Steer && Candidate.Command.SpeedFraction >= .99f &&
+                Candidate.Time >= .05f && Candidate.Time <= .30f && Candidate.Advance >= 30.f &&
+                !bObservedClear && !bBaselineClear)
+            {
+                auto& S = Steering3434;
+                S.Ball = Ball342241; S.Direction = Candidate.Command.Direction.GetSafeNormal2D();
+                S.Origin = M.Origin; S.Velocity = M.Velocity; S.Yaw = M.Yaw; S.MaxSpeed = M.MaxSpeed;
+                S.BallPosition = BallPosition; S.BallVelocity = Ball342241->GetBallPhysicsVelocity();
+                S.Time = Now; S.ContactTime = Candidate.Time; S.Revision = Revision; S.Id = Id;
+                S.bValid = !S.Direction.IsNearlyZero();
+                if (S.bValid && bLogFootContact3434)
+                    UE_LOG(LogTemp, Display, TEXT("[HumanFoot3434] PLAN id=%u ms=%.1f d=%.1f"), Id, Candidate.Time * 1000.f, Candidate.Distance);
+            }
             if (Result.Best.bValid)
             {
                 const auto& B=Result.Best;

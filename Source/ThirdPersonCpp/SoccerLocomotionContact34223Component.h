@@ -45,6 +45,22 @@ public:
     UPROPERTY(EditAnywhere, Category = "Soccer|Locomotion Move Planner 3431")
     bool bLogLocomotionMovePlanner3431 = true;
 
+    // Gameplay rollout is deliberately limited to montage-free self passes.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Foot Contact 3434")
+    bool bRequireDirectAutoPassGeometry3434 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Foot Contact 3434")
+    bool bUseDirectAutoPassSteering3434 = true;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|Foot Contact 3434")
+    bool bLogFootContact3434 = true;
+
+    // 0 = current callback, 1 = previous completed post-physics sample,
+    // -1 = no synchronized evidence. Neither value authorizes an impulse.
+    int32 ReadSynchronizedPhase3434(int32 Side, int32 CallbackAge) const;
+    bool ReadDirectAutoPassSteering3434(const ASoccerBall* Ball,
+        const FVector& Fallback, FVector& OutDirection, uint32& OutId) const;
+
     void SetObservedBall34223(ASoccerBall* InBall);
     void ObserveWindow34223(USkeletalMeshComponent* InMesh, UAnimSequenceBase* Animation,
         UAnimNotifyState_SoccerLocomotionContact* Notify, ESoccerLocomotionContactFoot Foot, bool bBegin);
@@ -130,6 +146,24 @@ private:
     bool ResolveTimingClips342241(const SoccerLocomotionTiming342241::FClock& Clock,
         TArray<SoccerLocomotionTiming342241::FWeightedClip>& Out) const;
     FSweepHistory34224 SweepHistory34224[2];
+    // Independent continuous history, including frames outside Notify windows.
+    FSweepHistory34224 ContinuousHistory3434[2];
+    uint64 LastPostFrame3434 = 0;
+    bool PostPhase3434[2] = {false, false};
+    struct FSteering3434
+    {
+        TWeakObjectPtr<ASoccerBall> Ball;
+        FVector Direction = FVector::ZeroVector;
+        FVector Origin = FVector::ZeroVector;
+        FVector Velocity = FVector::ZeroVector;
+        FVector BallPosition = FVector::ZeroVector;
+        FVector BallVelocity = FVector::ZeroVector;
+        float Time = -1.f, ContactTime = -1.f, Yaw = 0.f, MaxSpeed = 0.f;
+        int32 Revision = 0;
+        uint32 Id = 0;
+        bool bValid = false;
+    };
+    FSteering3434 Steering3434;
     FForecast34224 Forecast34224;
     TArray<SoccerLocomotionGeometry34224::FClip> Clips34224;
     TWeakObjectPtr<UAnimSequenceBase> RecentSource34224;
