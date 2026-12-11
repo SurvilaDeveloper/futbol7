@@ -7,8 +7,10 @@
 #include "SoccerKickDiag1.h"
 #include "SoccerTeamTypes.h"
 #include "SoccerAutoPassPreparation34310532.h"
+#include "SoccerAutoPassDestination34310535.h"
 #include "SoccerAICharacter.generated.h"
 
+class ASoccerMatchManager;
 class UAnimMontage;
 class UAnimInstance;
 class UAnimSequence;
@@ -310,7 +312,12 @@ public:
 
 	void ClearAIAutoPassState();
 
-	bool TryCollectAIAutoPassIfClose(float CollectDistance);
+	bool TryCollectAIAutoPassIfClose(float CollectDistance, ASoccerMatchManager* DestinationManager = nullptr);
+
+    bool HasAISharedDestination34310535() const { return bAISharedDestination34310535; }
+    bool UpdateAISharedDestination34310535(ASoccerMatchManager* DestinationManager);
+    bool NeedsAISharedDestinationContact34310535() const
+    { return bAISharedDestinationZone34310535 || AISharedDestination34310535.bNeedsCorrection; }
 
 	float GetTimeSinceAIPossessionStarted() const;
 
@@ -636,6 +643,32 @@ private:
 		ASoccerBall* AIAutoPassBall = nullptr;
 
 	bool bAIAutoPassActive = false;
+
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Shared Destination 34310535")
+        bool bUseAISharedDestination34310535 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Shared Destination 34310535")
+        bool bLogAISharedDestination34310535 = true;
+    // Same default arrival/collection policy as the human. The AI still
+    // supplies its own kick strength and travel-time range.
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Shared Destination 34310535")
+        float AISharedDestinationArrival34310535 = 120.f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Shared Destination 34310535")
+        float AISharedDestinationStopSpeed34310535 = 120.f;
+    SoccerAutoPassDestination34310535::FState AISharedDestination34310535;
+    bool bAISharedDestination34310535 = false;
+    bool bAISharedDestinationZone34310535 = false;
+    uint32 AISharedDestinationId34310535 = 0;
+    uint32 AISharedDestinationSerial34310535 = 0;
+    float AISharedDestinationLastKick34310535 = -1000.f;
+    float AISharedDestinationWaitLog34310535 = -1000.f;
+    float AISharedDestinationInput34310535 = 0.f;
+    float AISharedDestinationMin34310535 = 0.f;
+    float AISharedDestinationMax34310535 = 0.f;
+    void ResetAISharedDestination34310535(const TCHAR* Reason);
+    void StartAISharedDestination34310535(ASoccerBall* Ball, const FVector& Target,
+        float Speed, float MinTime, float MaxTime);
+    bool HasAISharedDestinationFoot34310535(const ASoccerBall* Ball, float& Left, float& Right) const;
+
 
 	FVector AIAutoPassTargetLocation = FVector::ZeroVector;
 

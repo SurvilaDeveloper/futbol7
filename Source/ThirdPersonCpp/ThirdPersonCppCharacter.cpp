@@ -2605,7 +2605,7 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 		}
 
 		const bool bNeedFollowContact34393 = IsAutoPassTouchCooldownReady3433() &&
-			(!bUseAutoPassDestination34393 || bAutoPassRedirectFinished || bDestinationNeedsCorrection34393);
+			(!bUseAutoPassDestination34393 || bAutoPassRedirectFinished || Destination34310535.bNeedsCorrection);
 		if (ApplyChainedAutoPassApproach3439(AutoPassMoveDirection, false, bNeedFollowContact34393))
 			return;
 
@@ -5462,7 +5462,7 @@ void AThirdPersonCppCharacter::ClearAutoPassFollowState()
 		UE_LOG(LogTemp, Display, TEXT("[HumanChain3439] CLEAR id=%u t=%.3f"), ChainedAutoPassSequence3439, GetWorld()->GetTimeSeconds());
 	if (bUseAutoPassDestination34393 && bIsAutoPassFollowActive && bLogChainedAutoPass3439 && IsValid(ControlledBall))
 		UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] CLEAR id=%u d=%.0f n=%d"), ChainedAutoPassSequence3439,
-			FVector::Dist2D(ControlledBall->GetActorLocation(), AutoPassTargetLocation), DestinationCorrectionCount34393);
+			FVector::Dist2D(ControlledBall->GetActorLocation(), AutoPassTargetLocation), Destination34310535.CorrectionCount);
 	ResetAutoPassDestination34393();
 	ResetChainedAutoPass3439();
 	bIsAutoPassFollowActive = false;
@@ -5481,9 +5481,9 @@ void AThirdPersonCppCharacter::StartAutoPassFollow(const FVector& TargetLocation
 		bIsAutoPassFollowActive && DestinationBall34393.Get() == ControlledBall &&
 		FVector::Dist2D(TargetLocation, AutoPassTargetLocation) <= 1.f;
 	if (!bSameRecovery34393) ResetAutoPassDestination34393();
-	NextDestinationForecast34393 = -1.f;
-	DestinationContactWait34393 = -1.f;
-	bDestinationNeedsCorrection34393 = false;
+	Destination34310535.NextForecast = -1.f;
+	Destination34310535.ContactWait = -1.f;
+	Destination34310535.bNeedsCorrection = false;
 	CancelReceptionCarryForAction34392(TEXT("NEW_FOLLOW"));
 	ResetAutoPassRecovery34392(TEXT("KICK_OK"));
 	ResetChainedAutoPass3439();
@@ -5510,8 +5510,8 @@ void AThirdPersonCppCharacter::StartAutoPassFollow(const FVector& TargetLocation
 		const float Remaining34393 = FVector::Dist2D(ControlledBall->GetActorLocation(), AutoPassTargetLocation);
 		if (!bSameRecovery34393)
 		{
-			DestinationBestDistance34393 = Remaining34393;
-			DestinationProgressTime34393 = GetWorld()->GetTimeSeconds();
+			Destination34310535.BestDistance = Remaining34393;
+			Destination34310535.ProgressTime = GetWorld()->GetTimeSeconds();
 		}
 		if (bLogChainedAutoPass3439)
 		{
@@ -5577,82 +5577,18 @@ bool AThirdPersonCppCharacter::HasAutoPassBallReachedTarget(
 	return SegmentDistanceToTarget <= AutoPassTargetArrivalRadius;
 }
 
-namespace
-{
-	// A ground/playable sample near the mark is useful only if the player
-	// can plausibly get there, or the ball will remain there at rest.
-	// This is a conservative speed-cap reach estimate, not an impact grant.
-	struct FDestinationPreview34393
-	{
-		float Best = TNumericLimits<float>::Max();
-		float End = TNumericLimits<float>::Max();
-		bool bArrival = false;
-		bool bComplete = false;
-	};
-
-	FDestinationPreview34393 EvaluateDestination34393(const TArray<FSoccerBallTrajectorySample>& Samples,
-		const FVector& Target, const FVector& Player, float Cap, float Reach, float Arrival,
-		float GroundZ, float MinHeight, float MaxHeight, float StopSpeed)
-	{
-		FDestinationPreview34393 Result;
-		for (const FSoccerBallTrajectorySample& Sample : Samples)
-		{
-			if (Sample.Location.ContainsNaN() || Sample.Velocity.ContainsNaN() || !FMath::IsFinite(Sample.TimeFromNow)) break;
-			const float Distance = FVector::Dist2D(Sample.Location, Target);
-			Result.End = Distance;
-			const float Height = Sample.Location.Z - GroundZ;
-			const bool bPlayable = Height >= MinHeight && Height <= MaxHeight;
-			const bool bStopped = Sample.bBallStopped || (Sample.bNearGround &&
-				Sample.Velocity.Size2D() <= StopSpeed && FMath::Abs(Sample.Velocity.Z) <= 60.f);
-			const bool bReachable = FVector::Dist2D(Player, Sample.Location) <= Reach + Cap * FMath::Max(0.f, Sample.TimeFromNow);
-			if (bPlayable && (bReachable || bStopped))
-			{
-				Result.Best = FMath::Min(Result.Best, Distance);
-				if (Distance <= Arrival) Result.bArrival = true;
-			}
-			if (Sample.bBallStopped || Sample.bTrajectoryTerminated)
-			{
-				Result.bComplete = true;
-				break;
-			}
-		}
-		return Result;
-	}
-
-	bool DestinationNeedsCorrection34393(bool bValid, const FDestinationPreview34393& Preview,
-		bool bSlowGround, bool bToward, float Distance)
-	{
-		if (!bValid) return bSlowGround;
-		if (Preview.bArrival) return false;
-		const bool bStillAdvancing = !Preview.bComplete && bToward && Preview.End < Distance - 50.f;
-		return !bStillAdvancing || bSlowGround;
-	}
-
-	// A rolling correction tries the entire remaining distance, never a fixed
-	// dribble increment. The normal target kick remains a second candidate.
-	float DestinationRollingInput34393(float Distance, float Damping, float Scale, float StopSpeed, float Cap)
-	{
-		if (!FMath::IsFinite(Distance) || !FMath::IsFinite(Damping) || !FMath::IsFinite(Scale) ||
-			!FMath::IsFinite(Cap) || Distance <= 0.f || Damping <= 0.f || Scale <= .01f || Cap <= 0.f) return 0.f;
-		return FMath::Clamp((Distance * Damping + FMath::Max(0.f, StopSpeed)) / Scale, 0.f, Cap);
-	}
-}
 
 void AThirdPersonCppCharacter::ResetAutoPassDestination34393()
 {
 	DestinationBall34393.Reset();
-	NextDestinationForecast34393 = NextDestinationCorrection34393 = -1.f;
-	DestinationRevision34393 = -1;
-	bDestinationNeedsCorrection34393 = false;
-	DestinationBestDistance34393 = DestinationProgressTime34393 = DestinationContactWait34393 = -1.f;
-	DestinationCorrectionCount34393 = 0;
+	Destination34310535.Reset();
 }
 
 bool AThirdPersonCppCharacter::UpdateAutoPassDestination34393()
 {
 	if (!GetWorld() || !IsValid(ControlledBall) || !IsHumanBallActionAllowedNow() ||
 		IsTackleActive() || IsTackleFallReactionActive() ||
-		(DestinationProgressTime34393 >= 0.f && DestinationBall34393.Get() != ControlledBall) ||
+		(Destination34310535.ProgressTime >= 0.f && DestinationBall34393.Get() != ControlledBall) ||
 		(IsValid(MatchManager) && (MatchManager->GetSoccerBall() != ControlledBall ||
 		 (IsValid(MatchManager->GetPossessingCharacter()) && MatchManager->GetPossessingCharacter() != this))))
 	{
@@ -5661,81 +5597,43 @@ bool AThirdPersonCppCharacter::UpdateAutoPassDestination34393()
 		return false;
 	}
 	const float Now = GetWorld()->GetTimeSeconds();
-	const FVector BallLocation = ControlledBall->GetActorLocation();
-	const float Distance = FVector::Dist2D(BallLocation, AutoPassTargetLocation);
-	const float Arrival = FMath::Max(10.f, AutoPassTargetArrivalRadius);
-	const FVector BallVelocity = ControlledBall->GetBallPhysicsVelocity();
-	const float Speed = BallVelocity.Size2D();
-	if (DestinationProgressTime34393 < 0.f)
+	const UCharacterMovementComponent* Movement = GetCharacterMovement();
+	const UCapsuleComponent* Capsule = GetCapsuleComponent();
+	SoccerAutoPassDestination34310535::FInput In;
+	In.Target = AutoPassTargetLocation;
+	In.Player = GetActorLocation();
+	In.Cap = Movement ? FMath::Max(1.f, Movement->GetMaxSpeed()) : 1.f;
+	In.Reach = GetHumanFootImpactMaxDistance3432();
+	In.Arrival = FMath::Max(10.f, AutoPassTargetArrivalRadius);
+	In.GroundZ = Capsule ? GetActorLocation().Z - Capsule->GetScaledCapsuleHalfHeight() : GetActorLocation().Z;
+	In.MinHeight = HumanFootContactMinimumHeight;
+	In.MaxHeight = HumanFootContactMaximumHeight;
+	In.StopSpeed = AutoPassLooseBallCollectSpeed;
+	In.bCanPredict = Movement && Capsule;
+	if (Destination34310535.ProgressTime < 0.f) DestinationBall34393 = ControlledBall;
+	const auto Result = Destination34310535.Update(*ControlledBall, In, Now, bAutoPassRedirectFinished);
+	LastAutoPassBallLocation = ControlledBall->GetActorLocation();
+	if (bLogChainedAutoPass3439)
 	{
-		DestinationBall34393 = ControlledBall;
-		DestinationProgressTime34393 = Now;
-		DestinationBestDistance34393 = Distance;
-	}
-	if (Distance <= DestinationBestDistance34393 - 50.f)
-	{
-		DestinationBestDistance34393 = Distance;
-		DestinationProgressTime34393 = Now;
-	}
-	// A swept crossing at high speed is not a successful collection. Reopen
-	// the intention if the ball leaves the destination zone again.
-	const bool bWasFinished = bAutoPassRedirectFinished;
-	bAutoPassRedirectFinished = Distance <= Arrival;
-	LastAutoPassBallLocation = BallLocation;
-	if (bAutoPassRedirectFinished)
-	{
-		bDestinationNeedsCorrection34393 = false;
-		DestinationContactWait34393 = -1.f;
-		DestinationProgressTime34393 = Now;
-		NextDestinationForecast34393 = -1.f;
-		if (!bWasFinished && bLogChainedAutoPass3439)
-			UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] ZONE id=%u d=%.0f b=%.0f"), ChainedAutoPassSequence3439, Distance, Speed);
-		return true;
-	}
-	if (bWasFinished)
-	{
-		DestinationBestDistance34393 = Distance;
-		DestinationProgressTime34393 = Now;
-		if (bLogChainedAutoPass3439)
-			UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] EXIT_ZONE id=%u d=%.0f"), ChainedAutoPassSequence3439, Distance);
-	}
-
-	const int32 Revision = ControlledBall->GetTrajectoryRevision();
-	const bool bNearCorrection34393 = FVector::Dist2D(GetActorLocation(), BallLocation) <= 350.f;
-	if (NextDestinationForecast34393 < 0.f || bWasFinished ||
-		(bNearCorrection34393 && (Now >= NextDestinationForecast34393 || Revision != DestinationRevision34393)))
-	{
-		NextDestinationForecast34393 = Now + (bNearCorrection34393 ? .18f : .08f);
-		DestinationRevision34393 = Revision;
-		TArray<FSoccerBallTrajectorySample> Samples;
-		const UCharacterMovementComponent* Movement = GetCharacterMovement();
-		const UCapsuleComponent* Capsule = GetCapsuleComponent();
-		const bool bValid = Movement && Capsule && ControlledBall->BuildPredictedTrajectory(4.f, .08f, Samples) && Samples.Num() > 1;
-		FDestinationPreview34393 Preview;
-		if (bValid)
-			Preview = EvaluateDestination34393(Samples, AutoPassTargetLocation, GetActorLocation(),
-				FMath::Max(1.f, Movement->GetMaxSpeed()), GetHumanFootImpactMaxDistance3432(), Arrival,
-				GetActorLocation().Z - Capsule->GetScaledCapsuleHalfHeight(), HumanFootContactMinimumHeight,
-				HumanFootContactMaximumHeight, AutoPassLooseBallCollectSpeed);
-		// Unknown moving trajectories are not a reason to hit again. A slow
-		// grounded ball far from the mark is sufficient evidence of a short kick.
-		const bool bSlowGround = ControlledBall->IsNearGroundForPrediction() && Speed <= AutoPassLooseBallCollectSpeed;
-		const bool bToward = FVector::DotProduct(BallVelocity, (AutoPassTargetLocation - BallLocation).GetSafeNormal2D()) > 0.f;
-		bDestinationNeedsCorrection34393 = DestinationNeedsCorrection34393(bValid, Preview, bSlowGround, bToward, Distance);
-		if (!bDestinationNeedsCorrection34393) DestinationContactWait34393 = -1.f;
-		if (bLogChainedAutoPass3439)
+		if (Result.bEntered)
 		{
+			UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] ZONE id=%u d=%.0f b=%.0f"), ChainedAutoPassSequence3439, Result.Distance, Result.Speed);
+		}
+		if (Result.bExited)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] EXIT_ZONE id=%u d=%.0f"), ChainedAutoPassSequence3439, Result.Distance);
+		}
+		if (Result.bForecast)
+		{
+			const auto& Preview = Result.Preview;
 			UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] FORE id=%u d=%.0f best=%.0f end=%.0f"), ChainedAutoPassSequence3439,
-				Distance, Preview.Best < TNumericLimits<float>::Max() ? Preview.Best : -1.f,
+				Result.Distance, Preview.Best < TNumericLimits<float>::Max() ? Preview.Best : -1.f,
 				Preview.End < TNumericLimits<float>::Max() ? Preview.End : -1.f);
 			UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] DEC id=%u ok=%d need=%d valid=%d stop=%d"), ChainedAutoPassSequence3439,
-				Preview.bArrival?1:0, bDestinationNeedsCorrection34393?1:0, bValid?1:0, Preview.bComplete?1:0);
+				Preview.bArrival?1:0, Destination34310535.bNeedsCorrection?1:0, Result.bValid?1:0, Preview.bComplete?1:0);
 		}
 	}
-	// Real lack of progress, not a fixed total lifetime. Keep going while
-	// meaningful progress is made; do not loop forever at an obstruction.
-	if (Now - DestinationProgressTime34393 >= 4.f && Speed < 220.f &&
-		FVector::Dist2D(GetActorLocation(), BallLocation) <= 350.f && !IsAerialActionQueuedOrPlaying())
+	if (Result.bStall && !IsAerialActionQueuedOrPlaying())
 	{
 		EndAutoPassRecovery34392(TEXT("DEST_STALL"), true);
 		return false;
@@ -5745,73 +5643,63 @@ bool AThirdPersonCppCharacter::UpdateAutoPassDestination34393()
 
 bool AThirdPersonCppCharacter::TryCorrectAutoPassDestination34393(float DistanceToBall)
 {
-	if (!bDestinationNeedsCorrection34393 || !GetWorld() || !IsValid(ControlledBall) ||
+	if (!Destination34310535.bNeedsCorrection || !GetWorld() || !IsValid(ControlledBall) ||
 		!IsAutoPassTouchCooldownReady3433() || !CanCorrectAutoPassDestination34393())
 	{
-		DestinationContactWait34393 = -1.f;
+		Destination34310535.ContactWait = -1.f;
 		return false;
 	}
 	const float Now = GetWorld()->GetTimeSeconds();
 	const float Remaining = FVector::Dist2D(ControlledBall->GetActorLocation(), AutoPassTargetLocation);
 	const float Arrival = FMath::Max(10.f, AutoPassTargetArrivalRadius);
-	if (Remaining <= Arrival || DistanceToBall > AutoPassRedirectDistance) { DestinationContactWait34393 = -1.f; return false; }
+	if (Remaining <= Arrival || DistanceToBall > AutoPassRedirectDistance) { Destination34310535.ContactWait = -1.f; return false; }
 	const bool bContact = IsBallWithinHumanFootPhysicalContact(ControlledBall) &&
 		CheckHumanFootGeometry3433(TEXT("AUTO_REDIRECT"), bRequireAutoPassRedirectGeometry3433);
 	if (!bContact)
 	{
 		if (GetVelocity().Size2D() < 220.f && ControlledBall->GetBallPhysicsVelocity().Size2D() < 220.f)
 		{
-			if (DestinationContactWait34393 < 0.f) DestinationContactWait34393 = Now;
-			if (Now - DestinationContactWait34393 >= .30f)
+			if (Destination34310535.ContactWait < 0.f) Destination34310535.ContactWait = Now;
+			if (Now - Destination34310535.ContactWait >= .30f)
 			{
-				DestinationContactWait34393 = -1.f;
+				Destination34310535.ContactWait = -1.f;
 				BeginAutoPassRecovery34392(AutoPassTargetLocation, TEXT("DEST_GEOM"));
 			}
 		}
-		else DestinationContactWait34393 = -1.f;
+		else Destination34310535.ContactWait = -1.f;
 		return false;
 	}
-	DestinationContactWait34393 = -1.f;
-	if (Now < NextDestinationCorrection34393) return false;
-	NextDestinationCorrection34393 = Now + .18f;
+	Destination34310535.ContactWait = -1.f;
+	if (Now < Destination34310535.NextCorrection) return false;
+	Destination34310535.NextCorrection = Now + .18f;
 	const FVector BallLocation = ControlledBall->GetActorLocation();
 	const FVector Intended = AutoPassTargetLocation;
 	const FVector Direction = (Intended - BallLocation).GetSafeNormal2D();
 	const UCharacterMovementComponent* Movement = GetCharacterMovement();
 	const UCapsuleComponent* Capsule = GetCapsuleComponent();
 	if (Direction.IsNearlyZero() || !Movement || !Capsule) return false;
-	const float Cap = FMath::Max(1.f, Movement->GetMaxSpeed());
-	const float Reach = GetHumanFootImpactMaxDistance3432();
-	const float GroundZ = GetActorLocation().Z - Capsule->GetScaledCapsuleHalfHeight();
-	const float RawTargetInput = FMath::Max(100.f, TargetKickHorizontalSpeed);
-	// Compare actual ball-model previews of the two intended kicks. Choose
-	// the best approach to the mark, not the largest initial velocity.
-	TArray<FSoccerBallTrajectorySample> Samples;
-	const auto Evaluate = [&](const TArray<FSoccerBallTrajectorySample>& Path)
-	{
-		return EvaluateDestination34393(Path, Intended, GetActorLocation(), Cap, Reach, Arrival,
-			GroundZ, HumanFootContactMinimumHeight, HumanFootContactMaximumHeight, AutoPassLooseBallCollectSpeed);
-	};
-	FDestinationPreview34393 TargetPreview, RollingPreview;
-	if (ControlledBall->BuildPredictedTargetKickTrajectory(Intended, RawTargetInput, TargetKickMinTravelTime,
-		TargetKickMaxTravelTime, false, 4.f, .08f, Samples)) TargetPreview = Evaluate(Samples);
-	float Scale = 0.f, Damping = 0.f;
-	float RollingInput = 0.f;
-	if (ControlledBall->GetRollingDribbleModel34391(Scale, Damping))
-	{
-		RollingInput = DestinationRollingInput34393(Remaining, Damping, Scale, ControlledBall->GetRollingStopSpeed34393(), RawTargetInput);
-		if (RollingInput > 0.f && ControlledBall->BuildPredictedRollingAutoPass34393(Direction, RollingInput, 4.f, .08f, Samples))
-			RollingPreview = Evaluate(Samples);
-	}
-	const bool bRolling = RollingPreview.Best < TNumericLimits<float>::Max() &&
-		((RollingPreview.bArrival && !TargetPreview.bArrival) ||
-		 (RollingPreview.bArrival == TargetPreview.bArrival && RollingPreview.Best + 10.f < TargetPreview.Best));
-	const FDestinationPreview34393& Chosen = bRolling ? RollingPreview : TargetPreview;
+	SoccerAutoPassDestination34310535::FInput In;
+	In.Target = Intended;
+	In.Player = GetActorLocation();
+	In.Cap = FMath::Max(1.f, Movement->GetMaxSpeed());
+	In.Reach = GetHumanFootImpactMaxDistance3432();
+	In.Arrival = Arrival;
+	In.GroundZ = GetActorLocation().Z - Capsule->GetScaledCapsuleHalfHeight();
+	In.MinHeight = HumanFootContactMinimumHeight;
+	In.MaxHeight = HumanFootContactMaximumHeight;
+	In.StopSpeed = AutoPassLooseBallCollectSpeed;
+	In.RawTargetInput = FMath::Max(100.f, TargetKickHorizontalSpeed);
+	In.MinTravelTime = TargetKickMinTravelTime;
+	In.MaxTravelTime = TargetKickMaxTravelTime;
+	const auto Choice = SoccerAutoPassDestination34310535::Choose(*ControlledBall, In);
+	const auto& RollingPreview = Choice.RollingPreview;
+	const auto& TargetPreview = Choice.TargetPreview;
+	const bool bRolling = Choice.bRolling;
 	if (bLogChainedAutoPass3439)
 		UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] CAND id=%u d=%.0f roll=%.0f kick=%.0f"), ChainedAutoPassSequence3439,
 			Remaining, RollingPreview.Best < TNumericLimits<float>::Max() ? RollingPreview.Best : -1.f,
 			TargetPreview.Best < TNumericLimits<float>::Max() ? TargetPreview.Best : -1.f);
-	if (Chosen.Best >= Remaining - 10.f && !Chosen.bArrival)
+	if (!Choice.bProgress)
 	{
 		if (bLogChainedAutoPass3439) UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] WAIT id=%u why=NO_PROGRESS"), ChainedAutoPassSequence3439);
 		if (GetVelocity().Size2D() < 220.f && ControlledBall->GetBallPhysicsVelocity().Size2D() < 220.f)
@@ -5821,7 +5709,7 @@ bool AThirdPersonCppCharacter::TryCorrectAutoPassDestination34393(float Distance
 	// The intention stays fixed. Apply the existing profile error once to the
 	// actual kick, and let the next real trajectory determine if it succeeded.
 	const FVector Executed = GetProfileAdjustedAutoPassTarget(BallLocation, Intended);
-	const float Input = GetProfileAdjustedDribbleTouchSpeed(bRolling ? RollingInput : RawTargetInput, true);
+	const float Input = GetProfileAdjustedDribbleTouchSpeed(Choice.Input, true);
 	const FVector ActualDirection = (Executed - BallLocation).GetSafeNormal2D();
 	const bool bBlocked = Executed.ContainsNaN() || ActualDirection.IsNearlyZero() ||
 		FVector::Dist2D(Executed, BallLocation) < 10.f || Input <= 0.f || !FMath::IsFinite(Input) ||
@@ -5847,14 +5735,12 @@ bool AThirdPersonCppCharacter::TryCorrectAutoPassDestination34393(float Distance
 	}
 	LastAutoPassRedirectTime = Now;
 	LastKickTime = Now;
-	NextDestinationForecast34393 = -1.f;
-	bDestinationNeedsCorrection34393 = false;
-	++DestinationCorrectionCount34393;
+	Destination34310535.MarkCorrection();
 	if (bLogHumanFootGeometry3433)
 		UE_LOG(LogTemp, Display, TEXT("[HumanFoot3433] REDIRECT t=%.3f d=%.1f"), Now, DistanceToBall);
 	if (bLogChainedAutoPass3439)
 		UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] KICK id=%u n=%d roll=%d d=%.0f v=%.0f"), ChainedAutoPassSequence3439,
-			DestinationCorrectionCount34393, bRolling?1:0, Remaining, ControlledBall->GetBallPhysicsVelocity().Size2D());
+			Destination34310535.CorrectionCount, bRolling?1:0, Remaining, ControlledBall->GetBallPhysicsVelocity().Size2D());
 	if (bLogChainedAutoPass3439)
 		UE_LOG(LogTemp, Display, TEXT("[HumanDest34393] AIM id=%u err=%.0f input=%.0f"), ChainedAutoPassSequence3439,
 			FVector::Dist2D(Executed, Intended), Input);

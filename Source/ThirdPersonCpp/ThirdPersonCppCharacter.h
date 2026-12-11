@@ -6,6 +6,7 @@
 #include "SoccerCharacterBase.h"
 #include "SoccerTurnPlanner3422.h"
 #include "SoccerAutoPassPreparation34310532.h"
+#include "SoccerAutoPassDestination34310535.h"
 #include "ThirdPersonCppCharacter.generated.h"
 
 class ASoccerBall;
@@ -747,14 +748,7 @@ private:
 		bool bUseAutoPassDestination34393 = true;
 	// Forecast only; impact authorization stays in the live contact gates.
 	TWeakObjectPtr<ASoccerBall> DestinationBall34393;
-	float NextDestinationForecast34393 = -1.f;
-	int32 DestinationRevision34393 = -1;
-	bool bDestinationNeedsCorrection34393 = false;
-	float DestinationBestDistance34393 = -1.f;
-	float DestinationProgressTime34393 = -1.f;
-	float DestinationContactWait34393 = -1.f;
-	float NextDestinationCorrection34393 = -1.f;
-	int32 DestinationCorrectionCount34393 = 0;
+	SoccerAutoPassDestination34310535::FState Destination34310535;
 
 	FVector AutoPassTargetLocation = FVector::ZeroVector;
 

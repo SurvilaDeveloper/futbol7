@@ -16587,7 +16587,15 @@ bool ASoccerAIController::UpdateAIAutoPassFollow(
 		}
 	}
 
-	if (!IsAIAutoPassStillValid(SoccerCharacter, SoccerBall))
+    const bool bSharedDestination=SoccerCharacter->HasAISharedDestination34310535();
+    if (bSharedDestination && SoccerCharacter->IsAIDribbleTurnAutoPassActive())
+    {
+        // Do not collect/correct until the montage releases its ownership.
+        StopMovement();
+        return true;
+    }
+    if ((!bSharedDestination && !IsAIAutoPassStillValid(SoccerCharacter, SoccerBall)) ||
+        (bSharedDestination && !SoccerCharacter->UpdateAISharedDestination34310535(MatchManager)))
 	{
 		SoccerCharacter->ClearAIAutoPassState();
 		ClearPendingMainActionAfterPreparation();
@@ -16603,7 +16611,7 @@ bool ASoccerAIController::UpdateAIAutoPassFollow(
 		true
 	);
 
-	if (SoccerCharacter->TryCollectAIAutoPassIfClose(AIAutoPassCollectDistance))
+	if (SoccerCharacter->TryCollectAIAutoPassIfClose(AIAutoPassCollectDistance, MatchManager))
 	{
 		BeginOffensiveDecisionEpisode(SoccerCharacter, true);
 
@@ -16618,11 +16626,30 @@ bool ASoccerAIController::UpdateAIAutoPassFollow(
 		return false;
 	}
 
-	FVector MoveLocation =
-		BuildAIAutoPassFollowMoveLocation(
-			SoccerCharacter,
-			SoccerBall
-		);
+    if (!SoccerCharacter->IsAIAutoPassActive()) return false;
+    FVector MoveLocation;
+    if (bSharedDestination)
+    {
+        // Use the existing stable interception predictor far from the ball;
+        // close the actual gap when collecting or correcting. No target lead
+        // beyond the mark, and no old fixed path rejection for a correction.
+        MoveLocation=SoccerBall->GetActorLocation();
+        const bool bCloseContact=SoccerCharacter->NeedsAISharedDestinationContact34310535() &&
+            FVector::Dist2D(SoccerCharacter->GetActorLocation(),MoveLocation)<=350.f;
+        if (!bCloseContact)
+        {
+            FVector Predicted;
+            if (ResolvePredictiveBallChaseLocation(SoccerCharacter,SoccerBall,Predicted) && !Predicted.ContainsNaN())
+                MoveLocation=Predicted;
+        }
+        const auto* Field=IsValid(MatchManager)?MatchManager->GetSoccerField():nullptr;
+        if (IsValid(Field)) MoveLocation=Field->ClampWorldLocationInsidePitch(MoveLocation,0.f);
+        // Preserve the same goal-area restrictions on the near-contact path.
+        FVector LegalLocation34310535;
+        if (IsValid(MatchManager) && MatchManager->TryAdjustGoalAreaAttackerBallChaseLocation(
+            SoccerCharacter,MoveLocation,LegalLocation34310535)) MoveLocation=LegalLocation34310535;
+    }
+    else MoveLocation=BuildAIAutoPassFollowMoveLocation(SoccerCharacter,SoccerBall);
 
 	if (MoveLocation.IsNearlyZero())
 	{
@@ -16648,7 +16675,7 @@ bool ASoccerAIController::UpdateAIAutoPassFollow(
 		MoveToLocationWithAIMovement(
 			ESoccerAIOrder::AttackRunIntoSpace,
 			MoveLocation,
-			AIAutoPassFollowAcceptanceRadius,
+			bSharedDestination ? FMath::Min(10.f,AIAutoPassFollowAcceptanceRadius) : AIAutoPassFollowAcceptanceRadius,
 			false
 		);
 	}
