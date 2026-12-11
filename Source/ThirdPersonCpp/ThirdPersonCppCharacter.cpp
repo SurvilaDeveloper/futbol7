@@ -936,13 +936,13 @@ void AThirdPersonCppCharacter::Tick(float DeltaTime)
 	UpdateRondoReleasedKick10();
 	UpdateHumanJumpHeaderRequestLifecycle(DeltaTime);
 	UpdateAutoPassRecovery34392();
-	if (TurnPreparationStart343102>=0.f)
+	if (AutoPassPreparation34310532.IsActive())
 	{
 		const TCHAR* Failure=TEXT("STATE");
 		if (!CanPrepareTurn343102(&Failure))
 		{
 			if (bLogDynamicTurnPreparation343103)
-				UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] STATE id=%u why=%s"),TurnPreparationId343102,Failure);
+				UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] STATE id=%u why=%s"),AutoPassPreparation34310532.GetId(),Failure);
 			CancelTurnPreparation343102(TEXT("STATE"));
 		}
 	}
@@ -4792,41 +4792,32 @@ bool AThirdPersonCppCharacter::CanPrepareTurn343102(const TCHAR** OutFailure)
 
 void AThirdPersonCppCharacter::CancelTurnPreparation343102(const TCHAR* Reason)
 {
-    if (TurnPreparationStart343102>=0.f && bLogTurnPreparation343102)
-        UE_LOG(LogTemp,Display,TEXT("[HumanPrep343102] END id=%u why=%s"),TurnPreparationId343102,Reason);
-    TurnPreparationStart343102=TurnPreparationDue343102=-1.f;
-    TurnPreparationBall343102.Reset(); TurnPreparationMontage343102.Reset();
-    TurnPreparationTarget343102=TurnPreparationCommand343102=FVector::ZeroVector;
-    TurnPreparationFraction343102=1.f; TurnPreparationRevision343102=-1;
-    TurnPreparationSequence343102=0; TurnPreparationId343102=0;
-    TurnPreparationAnchor343103=FVector::ZeroVector;
-    TurnPreparationChanges343103=0; TurnPreparationLastChange343103=-1.f;
-    bTurnPreparationStrong343104=true;
+    if (AutoPassPreparation34310532.IsActive() && bLogTurnPreparation343102)
+        UE_LOG(LogTemp,Display,TEXT("[HumanPrep343102] END id=%u why=%s"),AutoPassPreparation34310532.GetId(),Reason);
+    AutoPassPreparation34310532.ClearReservation();
     // Do not reset Attempted here. The same order must never retry indefinitely.
 }
 
 bool AThirdPersonCppCharacter::UpdateTurnPreparation343102()
 {
-    if (TurnPreparationStart343102<0.f) return false;
+    if (!AutoPassPreparation34310532.IsActive()) return false;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     namespace Prep=SoccerTurnApproachPlanner343101;
-    if (!CanPrepareTurn343102() || TurnPreparationBall343102.Get()!=ControlledBall ||
-        TurnPreparationRevision343102!=ControlledBall->GetTrajectoryRevision() ||
-        TurnPreparationSequence343102!=ChainedAutoPassSequence3439 ||
-        FVector::DistSquared2D(TurnPreparationTarget343102,PendingKickTarget)>1.f)
+    namespace Shared=SoccerAutoPassPreparation34310532;
+    if (!CanPrepareTurn343102() || !AutoPassPreparation34310532.MatchesContext(ControlledBall,
+        ControlledBall->GetTrajectoryRevision(),ChainedAutoPassSequence3439,PendingKickTarget))
     { CancelTurnPreparation343102(TEXT("CONTEXT")); return false; }
     const float Now=GetWorld()->GetTimeSeconds(), Frame=GetWorld()->GetDeltaSeconds();
-    if (!FMath::IsFinite(Frame) || Frame<=0.f || Frame>.08f || Now<TurnPreparationStart343102 ||
-        Now-TurnPreparationStart343102>.23f)
+    if (!AutoPassPreparation34310532.IsTimeValid(Now,Frame))
     { CancelTurnPreparation343102(TEXT("TIME")); return false; }
     const FVector Direction=(PendingKickTarget-ControlledBall->GetActorLocation()).GetSafeNormal2D();
     float Angle=0.f;
-    const bool bStrong=bTurnPreparationStrong343104;
+    const bool bStrong=AutoPassPreparation34310532.IsStrong();
     const float LiveSpeed=GetVelocity().Size2D();
     if (bStrong?LiveSpeed<StrongRunDribbleTurnMinPlayerSpeed:!IsNormalTurnSpeed343104(LiveSpeed))
     { CancelTurnPreparation343102(TEXT("SPEED_FAMILY")); return false; }
     UAnimMontage* Montage=bStrong?SelectStrongRunDribbleTurnMontageForDirection(Direction,Angle):SelectNormalRunDribbleTurnMontageForDirection(Direction,Angle);
-    if (!IsValid(Montage) || Montage!=TurnPreparationMontage343102.Get())
+    if (!IsValid(Montage) || !AutoPassPreparation34310532.MatchesMontage(Montage))
     { CancelTurnPreparation343102(TEXT("FAMILY")); return false; }
     bool bMarker=false; float Marker=-1.f;
     const float Hit=ResolveHumanTurnImpactDelay34(Montage,bStrong,bMarker,Marker);
@@ -4835,113 +4826,93 @@ bool AThirdPersonCppCharacter::UpdateTurnPreparation343102()
     if (!bMarker || !BuildTurnApproachInput343102(Montage,Marker,Hit,Direction,In,&Failure,bStrong))
     {
         if (bLogDynamicTurnPreparation343103)
-            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] SNAP id=%u why=%s"),TurnPreparationId343102,Failure);
+            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] SNAP id=%u why=%s"),AutoPassPreparation34310532.GetId(),Failure);
         CancelTurnPreparation343102(TEXT("GEOMETRY")); return false;
     }
     const FVector LiveOffset=ControlledBall->GetActorLocation()-GetActorLocation();
-    if (FVector::DotProduct(LiveOffset,GetVelocity().GetSafeNormal2D())<0.f ||
-        LiveOffset.Size2D()<FMath::Max(12.f,In.Move.CapsuleRadius*.45f))
+    if (!Shared::IsBodyClear(LiveOffset,GetVelocity(),In.Move.CapsuleRadius))
     { CancelTurnPreparation343102(TEXT("BODY")); return false; }
-    const float Remaining=FMath::Max(0.f,TurnPreparationDue343102-Now);
-    // Quantize to the next attainable Tick, allowing a small frame rounding
-    // error, never extending the original reservation after it was created.
-    const bool bDue=Remaining<=.5f*Frame;
-    const float Wait=bDue?0.f:FMath::Min(.20f,Frame*FMath::Max(1,FMath::CeilToInt(Remaining/Frame-.5f)));
+    const Shared::FTiming PrepTiming34310532=AutoPassPreparation34310532.Timing(Now,Frame);
+    const float Remaining=PrepTiming34310532.Remaining;
+    const bool bDue=PrepTiming34310532.bDue;
+    const float Wait=PrepTiming34310532.Wait;
     TArray<FSoccerBallTrajectorySample> Samples;
     if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,Wait+Hit+In.Turn.Frame,Samples))
     { CancelTurnPreparation343102(TEXT("PATH")); return false; }
-    const Prep::FResult R=Prep::Search(In,Samples,&TurnPreparationCommand343102,TurnPreparationFraction343102,Wait);
-    const bool bReady=R.Immediate.bValid && R.Immediate.WorstFoot<=FMath::Max(0.f,In.Turn.ContactDistance-2.f);
-    if (bDue || (bUseDynamicTurnPreparation343103 && bReady))
+    const Shared::FStep PrepStep34310532=AutoPassPreparation34310532.Evaluate(In,Samples,Now,
+        PrepTiming34310532,bUseDynamicTurnPreparation343103);
+    const Prep::FResult& R=PrepStep34310532.Search;
+    if (PrepStep34310532.Decision==Shared::EDecision::Commit || bDue)
     {
         // Exact same montage family and fresh foot/height/reach/direction
         // prediction. No remembered velocity is ever substituted for live speed.
-        if (!bReady)
+        if (PrepStep34310532.Decision!=Shared::EDecision::Commit)
         {
             if (bLogDynamicTurnPreparation343103)
-                UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] FINAL id=%u miss=%.1f"),TurnPreparationId343102,R.BestMiss);
+                UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] FINAL id=%u miss=%.1f"),AutoPassPreparation34310532.GetId(),R.BestMiss);
             CancelTurnPreparation343102(TEXT("FINAL_GEOMETRY")); return false;
         }
         if (bLogDynamicTurnPreparation343103)
             UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] READY id=%u early=%d changes=%d left=%.0f"),
-                TurnPreparationId343102,bDue?0:1,TurnPreparationChanges343103,Remaining*1000.f);
+                AutoPassPreparation34310532.GetId(),bDue?0:1,AutoPassPreparation34310532.GetChanges(),Remaining*1000.f);
         const float Speed=GetVelocity().Size2D(), Rate=R.Immediate.Rate;
-        const uint32 PlanId=TurnPreparationId343102;
+        const uint32 PlanId=AutoPassPreparation34310532.GetId();
         if (bLogTurnPreparation343102)
         {
             UE_LOG(LogTemp,Display,TEXT("[HumanPrep343102] COMMIT id=%u turn=%u p=%.0f rate=%.2f"),
                 PlanId,HumanTurnId34+1,Speed,Rate);
             UE_LOG(LogTemp,Display,TEXT("[HumanPrep343102] ACTUAL id=%u ms=%.0f foot=%.1f side=%d"),
-                PlanId,(Now-TurnPreparationStart343102)*1000.f,R.Immediate.WorstFoot,R.Immediate.Side);
+                PlanId,(Now-AutoPassPreparation34310532.GetStart())*1000.f,R.Immediate.WorstFoot,R.Immediate.Side);
         }
         CommitPreparedTurn343104(bStrong,Direction,Montage,Rate);
         return true;
     }
-    Prep::FCandidate Chosen=R.Prepared;
-    const bool bCurrentValid=Chosen.bValid && Chosen.WorstFoot<=In.Turn.ContactDistance &&
-        FVector::DotProduct(TurnPreparationCommand343102,GetVelocity().GetSafeNormal2D())>=.75f;
-    // Search the remaining reservation only. The original due time is immutable.
-    // At most two command switches, separated by 40 ms; keep the existing
-    // command if it has >=5 cm of contact margin, or improvement is <3 cm.
-    if (bUseDynamicTurnPreparation343103 && (!bCurrentValid || Chosen.WorstFoot>In.Turn.ContactDistance-5.f) &&
-        TurnPreparationChanges343103<2 &&
-        (TurnPreparationLastChange343103<0.f || Now-TurnPreparationLastChange343103>=.04f))
+    const Prep::FCandidate& Chosen=PrepStep34310532.Chosen;
+    if (PrepStep34310532.bSearchedAlternative)
     {
-        const Prep::FReplan343103 Alt=Prep::SearchRemaining343103(In,Samples,TurnPreparationAnchor343103,
-            TurnPreparationCommand343102,TurnPreparationFraction343102,Wait);
+        const Prep::FReplan343103& Alt=PrepStep34310532.Alternative;
         if (bLogDynamicTurnPreparation343103)
             UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] SEARCH id=%u n=%d ok=%d old=%.1f new=%.1f"),
-                TurnPreparationId343102,Alt.Commands,Alt.Viable,bCurrentValid?Chosen.WorstFoot:-1.f,Alt.Best.WorstFoot);
-        if (bLogDynamicTurnPreparation343103 && !Alt.Best.bValid && !bCurrentValid)
+                AutoPassPreparation34310532.GetId(),Alt.Commands,Alt.Viable,PrepStep34310532.OldFoot,Alt.Best.WorstFoot);
+        if (bLogDynamicTurnPreparation343103 && !Alt.Best.bValid && !PrepStep34310532.bCurrentValid)
         {
             using E=Prep::EReject;
-            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] ALT id=%u path=%d body=%d speed=%d"),TurnPreparationId343102,
+            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] ALT id=%u path=%d body=%d speed=%d"),AutoPassPreparation34310532.GetId(),
                 Alt.Rejected[int32(E::Path)],Alt.Rejected[int32(E::Body)],Alt.Rejected[int32(E::Speed)]);
-            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] ALT id=%u reach=%d dir=%d foot=%d"),TurnPreparationId343102,
+            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] ALT id=%u reach=%d dir=%d foot=%d"),AutoPassPreparation34310532.GetId(),
                 Alt.Rejected[int32(E::Reach)],Alt.Rejected[int32(E::Direction)],Alt.Rejected[int32(E::Foot)]);
-            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] ALT id=%u family=%d start=%d h=%d t=%d"),TurnPreparationId343102,
+            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] ALT id=%u family=%d start=%d h=%d t=%d"),AutoPassPreparation34310532.GetId(),
                 Alt.Rejected[int32(E::Family)],Alt.Rejected[int32(E::Start)],Alt.Rejected[int32(E::Height)],Alt.Rejected[int32(E::Time)]);
         }
-        if (Alt.Best.bValid && (!bCurrentValid || Alt.Best.WorstFoot+3.f<=Chosen.WorstFoot))
+        if (PrepStep34310532.bSwitched)
         {
-            Chosen=Alt.Best;
-            TurnPreparationCommand343102=Chosen.Command;
-            TurnPreparationFraction343102=Chosen.Fraction;
-            ++TurnPreparationChanges343103; TurnPreparationLastChange343103=Now;
             if (bLogDynamicTurnPreparation343103)
                 UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] SWITCH id=%u n=%d yaw=%.0f frac=%.2f"),
-                    TurnPreparationId343102,TurnPreparationChanges343103,Chosen.Offset,Chosen.Fraction);
+                    AutoPassPreparation34310532.GetId(),AutoPassPreparation34310532.GetChanges(),Chosen.Offset,Chosen.Fraction);
         }
     }
-    if (!Chosen.bValid || Chosen.WorstFoot>In.Turn.ContactDistance)
+    if (PrepStep34310532.Decision==Shared::EDecision::Cancel &&
+        FCString::Strcmp(PrepStep34310532.Reason,TEXT("REPLAN"))==0)
     {
         if (bLogDynamicTurnPreparation343103)
         {
             using E=Prep::EReject;
-            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] MISS id=%u left=%.0f changes=%d"),TurnPreparationId343102,Remaining*1000.f,TurnPreparationChanges343103);
-            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] REJ id=%u path=%d body=%d p=%d fam=%d start=%d"),TurnPreparationId343102,
+            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] MISS id=%u left=%.0f changes=%d"),AutoPassPreparation34310532.GetId(),Remaining*1000.f,AutoPassPreparation34310532.GetChanges());
+            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] REJ id=%u path=%d body=%d p=%d fam=%d start=%d"),AutoPassPreparation34310532.GetId(),
                 R.Rejected[int32(E::Path)],R.Rejected[int32(E::Body)],R.Rejected[int32(E::Speed)],R.Rejected[int32(E::Family)],R.Rejected[int32(E::Start)]);
-            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] REJ id=%u reach=%d dir=%d foot=%d h=%d t=%d"),TurnPreparationId343102,
+            UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] REJ id=%u reach=%d dir=%d foot=%d h=%d t=%d"),AutoPassPreparation34310532.GetId(),
                 R.Rejected[int32(E::Reach)],R.Rejected[int32(E::Direction)],R.Rejected[int32(E::Foot)],R.Rejected[int32(E::Height)],R.Rejected[int32(E::Time)]);
         }
         CancelTurnPreparation343102(TEXT("REPLAN")); return false;
     }
-    const FVector Command=TurnPreparationCommand343102;
-    // Reject a direction that would now chase through the ball or reverse the run.
-    if (Command.IsNearlyZero() || FVector::DotProduct(Command,GetVelocity().GetSafeNormal2D())<.75f)
-    { CancelTurnPreparation343102(TEXT("DIRECTION")); return false; }
+    if (PrepStep34310532.Decision!=Shared::EDecision::Continue)
+    { CancelTurnPreparation343102(PrepStep34310532.Reason); return false; }
     if (bLogTurnPreparation343102)
         UE_LOG(LogTemp,Display,TEXT("[HumanPrep343102] STEP id=%u left=%.0f p=%.0f foot=%.1f"),
-            TurnPreparationId343102,Remaining*1000.f,GetVelocity().Size2D(),Chosen.WorstFoot);
+            AutoPassPreparation34310532.GetId(),Remaining*1000.f,GetVelocity().Size2D(),Chosen.WorstFoot);
     // Own this frame's locomotion, not the ball or character velocity. The
     // normal CharacterMovement collision and acceleration still apply.
-    AddMovementInput(Command,TurnPreparationFraction343102);
-    if (!GetCharacterMovement()->bOrientRotationToMovement)
-    {
-        const float Yaw=GetActorRotation().Yaw;
-        const float MaxYaw=FMath::Clamp(GetCharacterMovement()->RotationRate.Yaw,0.f,540.f)*Frame;
-        SetActorRotation(FRotator(0.f,Yaw+FMath::Clamp(FMath::FindDeltaAngleDegrees(Yaw,Command.Rotation().Yaw),-MaxYaw,MaxYaw),0.f));
-    }
+    AutoPassPreparation34310532.ApplyMovement(*this,Frame);
     return true;
 #else
     CancelTurnPreparation343102(TEXT("EDITOR_ONLY")); return false;
@@ -4954,7 +4925,7 @@ bool AThirdPersonCppCharacter::DiagnoseTurnApproach343101(UAnimMontage* Montage,
 {
     const TCHAR* ArmFailure=TEXT("ATTEMPTED");
     bool bMayArm=false;
-    if (!bTurnPreparationAttempted343102 && TurnPreparationStart343102<0.f && CanPrepareTurn343102(&ArmFailure))
+    if (AutoPassPreparation34310532.CanArm() && CanPrepareTurn343102(&ArmFailure))
     {
         bMayArm=ControlledBall->GetBallPhysicsVelocity().Size2D()>=150.f;
         if (!bMayArm) ArmFailure=TEXT("BALL_SPEED");
@@ -5027,13 +4998,15 @@ bool AThirdPersonCppCharacter::DiagnoseTurnApproach343101(UAnimMontage* Montage,
             In.Move.Velocity.Size2D(),R.Immediate.bValid?1:0,R.Executable.bValid?1:0);
     // Standard Run has no old immediate target-turn path. Require the full
     // foot prediction plus the same 2 cm safety margin as a prepared start.
-    if (!bStrong && bMayArm && R.Immediate.bValid && R.Immediate.WorstFoot<=FMath::Max(0.f,In.Turn.ContactDistance-2.f))
+    namespace Shared=SoccerAutoPassPreparation34310532;
+    const Shared::EInitial Initial34310532=Shared::SelectInitial(R,In.Turn.ContactDistance,bMayArm,bStrong);
+    if (Initial34310532==Shared::EInitial::Commit)
     {
-        bTurnPreparationAttempted343102=true;
+        AutoPassPreparation34310532.MarkAttempted();
         CommitPreparedTurn343104(false,Direction,Montage,R.Immediate.Rate);
         return true;
     }
-    if (!bMayArm || !R.Executable.bValid || (bStrong && R.Immediate.bValid))
+    if (Initial34310532==Shared::EInitial::None)
     {
         if (bLogDynamicTurnPreparation343103 && R.Prepared.bValid)
         {
@@ -5048,16 +5021,8 @@ bool AThirdPersonCppCharacter::DiagnoseTurnApproach343101(UAnimMontage* Montage,
     const Prep::FCandidate& C=R.Executable;
     // Mark attempted BEFORE commanding any movement, including if the live
     // fixed-command revalidation cancels immediately.
-    bTurnPreparationAttempted343102=true;
-    bTurnPreparationStrong343104=bStrong;
-    TurnPreparationStart343102=Now; TurnPreparationDue343102=Now+C.Wait;
-    TurnPreparationBall343102=ControlledBall; TurnPreparationMontage343102=Montage;
-    TurnPreparationRevision343102=ControlledBall->GetTrajectoryRevision();
-    TurnPreparationSequence343102=ChainedAutoPassSequence3439;
-    TurnPreparationTarget343102=PendingKickTarget; TurnPreparationCommand343102=C.Command;
-    TurnPreparationFraction343102=C.Fraction; TurnPreparationId343102=Id;
-    TurnPreparationAnchor343103=In.Move.Velocity.GetSafeNormal2D();
-    TurnPreparationChanges343103=0; TurnPreparationLastChange343103=-1.f;
+    if (!AutoPassPreparation34310532.Arm(ControlledBall,Montage,ControlledBall->GetTrajectoryRevision(),
+        ChainedAutoPassSequence3439,Id,PendingKickTarget,bStrong,Now,In.Move.Velocity,C)) return false;
     if (bLogTurnPreparation343102)
     {
         UE_LOG(LogTemp,Display,TEXT("[HumanPrep343102] ARM id=%u seq=%u via=%s b=%.0f"),Id,ChainedAutoPassSequence3439,Route,ControlledBall->GetBallPhysicsVelocity().Size2D());
@@ -5081,8 +5046,7 @@ bool AThirdPersonCppCharacter::IsNormalTurnSpeed343104(float Speed) const
 bool AThirdPersonCppCharacter::TryPlanNormalAutoPass343104(const TCHAR* Route)
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
-    if (!IsNormalTurnSpeed343104(GetVelocity().Size2D()) || bTurnPreparationAttempted343102 ||
-        TurnPreparationStart343102>=0.f || !CanPrepareTurn343102() ||
+    if (!IsNormalTurnSpeed343104(GetVelocity().Size2D()) || !AutoPassPreparation34310532.CanArm() || !CanPrepareTurn343102() ||
         ControlledBall->GetBallPhysicsVelocity().Size2D()<150.f) return false;
     const float Distance=FVector::Dist2D(GetActorLocation(),ControlledBall->GetActorLocation());
     if (Distance>GetHumanFootImpactMaxDistance3432()+FMath::Clamp(PreBrakeTurnExtraReach34310,0.f,80.f)) return false;
@@ -5492,7 +5456,7 @@ void AThirdPersonCppCharacter::UpdateAutoPassRecovery34392()
 void AThirdPersonCppCharacter::ClearAutoPassFollowState()
 {
 	CancelTurnPreparation343102(TEXT("CLEAR"));
-	bTurnPreparationAttempted343102=false;
+	AutoPassPreparation34310532.ResetOrder();
 	if (bIsAutoPassFollowActive && bLogChainedAutoPass3439 && GetWorld())
 		UE_LOG(LogTemp, Display, TEXT("[HumanChain3439] CLEAR id=%u t=%.3f"), ChainedAutoPassSequence3439, GetWorld()->GetTimeSeconds());
 	if (bUseAutoPassDestination34393 && bIsAutoPassFollowActive && bLogChainedAutoPass3439 && IsValid(ControlledBall))
@@ -5511,7 +5475,7 @@ void AThirdPersonCppCharacter::ClearAutoPassFollowState()
 void AThirdPersonCppCharacter::StartAutoPassFollow(const FVector& TargetLocation)
 {
 	CancelTurnPreparation343102(TEXT("NEW_FOLLOW"));
-	bTurnPreparationAttempted343102=false;
+	AutoPassPreparation34310532.ResetOrder();
 	const bool bSameRecovery34393 = bUseAutoPassDestination34393 && AutoPassRetryUntil34392 >= 0.f &&
 		bIsAutoPassFollowActive && DestinationBall34393.Get() == ControlledBall &&
 		FVector::Dist2D(TargetLocation, AutoPassTargetLocation) <= 1.f;
@@ -9969,7 +9933,7 @@ void AThirdPersonCppCharacter::StoreKickTarget(ESoccerPendingKickMode KickMode)
 	}
 
 	CancelTurnPreparation343102(TEXT("NEW_TARGET"));
-	bTurnPreparationAttempted343102=false;
+	AutoPassPreparation34310532.ResetOrder();
 	ResetPreBrakeTurn34310();
 	CancelReceptionCarryForAction34392(TEXT("CLICK"));
 	ResetAutoPassRecovery34392(TEXT("NEW_TARGET"));
@@ -10231,7 +10195,7 @@ bool AThirdPersonCppCharacter::GetMouseFieldLocation(FVector& OutLocation) const
 
 void AThirdPersonCppCharacter::ExecutePendingKick()
 {
-	if (TurnPreparationStart343102>=0.f) return;
+	if (AutoPassPreparation34310532.IsActive()) return;
 
 	if (ControlledBall == nullptr)
 	{
@@ -10318,7 +10282,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	{
 		if (bLogHumanTurnContactNotify34)
 			UE_LOG(LogTemp, Display, TEXT("[HumanTurn3432] %s d=%.1f cap=%.1f"),
-				TurnPreparationStart343102>=0.f ? TEXT("PREP") : (bHumanDribbleRepositioningBehindBall ? TEXT("SETUP") : TEXT("TURN_FIRST")), FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()), GetHumanFootImpactMaxDistance3432());
+				AutoPassPreparation34310532.IsActive() ? TEXT("PREP") : (bHumanDribbleRepositioningBehindBall ? TEXT("SETUP") : TEXT("TURN_FIRST")), FVector::Dist2D(GetActorLocation(), ControlledBall->GetActorLocation()), GetHumanFootImpactMaxDistance3432());
 		return;
 	}
 

@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "SoccerCharacterBase.h"
 #include "SoccerTurnPlanner3422.h"
+#include "SoccerAutoPassPreparation34310532.h"
 #include "ThirdPersonCppCharacter.generated.h"
 
 class ASoccerBall;
@@ -843,30 +844,16 @@ private:
         bool bUseTurnPreparation343102 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343102")
         bool bLogTurnPreparation343102 = true;
-    bool bTurnPreparationAttempted343102 = false;
-    TWeakObjectPtr<ASoccerBall> TurnPreparationBall343102;
-    TWeakObjectPtr<UAnimMontage> TurnPreparationMontage343102;
-    FVector TurnPreparationTarget343102 = FVector::ZeroVector;
-    FVector TurnPreparationCommand343102 = FVector::ZeroVector;
-    float TurnPreparationFraction343102 = 1.f;
-    float TurnPreparationStart343102 = -1.f;
-    float TurnPreparationDue343102 = -1.f;
-    int32 TurnPreparationRevision343102 = -1;
-    uint32 TurnPreparationSequence343102 = 0;
-    uint32 TurnPreparationId343102 = 0;
+    SoccerAutoPassPreparation34310532::FComponent AutoPassPreparation34310532;
 
     UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343103")
         bool bUseDynamicTurnPreparation343103 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343103")
         bool bLogDynamicTurnPreparation343103 = true;
-    FVector TurnPreparationAnchor343103 = FVector::ZeroVector;
-    int32 TurnPreparationChanges343103 = 0;
-    float TurnPreparationLastChange343103 = -1.f;
     UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343104")
         bool bUseNormalRunAutoPassTurn343104 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Turn Approach 343104")
         bool bLogNormalRunAutoPassTurn343104 = true;
-    bool bTurnPreparationStrong343104 = true;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Chained 34392")
 		bool bUseAutoPassRecovery34392 = true;
