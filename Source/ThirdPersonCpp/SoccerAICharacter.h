@@ -6,6 +6,7 @@
 #include "SoccerCharacterBase.h"
 #include "SoccerKickDiag1.h"
 #include "SoccerTeamTypes.h"
+#include "SoccerAutoPassPreparation34310532.h"
 #include "SoccerAICharacter.generated.h"
 
 class UAnimMontage;
@@ -872,11 +873,14 @@ public:
     // 0: normal decision; 1: preparation owns movement; 2: unsafe/replan.
     int32 PlanTurnPreparation31(const FVector& Target, float Speed, float MinTime,
         float MaxTime, ESoccerKickIntentDiag1 Intent, bool bTraining = false);
-    // 0: inactive/ended; 1: move to OutApproach; 2: ready for rule gate + commit.
+    // 0: inactive/ended; 1: move to OutApproach; 2: ready for rule gate + commit;
+    // 3: shared component already supplied analog movement; no navigation.
     int32 UpdateTurnPreparation31(FVector& OutApproach);
     bool CommitTurnPreparation31();
     void CancelTurnPreparation31(const TCHAR* Reason);
     bool IsTurnPreparation31Active() const { return bTurnPrep31Active; }
+    bool OwnsAISharedPreparation34310533() const
+    { return bTurnPrep31Active && bAISharedTurn34310533; }
     bool OwnsAIProgressiveTurnMovement34310531() const
     { return bAIProgressiveTurn34310531 && bAIDribbleTurnAutoPassActive && !bAIDribbleTurnAutoPassHasImpactedBall; }
     bool UsesTurnPreparationContinuity32() const { return bUseTurnPreparationContinuity32; }
@@ -925,6 +929,26 @@ private:
 
     int32 TurnPrep32LastGlobalOwnerState = -1;
     TWeakObjectPtr<ASoccerCharacterBase> TurnPrep32LastGlobalOwner;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Shared Preparation 34310533")
+    bool bUseAISharedPreparation34310533 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Shared Preparation 34310533")
+    bool bLogAISharedPreparation34310533 = true;
+    SoccerAutoPassPreparation34310532::FComponent AISharedPreparation34310533;
+    bool bAISharedTurn34310533 = false;
+    uint32 AISharedId34310533 = 0;
+    int32 AISharedRevision34310533 = -1;
+    uint64 AISharedMoveFrame34310533 = static_cast<uint64>(-1);
+    float AISharedLastSearch34310533 = -1000.f;
+    TWeakObjectPtr<UAnimMontage> AISharedMontage34310533;
+    bool BuildAIProgressiveInput34310533(const FVector& Target, UAnimMontage*& Montage,
+        FVector& Direction, float& Forced, SoccerTurnApproachPlanner343101::FInput& In,
+        bool bPreparing, const TCHAR** OutFailure = nullptr);
+    bool ValidateAIProgressiveEarly34310533(const SoccerTurnApproachPlanner343101::FInput& In,
+        const TArray<FSoccerBallTrajectorySample>& Samples,
+        const SoccerTurnApproachPlanner343101::FCandidate& Candidate, float& Foot);
+    bool TryReserveAISharedPreparation34310533(const FVector& Target);
+    int32 UpdateAISharedPreparation34310533();
+    void ClearAISharedPreparation34310533(const TCHAR* Reason);
     bool bTurnPrep31Active = false;
     bool bTurnPrep31Training = false;
     bool bTurnPrep31Tried = false;

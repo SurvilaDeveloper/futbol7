@@ -250,6 +250,16 @@ void ASoccerAIController::Tick(float DeltaTime)
 		return;
 	}
 
+    if (SoccerCharacter->OwnsAISharedPreparation34310533() &&
+        (!IsValid(MatchManager) || MatchManager->GetMatchPlayState()!=ESoccerMatchPlayState::Playing ||
+         !MatchManager->IsMatchPeriodGameplayActive() || MatchManager->IsHalfTimeFieldTransitionActive() ||
+         MatchManager->IsCharacterInVisualSubstitution(SoccerCharacter) ||
+         MatchManager->IsBallProtectedFromCharacter(SoccerCharacter) ||
+         SoccerCharacter->IsTackleActive() || SoccerCharacter->IsTackleEvasionActive() ||
+         SoccerCharacter->IsTackleFallReactionActive() || SoccerCharacter->IsAerialActionQueuedOrPlaying() ||
+         bAerialDebugIsolationEnabled))
+        SoccerCharacter->CancelTurnPreparation31(TEXT("PRIORITY"));
+
 	if (
 		IsValid(MatchManager) &&
 		MatchManager->IsCharacterInVisualSubstitution(SoccerCharacter)
@@ -1902,12 +1912,14 @@ bool ASoccerAIController::DriveTurnPreparation31(ASoccerAICharacter* SoccerChara
             return false;
         }
     }
+    const bool bWasShared=SoccerCharacter->OwnsAISharedPreparation34310533();
     FVector Approach;
     const int32 State = SoccerCharacter->UpdateTurnPreparation31(Approach);
+    if (State == 3) return true; // shared component supplied input; do not stop or issue MoveTo
     if (State == 0)
     {
         // Only stop the preparation's navigation while still possessing.
-        if (SoccerCharacter->IsAIPossessingBall()) StopMovement();
+        if (!bWasShared && SoccerCharacter->IsAIPossessingBall()) StopMovement();
         return false;
     }
     if (State == 2)
