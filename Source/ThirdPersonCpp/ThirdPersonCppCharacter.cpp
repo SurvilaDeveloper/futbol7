@@ -25,6 +25,7 @@
 #include "AnimNotify_SoccerTurnContact34.h"
 #include "SoccerTurnPhysics341.h"
 #include "SoccerTurnMovement34310534.h"
+#include "SoccerAutoPassRecovery34310536.h"
 #include "SoccerTurnGeometry3421.h"
 #include "SoccerTurnApproachPlanner343101.h"
 #include "SoccerTurnApproachCapture343105.h"
@@ -5389,17 +5390,11 @@ bool AThirdPersonCppCharacter::BeginAutoPassRecovery34392(const FVector& Target,
 		return true;
 	}
 	const float Now = GetWorld()->GetTimeSeconds();
-	if (AutoPassRetryUntil34392 < 0.f)
-	{
-		AutoPassRetryUntil34392 = Now + 1.6f;
-		AutoPassRetryCount34392 = 0;
-	}
-	if (AutoPassRetryCount34392 >= 2 || Now >= AutoPassRetryUntil34392)
+	if (!SoccerAutoPassRecovery34310536::TryBeginRetry(Now,AutoPassRetryUntil34392,AutoPassRetryCount34392))
 	{
 		EndAutoPassRecovery34392(TEXT("LIMIT"), true);
 		return true;
 	}
-	++AutoPassRetryCount34392;
 	bAutoPassRetryQueued34392 = false;
 	AutoPassRetryBall34392 = ControlledBall;
 	AutoPassGeometryWait34392 = AutoPassGeometryLast34392 = -1.f;
@@ -5657,16 +5652,9 @@ bool AThirdPersonCppCharacter::TryCorrectAutoPassDestination34393(float Distance
 		CheckHumanFootGeometry3433(TEXT("AUTO_REDIRECT"), bRequireAutoPassRedirectGeometry3433);
 	if (!bContact)
 	{
-		if (GetVelocity().Size2D() < 220.f && ControlledBall->GetBallPhysicsVelocity().Size2D() < 220.f)
-		{
-			if (Destination34310535.ContactWait < 0.f) Destination34310535.ContactWait = Now;
-			if (Now - Destination34310535.ContactWait >= .30f)
-			{
-				Destination34310535.ContactWait = -1.f;
-				BeginAutoPassRecovery34392(AutoPassTargetLocation, TEXT("DEST_GEOM"));
-			}
-		}
-		else Destination34310535.ContactWait = -1.f;
+		if (SoccerAutoPassRecovery34310536::SlowContactWait(Now,GetVelocity().Size2D(),
+			ControlledBall->GetBallPhysicsVelocity().Size2D(),Destination34310535.ContactWait))
+			BeginAutoPassRecovery34392(AutoPassTargetLocation, TEXT("DEST_GEOM"));
 		return false;
 	}
 	Destination34310535.ContactWait = -1.f;
@@ -6270,36 +6258,12 @@ void AThirdPersonCppCharacter::StartHumanDribbleReposition(
 		return;
 	}
 
-	const FVector IntendedRight = FVector::CrossProduct(
-		FVector::UpVector,
-		SafeDirection
-	).GetSafeNormal();
-	const FVector PlayerFromBall = GetActorLocation() - BallLocation;
-	const float PlayerLateralFromBall = FVector::DotProduct(
-		PlayerFromBall,
-		IntendedRight
-	);
-
 	bHumanDribbleRepositionPreparedTouch = false;
 	HumanDribbleRepositionPreparedDirection = FVector::ZeroVector;
 	bHumanDribbleRepositioningBehindBall = true;
 	HumanDribbleRepositionDirection = SafeDirection;
-
-	if (FMath::Abs(PlayerLateralFromBall) > 2.0f)
-	{
-		HumanDribbleRepositionSideSign =
-			PlayerLateralFromBall > 0.0f ? 1.0f : -1.0f;
-	}
-	else
-	{
-		FVector ActorRight = GetActorRightVector();
-		ActorRight.Z = 0.0f;
-		ActorRight = ActorRight.GetSafeNormal();
-		HumanDribbleRepositionSideSign =
-			FVector::DotProduct(ActorRight, IntendedRight) >= 0.0f
-			? 1.0f
-			: -1.0f;
-	}
+	HumanDribbleRepositionSideSign = SoccerAutoPassRecovery34310536::ChooseSide(
+		GetActorLocation(), BallLocation, SafeDirection, GetActorRightVector());
 
 	LogHumanPossessionDebugEvent(
 		TEXT("REPOSITION_START"),
@@ -6318,100 +6282,25 @@ bool AThirdPersonCppCharacter::UpdateHumanDribbleRepositionMovement(
 		return false;
 	}
 
-	FVector SetupDirection = HumanDribbleRepositionDirection;
-	SetupDirection.Z = 0.0f;
-	SetupDirection = SetupDirection.GetSafeNormal();
-
-	if (SetupDirection.IsNearlyZero())
+	const auto Setup = SoccerAutoPassRecovery34310536::Plan(GetActorLocation(), BallLocation,
+		HumanDribbleRepositionDirection, HumanDribbleRepositionSideSign, MaximumControlDistance,
+		HumanDribbleRepositionBehindDistance, HumanDribbleRepositionSideClearance, HumanDribbleRepositionSetupAcceptanceRadius);
+	if (!Setup.bValid)
 	{
 		ClearHumanDribbleRepositionState();
 		return false;
 	}
-
-	const FVector SetupRight = FVector::CrossProduct(
-		FVector::UpVector,
-		SetupDirection
-	).GetSafeNormal();
-	const float SetupAcceptance = FMath::Max(
-		1.0f,
-		HumanDribbleRepositionSetupAcceptanceRadius
-	);
-	const float MaximumSetupRadius = FMath::Max(
-		1.0f,
-		MaximumControlDistance - SetupAcceptance
-	);
-	const float BehindDistance = FMath::Clamp(
-		HumanDribbleRepositionBehindDistance,
-		1.0f,
-		MaximumSetupRadius
-	);
-	const float MaximumSideClearance = FMath::Sqrt(FMath::Max(
-		1.0f,
-		FMath::Square(MaximumSetupRadius) - FMath::Square(BehindDistance)
-	));
-	const float SideClearance = FMath::Clamp(
-		HumanDribbleRepositionSideClearance,
-		1.0f,
-		MaximumSideClearance
-	);
-
-	FVector ToBall = BallLocation - GetActorLocation();
-	ToBall.Z = 0.0f;
-	const FVector PlayerFromBall = GetActorLocation() - BallLocation;
-	const float PlayerLateralFromBall = FVector::DotProduct(
-		PlayerFromBall,
-		SetupRight
-	);
-	const float BallForwardDistance = FVector::DotProduct(
-		ToBall,
-		SetupDirection
-	);
-	const bool bIsDeepEnoughBehindBall =
-		BallForwardDistance >= BehindDistance - SetupAcceptance;
-	const bool bIsCenteredBehindBall =
-		FMath::Abs(PlayerLateralFromBall) <= SetupAcceptance;
-
-	if (bIsDeepEnoughBehindBall && bIsCenteredBehindBall)
+	if (Setup.bReady)
 	{
 		ClearHumanDribbleRepositionState();
 		bHumanDribbleRepositionPreparedTouch = true;
-		HumanDribbleRepositionPreparedDirection = SetupDirection;
-		LogHumanPossessionDebugEvent(
-			TEXT("REPOSITION_READY"),
-			TEXT("HumanReachedBehindBallSetup"),
-			SetupDirection
-		);
+		HumanDribbleRepositionPreparedDirection = Setup.Direction;
+		LogHumanPossessionDebugEvent(TEXT("REPOSITION_READY"),TEXT("HumanReachedBehindBallSetup"),Setup.Direction);
 		return false;
 	}
-
-	const float SafeSideSign =
-		HumanDribbleRepositionSideSign >= 0.0f ? 1.0f : -1.0f;
-	const bool bNeedsLateralClearance =
-		!bIsDeepEnoughBehindBall &&
-		FMath::Abs(PlayerLateralFromBall) < SideClearance;
-
-	FVector RepositionTarget = GetActorLocation();
-	FVector RepositionMoveDirection = FVector::ZeroVector;
-
-	if (bNeedsLateralClearance)
-	{
-		RepositionMoveDirection = SetupRight * SafeSideSign;
-		RepositionTarget += RepositionMoveDirection * SideClearance;
-	}
-	else
-	{
-		RepositionTarget = BallLocation - SetupDirection * BehindDistance;
-		RepositionTarget.Z = GetActorLocation().Z;
-
-		if (!bIsDeepEnoughBehindBall)
-		{
-			RepositionTarget += SetupRight * SafeSideSign * SideClearance;
-		}
-
-		RepositionMoveDirection = RepositionTarget - GetActorLocation();
-		RepositionMoveDirection.Z = 0.0f;
-		RepositionMoveDirection = RepositionMoveDirection.GetSafeNormal();
-	}
+	const FVector& RepositionTarget=Setup.Target;
+	const FVector& RepositionMoveDirection=Setup.MoveDirection;
+	const float SetupAcceptance=Setup.Acceptance;
 
 	if (!RepositionMoveDirection.IsNearlyZero())
 	{

@@ -16605,6 +16605,44 @@ bool ASoccerAIController::UpdateAIAutoPassFollow(
 
 	SoccerCharacter->SetAIChasingBall(true);
 
+    FVector RecoveryMove34310536;
+    bool bRecoveryApproach34310536=false;
+    if (SoccerCharacter->GetAISharedRecoveryMove34310536(RecoveryMove34310536,bRecoveryApproach34310536))
+    {
+        const auto* Field=IsValid(MatchManager)?MatchManager->GetSoccerField():nullptr;
+        FVector LegalLocation34310536;
+        if (!IsValid(Field) || RecoveryMove34310536.ContainsNaN() ||
+            !Field->IsWorldLocationInsidePitch(RecoveryMove34310536) ||
+            (MatchManager->TryAdjustGoalAreaAttackerBallChaseLocation(SoccerCharacter,RecoveryMove34310536,LegalLocation34310536) &&
+                FVector::DistSquared2D(RecoveryMove34310536,LegalLocation34310536)>1.f))
+        {
+            SoccerCharacter->CancelAISharedRecovery34310536(TEXT("RECOVERY_PITCH"));
+            StopMovement();
+            ClearPendingMainActionAfterPreparation();
+            ClearCurrentRecoveryIntent();
+            return false;
+        }
+        // Navigation owns these short waypoints, not the normal fast pursuit.
+        // No teleport/recovery-to-nav fallback; failure returns to tactics.
+        const bool bWalk34310536=bRecoveryApproach34310536 &&
+            FVector::Dist2D(SoccerCharacter->GetActorLocation(),SoccerBall->GetActorLocation())<=90.f &&
+            SoccerBall->GetBallPhysicsVelocity().Size2D()<220.f;
+        SoccerCharacter->RequestAIMovementMode(bWalk34310536?ESoccerAIMovementMode::Walk:ESoccerAIMovementMode::Jog,
+            ESoccerAIMovementReason::ChaseOwnAutoPass,true);
+        const auto MoveResult34310536=MoveToLocation(RecoveryMove34310536,5.f,false,true,true,false,nullptr,false);
+        if (MoveResult34310536==EPathFollowingRequestResult::Failed)
+        {
+            SoccerCharacter->CancelAISharedRecovery34310536(TEXT("RECOVERY_NAV"));
+            StopMovement();
+            ClearPendingMainActionAfterPreparation();
+            ClearCurrentRecoveryIntent();
+            return false;
+        }
+        if (!SoccerCharacter->IsAIAutoPassActive()) return false;
+        SetFocalPoint(RecoveryMove34310536,EAIFocusPriority::Gameplay);
+        return true;
+    }
+
 	SoccerCharacter->RequestAIMovementMode(
 		ESoccerAIMovementMode::FastRun,
 		ESoccerAIMovementReason::ChaseOwnAutoPass,

@@ -4,6 +4,7 @@
 #include "AnimNotify_SoccerTurnContact34.h"
 #include "SoccerTurnPhysics341.h"
 #include "SoccerTurnMovement34310534.h"
+#include "SoccerAutoPassRecovery34310536.h"
 #include "SoccerTurnApproachCapture343105.h"
 #include "HAL/PlatformTime.h"
 #include "SoccerAIController.h"
@@ -2267,8 +2268,54 @@ bool ASoccerAICharacter::HasAISharedDestinationFoot34310535(const ASoccerBall* B
 
 }
 
+void ASoccerAICharacter::ResetAISharedRecovery34310536()
+{
+    bAIRecoveryActive34310536=false;
+    bAIRecoveryApproach34310536=false;
+    AIRecoveryDirection34310536=AIRecoveryMove34310536=FVector::ZeroVector;
+    AIRecoverySide34310536=0.f;
+    AIRecoveryUntil34310536=-1.f;
+    AIRecoveryCount34310536=0;
+    AIRecoveryLog34310536=-1000.f;
+    AISharedDestination34310535.ContactWait=-1.f;
+}
+
+bool ASoccerAICharacter::BeginAISharedRecovery34310536(const FVector& BallLocation,float Now,const TCHAR* Reason)
+{
+    using namespace SoccerAutoPassRecovery34310536;
+    const FVector Direction=(AIAutoPassTargetLocation-BallLocation).GetSafeNormal2D();
+    if (Direction.ContainsNaN() || Direction.IsNearlyZero() ||
+        !TryBeginRetry(Now,AIRecoveryUntil34310536,AIRecoveryCount34310536)) return false;
+    bAIRecoveryActive34310536=true;
+    bAIRecoveryApproach34310536=false;
+    AIRecoveryDirection34310536=Direction;
+    AIRecoverySide34310536=ChooseSide(GetActorLocation(),BallLocation,Direction,GetActorRightVector());
+    const auto Setup=Plan(GetActorLocation(),BallLocation,Direction,AIRecoverySide34310536,DefaultSetupRadius);
+    if (!Setup.bValid) return false;
+    // The shared human geometry can be ready far behind the ball. The
+    // adapter may then approach, but never considers this a valid contact.
+    bAIRecoveryApproach34310536=Setup.bReady;
+    AIRecoveryMove34310536=Setup.bReady?BallLocation:Setup.Target;
+    AIRecoveryMove34310536.Z=GetActorLocation().Z;
+    AISharedDestination34310535.ContactWait=-1.f;
+    ClearBallPursuitTarget();
+    if (bLogAISharedDestination34310535)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[AIRecovery34310536] START id=%u n=%d why=%s"),AISharedDestinationId34310535,AIRecoveryCount34310536,Reason);
+        UE_LOG(LogTemp,Display,TEXT("[AIRecovery34310536] GEO id=%u f=%.0f l=%.0f"),AISharedDestinationId34310535,Setup.Forward,Setup.Lateral);
+    }
+    return true;
+}
+
+void ASoccerAICharacter::CancelAISharedRecovery34310536(const TCHAR* Reason)
+{
+    ResetAISharedDestination34310535(Reason);
+    ClearAIAutoPassState();
+}
+
 void ASoccerAICharacter::ResetAISharedDestination34310535(const TCHAR* Reason)
 {
+    ResetAISharedRecovery34310536();
     if (bAISharedDestination34310535)
     {
         if (bLogAISharedDestination34310535)
@@ -2392,9 +2439,65 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
         }
     }
     if (Result.bStall) return Abort(TEXT("STALL"));
-    if (!AISharedDestination34310535.bNeedsCorrection || bAISharedDestinationZone34310535 ||
-        Now-AISharedDestinationLastKick34310535<.12f || FVector::Dist2D(In.Player,BallLocation)>115.f)
+    const float Gap=FVector::Dist2D(In.Player,BallLocation);
+    const bool bCanRecover=bUseAISharedRecovery34310536 && Ball->IsNearGroundForPrediction() &&
+        Gap<=350.f && BallLocation.Z-In.GroundZ>=In.MinHeight && BallLocation.Z-In.GroundZ<=In.MaxHeight;
+    const auto Retry=[&](const TCHAR* Reason)
+    {
+        if (!bCanRecover) return true;
+        if (!BeginAISharedRecovery34310536(BallLocation,Now,Reason)) return Abort(TEXT("RECOVERY_LIMIT"));
         return true;
+    };
+    if (!AISharedDestination34310535.bNeedsCorrection || bAISharedDestinationZone34310535)
+    {
+        ResetAISharedRecovery34310536();
+        return true;
+    }
+    if (bAIRecoveryActive34310536)
+    {
+        using namespace SoccerAutoPassRecovery34310536;
+        if (!bCanRecover) { ResetAISharedRecovery34310536(); return true; }
+        if (Now>=AIRecoveryUntil34310536) return Abort(TEXT("RECOVERY_TIME"));
+        const FVector Direction=(In.Target-BallLocation).GetSafeNormal2D();
+        if (Direction.IsNearlyZero() || Direction.ContainsNaN()) return Abort(TEXT("RECOVERY_DIR"));
+        // Retarget only a meaningful change, just as the human setup does.
+        if (FVector::DotProduct(Direction,AIRecoveryDirection34310536)<FMath::Cos(FMath::DegreesToRadians(35.f)))
+        {
+            AIRecoveryDirection34310536=Direction;
+            AIRecoverySide34310536=ChooseSide(In.Player,BallLocation,Direction,GetActorRightVector());
+            bAIRecoveryApproach34310536=false;
+        }
+        const auto Setup=Plan(In.Player,BallLocation,AIRecoveryDirection34310536,AIRecoverySide34310536,DefaultSetupRadius);
+        if (!Setup.bValid) return Abort(TEXT("RECOVERY_GEO"));
+        if (!bAIRecoveryApproach34310536 && Setup.bReady)
+        {
+            bAIRecoveryApproach34310536=true;
+            AISharedDestination34310535.NextCorrection=Now;
+            if (bLogAISharedDestination34310535)
+            {
+                UE_LOG(LogTemp,Display,TEXT("[AIRecovery34310536] READY id=%u f=%.0f l=%.0f"),AISharedDestinationId34310535,Setup.Forward,Setup.Lateral);
+            }
+        }
+        AIRecoveryMove34310536=bAIRecoveryApproach34310536?BallLocation:Setup.Target;
+        AIRecoveryMove34310536.Z=In.Player.Z;
+        if (bLogAISharedDestination34310535 && Now-AIRecoveryLog34310536>=.12f)
+        {
+            AIRecoveryLog34310536=Now;
+            UE_LOG(LogTemp,Display,TEXT("[AIRecovery34310536] STEP id=%u ph=%s d=%.0f"),AISharedDestinationId34310535,
+                bAIRecoveryApproach34310536?TEXT("APPROACH"):(Setup.bSide?TEXT("SIDE"):TEXT("BEHIND")),Gap);
+            UE_LOG(LogTemp,Display,TEXT("[AIRecovery34310536] POS id=%u f=%.0f l=%.0f"),AISharedDestinationId34310535,Setup.Forward,Setup.Lateral);
+            UE_LOG(LogTemp,Display,TEXT("[AIRecovery34310536] VEL id=%u p=%.0f b=%.0f"),AISharedDestinationId34310535,GetVelocity().Size2D(),Result.Speed);
+        }
+        if (!bAIRecoveryApproach34310536) return true;
+        // A moving ball may pass the player during approach. Re-establish the
+        // safe side rather than repeating a correction from the wrong side.
+        if (Gap<=In.Reach && (Setup.Forward<=0.f || FMath::Abs(Setup.Lateral)>45.f)) return Retry(TEXT("PASSED"));
+    }
+    if (Now-AISharedDestinationLastKick34310535<.12f || Gap>115.f)
+    {
+        AISharedDestination34310535.ContactWait=-1.f;
+        return true;
+    }
     float Left=-1.f, Right=-1.f;
     if (!IsBallWithinAIKickPhysicalContact(Ball) || !HasAISharedDestinationFoot34310535(Ball,Left,Right))
     {
@@ -2403,8 +2506,12 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
             AISharedDestinationWaitLog34310535=Now;
             UE_LOG(LogTemp,Display,TEXT("[AIDest34310535] WAIT id=%u why=FOOT d=%.0f"),AISharedDestinationId34310535,FVector::Dist2D(In.Player,BallLocation));
         }
+        if (bCanRecover && SoccerAutoPassRecovery34310536::SlowContactWait(Now,GetVelocity().Size2D(),Result.Speed,
+            AISharedDestination34310535.ContactWait)) return Retry(TEXT("FOOT"));
+        if (!bCanRecover) AISharedDestination34310535.ContactWait=-1.f;
         return true;
     }
+    AISharedDestination34310535.ContactWait=-1.f;
     if (Now<AISharedDestination34310535.NextCorrection) return true;
     AISharedDestination34310535.NextCorrection=Now+.18f;
     const auto Choice=Choose(*Ball,In);
@@ -2417,6 +2524,7 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
     if (!Choice.bProgress)
     {
         if (bLogAISharedDestination34310535) { UE_LOG(LogTemp,Display,TEXT("[AIDest34310535] WAIT id=%u why=NO_PROGRESS"),AISharedDestinationId34310535); }
+        if (GetVelocity().Size2D()<220.f && Result.Speed<220.f) return Retry(TEXT("NO_PROGRESS"));
         return true;
     }
     const FVector Executed=GetProfileAdjustedAutoPassTarget(BallLocation,In.Target);
@@ -2428,7 +2536,7 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
             Ball->WouldTargetKickCrossOwnBody22(this,Executed,Input,In.MinTravelTime,In.MaxTravelTime)))
     {
         if (bLogAISharedDestination34310535) { UE_LOG(LogTemp,Display,TEXT("[AIDest34310535] WAIT id=%u why=SELF_PATH"),AISharedDestinationId34310535); }
-        return true;
+        return Retry(TEXT("SELF_PATH"));
     }
     if (!DestinationManager->TryRegisterIntentionalBallTouch(this)) return Abort(TEXT("TOUCH_RULE"));
     // Rule callbacks may have invalidated the follow. Never execute a stale plan.
@@ -2446,6 +2554,11 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
     AISharedDestinationSerial34310535=Ball->GetTargetKickLaunchSerial();
     AISharedDestinationLastKick34310535=Now;
     AISharedDestination34310535.MarkCorrection();
+    if (bAIRecoveryActive34310536 && bLogAISharedDestination34310535)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[AIRecovery34310536] OK id=%u n=%d"),AISharedDestinationId34310535,AIRecoveryCount34310536);
+    }
+    ResetAISharedRecovery34310536();
     ClearBallPursuitTarget();
     if (bLogAISharedDestination34310535)
     {

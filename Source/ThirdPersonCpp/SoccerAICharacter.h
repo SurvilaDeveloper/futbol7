@@ -316,6 +316,12 @@ public:
 
     bool HasAISharedDestination34310535() const { return bAISharedDestination34310535; }
     bool UpdateAISharedDestination34310535(ASoccerMatchManager* DestinationManager);
+    void CancelAISharedRecovery34310536(const TCHAR* Reason);
+    bool GetAISharedRecoveryMove34310536(FVector& Target, bool& bApproach) const
+    {
+        if (!bAISharedDestination34310535 || !bAIRecoveryActive34310536) return false;
+        Target=AIRecoveryMove34310536; bApproach=bAIRecoveryApproach34310536; return true;
+    }
     bool NeedsAISharedDestinationContact34310535() const
     { return bAISharedDestinationZone34310535 || AISharedDestination34310535.bNeedsCorrection; }
 
@@ -664,6 +670,18 @@ private:
     float AISharedDestinationInput34310535 = 0.f;
     float AISharedDestinationMin34310535 = 0.f;
     float AISharedDestinationMax34310535 = 0.f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Shared Recovery 34310536")
+        bool bUseAISharedRecovery34310536 = true;
+    bool bAIRecoveryActive34310536 = false;
+    bool bAIRecoveryApproach34310536 = false;
+    FVector AIRecoveryDirection34310536 = FVector::ZeroVector;
+    FVector AIRecoveryMove34310536 = FVector::ZeroVector;
+    float AIRecoverySide34310536 = 0.f;
+    float AIRecoveryUntil34310536 = -1.f;
+    int32 AIRecoveryCount34310536 = 0;
+    float AIRecoveryLog34310536 = -1000.f;
+    void ResetAISharedRecovery34310536();
+    bool BeginAISharedRecovery34310536(const FVector& BallLocation, float Now, const TCHAR* Reason);
     void ResetAISharedDestination34310535(const TCHAR* Reason);
     void StartAISharedDestination34310535(ASoccerBall* Ball, const FVector& Target,
         float Speed, float MinTime, float MaxTime);
