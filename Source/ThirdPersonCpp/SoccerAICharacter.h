@@ -316,6 +316,11 @@ public:
 
     bool HasAISharedDestination34310535() const { return bAISharedDestination34310535; }
     bool UpdateAISharedDestination34310535(ASoccerMatchManager* DestinationManager);
+    bool DriveAISharedApproach34310537(ASoccerMatchManager* Manager, bool bRecoveryApproach);
+    bool DriveAISharedReception34310537(ASoccerMatchManager* Manager);
+    bool OwnsAISharedReception34310537() const { return bAISharedReception34310537; }
+    void ResetAISharedApproach34310537();
+
     void CancelAISharedRecovery34310536(const TCHAR* Reason);
     bool GetAISharedRecoveryMove34310536(FVector& Target, bool& bApproach) const
     {
@@ -680,6 +685,19 @@ private:
     float AIRecoveryUntil34310536 = -1.f;
     int32 AIRecoveryCount34310536 = 0;
     float AIRecoveryLog34310536 = -1000.f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Shared Reception 34310537")
+        bool bUseAISharedReception34310537 = true;
+    FVector AIApproachAxis34310537=FVector::ZeroVector;
+    bool bAIApproachBrake34310537=false, bAIApproachRecover34310537=false;
+    bool bAIApproachOvershot34310537=false, bAIApproachEmergency34310537=false;
+    float AIApproachLast34310537=-1000.f, AIApproachLog34310537=-1000.f;
+    uint64 AIApproachFrame34310537=0;
+    bool bAISharedReception34310537=false;
+    TWeakObjectPtr<ASoccerBall> AIReceptionBall34310537;
+    FVector AIReceptionDirection34310537=FVector::ZeroVector;
+    float AIReceptionStart34310537=0.f, AIReceptionSpeed34310537=0.f;
+    uint32 AIReceptionId34310537=0, AIReceptionSerial34310537=0;
+    void ResetAISharedReception34310537(const TCHAR* Reason);
     void ResetAISharedRecovery34310536();
     bool BeginAISharedRecovery34310536(const FVector& BallLocation, float Now, const TCHAR* Reason);
     void ResetAISharedDestination34310535(const TCHAR* Reason);

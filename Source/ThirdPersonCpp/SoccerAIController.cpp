@@ -16556,6 +16556,12 @@ bool ASoccerAIController::UpdateAIAutoPassFollow(
 		return false;
 	}
     if (SoccerCharacter->OwnsAIProgressiveTurnMovement34310531()) return true;
+    if (SoccerCharacter->DriveAISharedReception34310537(MatchManager))
+    {
+        ClearFilteredMoveRequest();
+        ClearFocus(EAIFocusPriority::Gameplay);
+        return true;
+    }
 
 	if (!SoccerCharacter->IsAIAutoPassActive())
 	{
@@ -16570,7 +16576,7 @@ bool ASoccerAIController::UpdateAIAutoPassFollow(
 		return false;
 	}
 
-	if (IsValid(MatchManager))
+	if (IsValid(MatchManager) && !SoccerCharacter->HasAISharedDestination34310535())
 	{
 		ASoccerCharacterBase* PossessingCharacter =
 			MatchManager->GetPossessingCharacter();
@@ -16629,6 +16635,12 @@ bool ASoccerAIController::UpdateAIAutoPassFollow(
             SoccerBall->GetBallPhysicsVelocity().Size2D()<220.f;
         SoccerCharacter->RequestAIMovementMode(bWalk34310536?ESoccerAIMovementMode::Walk:ESoccerAIMovementMode::Jog,
             ESoccerAIMovementReason::ChaseOwnAutoPass,true);
+        if (bRecoveryApproach34310536 && SoccerCharacter->DriveAISharedApproach34310537(MatchManager,true))
+        {
+            ClearFilteredMoveRequest();
+            ClearFocus(EAIFocusPriority::Gameplay);
+            return true;
+        }
         const auto MoveResult34310536=MoveToLocation(RecoveryMove34310536,5.f,false,true,true,false,nullptr,false);
         if (MoveResult34310536==EPathFollowingRequestResult::Failed)
         {
@@ -16658,6 +16670,13 @@ bool ASoccerAIController::UpdateAIAutoPassFollow(
 			SetFocus(SoccerBall);
 		}
 
+        if (SoccerCharacter->OwnsAISharedReception34310537())
+        {
+            SoccerCharacter->DriveAISharedReception34310537(MatchManager);
+            ClearFilteredMoveRequest();
+            ClearFocus(EAIFocusPriority::Gameplay);
+            return true;
+        }
 		// No cortamos el Tick.
 		// Ya recuper� la pelota; devolvemos false para que el Tick contin�e
 		// y pueda ejecutar intenci�n, preparaci�n pendiente o decisi�n por zona.
@@ -16665,6 +16684,12 @@ bool ASoccerAIController::UpdateAIAutoPassFollow(
 	}
 
     if (!SoccerCharacter->IsAIAutoPassActive()) return false;
+    if (bSharedDestination && SoccerCharacter->DriveAISharedApproach34310537(MatchManager,false))
+    {
+        ClearFilteredMoveRequest();
+        ClearFocus(EAIFocusPriority::Gameplay);
+        return true;
+    }
     FVector MoveLocation;
     if (bSharedDestination)
     {
