@@ -250,6 +250,7 @@ void ASoccerAIController::Tick(float DeltaTime)
 		return;
 	}
 
+    SoccerCharacter->ValidateAIProgressiveResume34310534(bAerialDebugIsolationEnabled);
     if (SoccerCharacter->OwnsAISharedPreparation34310533() &&
         (!IsValid(MatchManager) || MatchManager->GetMatchPlayState()!=ESoccerMatchPlayState::Playing ||
          !MatchManager->IsMatchPeriodGameplayActive() || MatchManager->IsHalfTimeFieldTransitionActive() ||
@@ -399,13 +400,14 @@ void ASoccerAIController::Tick(float DeltaTime)
 			ClearGoalkeeperLooseBallClaimMode();
 		}
 
-		// Antes del impacto la pelota sigue controlada por el bot y el giro
-		// necesita una base estable. Despues del impacto, IsAIAutoPassActive()
-		// ya es true: no esperamos a que termine todo el montage para empezar
-		// a perseguir el toque que el propio bot planeo de antemano.
+        // Legacy turns hand control back to navigation as soon as the ball
+        // is launched. Shared progressive turns keep the common motion curve.
+        // The shared curve owns translation until the turn finishes, also
+        // after a successful launch. Do not collect or issue a MoveTo here.
+        if (SoccerCharacter->OwnsAIProgressiveTurnMovement34310531()) return;
 		if (!SoccerCharacter->IsAIAutoPassActive())
 		{
-            if (!SoccerCharacter->OwnsAIProgressiveTurnMovement34310531()) StopMovement();
+            StopMovement();
 			return;
 		}
 
@@ -16553,6 +16555,7 @@ bool ASoccerAIController::UpdateAIAutoPassFollow(
 	{
 		return false;
 	}
+    if (SoccerCharacter->OwnsAIProgressiveTurnMovement34310531()) return true;
 
 	if (!SoccerCharacter->IsAIAutoPassActive())
 	{

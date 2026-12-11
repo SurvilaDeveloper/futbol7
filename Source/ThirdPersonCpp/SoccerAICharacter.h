@@ -477,6 +477,21 @@ private:
     bool bUseAIProgressiveTurn34310531 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Physics 34310531")
     bool bLogAIProgressiveTurn34310531 = true;
+    // Post-contact movement is opt-out independently of preparation/braking.
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Resume 34310534")
+    bool bUseAISharedTurnResume34310534 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Resume 34310534")
+    bool bLogAISharedTurnResume34310534 = true;
+    bool bAIProgressiveResume34310534 = false;
+    bool bAIResumeInterrupted34310534 = false;
+    float AIResumeDuration34310534 = 0.f;
+    float AIResumeHit34310534 = 0.f;
+    float AIResumeSpeed34310534 = 0.f;
+    float AIResumeRetention34310534 = 1.f;
+    uint32 AIResumeLaunchSerial34310534 = 0;
+    UFUNCTION()
+    void OnAIResumeBlendOut34310534(UAnimMontage* Montage, bool bInterrupted);
+    void ArmAIProgressiveResume34310534(ASoccerBall* Ball, uint32 PreviousSerial);
     bool bAIProgressiveTurn34310531 = false;
     bool bAIProgressiveRotationOwned34310531 = false;
     bool bAIProgressiveStrong34310531 = false;
@@ -882,7 +897,10 @@ public:
     bool OwnsAISharedPreparation34310533() const
     { return bTurnPrep31Active && bAISharedTurn34310533; }
     bool OwnsAIProgressiveTurnMovement34310531() const
-    { return bAIProgressiveTurn34310531 && bAIDribbleTurnAutoPassActive && !bAIDribbleTurnAutoPassHasImpactedBall; }
+    { return bAIProgressiveTurn34310531 && bAIDribbleTurnAutoPassActive &&
+        (!bAIDribbleTurnAutoPassHasImpactedBall || bAIProgressiveResume34310534); }
+    // Called from both ticks: whichever executes first releases movement on interruption.
+    void ValidateAIProgressiveResume34310534(bool bDebugIsolation = false);
     bool UsesTurnPreparationContinuity32() const { return bUseTurnPreparationContinuity32; }
     void ObserveTurnPreparationOwner32(ASoccerCharacterBase* GlobalOwner);
 

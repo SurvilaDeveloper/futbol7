@@ -24,6 +24,7 @@
 #include "Animation/AnimMontage.h"
 #include "AnimNotify_SoccerTurnContact34.h"
 #include "SoccerTurnPhysics341.h"
+#include "SoccerTurnMovement34310534.h"
 #include "SoccerTurnGeometry3421.h"
 #include "SoccerTurnApproachPlanner343101.h"
 #include "SoccerTurnApproachCapture343105.h"
@@ -7061,18 +7062,10 @@ bool AThirdPersonCppCharacter::UpdateHumanTurnMovement341(bool bStrong)
     const float Total = bStrong ? ActiveStrongRunDribbleTurnDuration : ActiveNormalRunDribbleTurnDuration;
     const float Brake = SoccerTurnPhysics341::BrakeDuration(
         bStrong ? StrongRunDribbleTurnZeroSpeedTime : NormalRunDribbleTurnZeroSpeedTime, HumanTurnExpectedHit341);
-    float Speed = SoccerTurnPhysics341::BrakeSpeed(Initial, Elapsed, Brake, bStrong);
-    FVector Direction = bStrong ? ActiveStrongRunDribbleTurnInitialDirection : ActiveNormalRunDribbleTurnInitialDirection;
-    if (bHumanTurnContactSucceeded341)
-    {
-        Direction = bStrong ? ActiveStrongRunDribbleTurnDirection : ActiveNormalRunDribbleTurnDirection;
-        Speed = SoccerTurnPhysics341::AccelSpeed(Resume, Elapsed - HumanTurnHitElapsed341,
-            Total - HumanTurnHitElapsed341, bStrong);
-    }
-    // No new forward movement before successful contact. Do not pin the ball.
-    ConsumeMovementInputVector();
-    const FVector Velocity = Direction.GetSafeNormal2D() * Speed;
-    Move->Velocity = FVector(Velocity.X, Velocity.Y, Move->Velocity.Z);
+    SoccerTurnMovement34310534::Apply(*this, bStrong, bHumanTurnContactSucceeded341,
+        Initial, Resume, Elapsed, Brake, Total, HumanTurnHitElapsed341,
+        bStrong ? ActiveStrongRunDribbleTurnInitialDirection : ActiveNormalRunDribbleTurnInitialDirection,
+        bStrong ? ActiveStrongRunDribbleTurnDirection : ActiveNormalRunDribbleTurnDirection);
     return true;
 }
 
