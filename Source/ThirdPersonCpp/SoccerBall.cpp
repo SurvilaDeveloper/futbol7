@@ -4403,7 +4403,19 @@ void ASoccerBall::SampleRollingCalibration343105381(const TCHAR* Phase)
     { EndRollingCalibration343105381(TEXT("RULE_OR_TOUCH")); return; }
     const float Now=GetWorld()->GetTimeSeconds(), Age=Now-S.LaunchTime;
     if (Age<0.f || Age>.85f) { EndRollingCalibration343105381(TEXT("TIME")); return; }
-    if (GFrameCounter==S.LaunchFrame || GFrameCounter==S.LastFrame) return;
+    // Same-frame post-physics observation: do not infer elapsed physics time
+    // from the game clock. Retain the existing next-frame fit reference.
+    if (GFrameCounter==S.LaunchFrame)
+    {
+        if (bLogRollingShadow343105382 && bKickDiag24PostPhysicsActive && !S.bSameFrameLogged)
+        {
+            S.bSameFrameLogged=true;
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] SAME turn=%u b=%.1f dx=%.1f"),S.Turn,
+                GetBallPhysicsVelocity().Size2D(),FVector::Dist2D(GetActorLocation(),S.LaunchLocation));
+        }
+        return;
+    }
+    if (GFrameCounter==S.LastFrame) return;
     const FVector P=GetActorLocation(), V=GetBallPhysicsVelocity();
     if (P.ContainsNaN() || V.ContainsNaN() || !IsNearGroundForPrediction())
     { EndRollingCalibration343105381(TEXT("GROUND")); return; }
@@ -4417,6 +4429,34 @@ void ASoccerBall::SampleRollingCalibration343105381(const TCHAR* Phase)
         UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] FIRST_V turn=%u b=%.1f dx=%.1f"),S.Turn,V.Size2D(),FVector::Dist2D(P,S.LaunchLocation));
         UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] FIRST_SPIN turn=%u z=%.1f w=%.1f hits=%d"),S.Turn,
             V.Z,BallMesh->GetPhysicsAngularVelocityInDegrees().Size(),S.GroundHits);
+        if (bLogRollingShadow343105382)
+        {
+            S.ShadowDirection=V.GetSafeNormal2D();
+            S.ShadowRadius=GetBallRadiusCm();
+            const FVector Omega=BallMesh->GetPhysicsAngularVelocityInDegrees()*FMath::DegreesToRadians(1.f);
+            const FVector Tangent=FVector::CrossProduct(Omega,FVector::UpVector)*S.ShadowRadius;
+            const float Spin=FVector::DotProduct(Tangent,S.ShadowDirection);
+            const float Side=(Tangent-S.ShadowDirection*Spin).Size2D();
+            auto& Model=S.ShadowModel;
+            Model.LinearDamping=BallMesh->GetLinearDamping();
+            Model.AngularDamping=BallMesh->GetAngularDamping();
+            Model.SlideAcceleration=RollingShadowSlideAcceleration343105382;
+            Model.SpinGain=RollingShadowSpinGain343105382;
+            Model.RollDamping=RollingShadowDamping343105382;
+            Model.StopSpeed=GetRollingStopSpeed34393();
+            S.bShadowValid=bKickDiag24PostPhysicsActive && S.GroundHits>0 && !Omega.ContainsNaN() &&
+                FMath::IsFinite(S.ShadowRadius) && S.ShadowRadius>=5.f && S.ShadowRadius<=30.f &&
+                FMath::Abs(V.Z)<=10.f && Side<=FMath::Max(15.f,.10f*V.Size2D()) &&
+                SoccerRollingPrediction343105382::Initialize(Model,V.Size2D(),Spin,S.ShadowState);
+            if (S.bShadowValid && FMath::Abs(V.Size2D()-Spin)<=FMath::Max(5.f,.03f*V.Size2D()))
+                S.ShadowObservedTransition=0.f;
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] REF turn=%u ok=%d r=%.2f"),S.Turn,S.bShadowValid?1:0,S.ShadowRadius);
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] INIT turn=%u v=%.1f u=%.1f side=%.1f"),S.Turn,V.Size2D(),Spin,Side);
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] MODEL turn=%u k=%.2f kw=%.2f"),S.Turn,Model.LinearDamping,Model.AngularDamping);
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] PARAM turn=%u a=%.0f g=%.2f kr=%.2f"),S.Turn,Model.SlideAcceleration,Model.SpinGain,Model.RollDamping);
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] CLOCK turn=%u frames=%llu dt=%.1f"),S.Turn,
+                static_cast<unsigned long long>(GFrameCounter-S.LaunchFrame),GetWorld()->GetDeltaSeconds()*1000.f);
+        }
         // Live predictor keeps the measured angular velocity; do not use an
         // override launch which would reset the simulated spin to zero.
         if (!BuildPredictedTrajectoryInternal(.75f,.02f,S.Baseline,nullptr,false) || S.Baseline.Num()<2)
@@ -4453,6 +4493,36 @@ void ASoccerBall::SampleRollingCalibration343105381(const TCHAR* Phase)
     UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] STATE turn=%u damp=%.2f hits=%d"),S.Turn,BallMesh->GetLinearDamping(),S.GroundHits);
     UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] SPIN turn=%u z=%.1f w=%.1f"),S.Turn,V.Z,BallMesh->GetPhysicsAngularVelocityInDegrees().Size());
     UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] MARK turn=%u real=%.1f pred=%.1f"),S.Turn,FVector::Dist2D(P,S.Mark),FVector::Dist2D(PP,S.Mark));
+    if (S.bShadowValid)
+    {
+        const FVector Omega=BallMesh->GetPhysicsAngularVelocityInDegrees()*FMath::DegreesToRadians(1.f);
+        const FVector Tangent=FVector::CrossProduct(Omega,FVector::UpVector)*S.ShadowRadius;
+        const float Spin=FVector::DotProduct(Tangent,S.ShadowDirection);
+        const float Side=(Tangent-S.ShadowDirection*Spin).Size2D();
+        const bool bClean=bFit && !Omega.ContainsNaN() && FMath::Abs(V.Z)<=10.f &&
+            FVector::DotProduct(V.GetSafeNormal2D(),S.ShadowDirection)>.98f &&
+            Side<=FMath::Max(15.f,.10f*B) &&
+            FMath::IsNearlyEqual(BallMesh->GetLinearDamping(),static_cast<float>(S.ShadowModel.LinearDamping),.01f) &&
+            FMath::IsNearlyEqual(BallMesh->GetAngularDamping(),static_cast<float>(S.ShadowModel.AngularDamping),.01f);
+        S.bShadowValid=bClean && SoccerRollingPrediction343105382::Advance(S.ShadowModel,S.ShadowState,Dt);
+        if (S.bShadowValid)
+        {
+            const float Along=FVector::DotProduct(P-S.ReferenceLocation,S.ShadowDirection);
+            const float OldAlong=FVector::DotProduct(PP-S.ReferenceLocation,S.ShadowDirection);
+            if (S.ShadowObservedTransition<0.f && FMath::Abs(B-Spin)<=FMath::Max(5.f,.03f*B))
+                S.ShadowObservedTransition=T;
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] CMP turn=%u ms=%.0f"),S.Turn,T*1000.f);
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] SPEED turn=%u r=%.1f p=%.1f s=%.1f"),S.Turn,B,Pred,S.ShadowState.Speed);
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] MOVE turn=%u r=%.1f p=%.1f s=%.1f"),S.Turn,Along,OldAlong,S.ShadowState.Distance);
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] SPIN turn=%u r=%.1f s=%.1f slip=%.1f"),S.Turn,Spin,S.ShadowState.Spin,B-Spin);
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] PHASE turn=%u roll=%d obs=%.0f pred=%.0f"),S.Turn,
+                S.ShadowState.bRolling?1:0,S.ShadowObservedTransition*1000.f,S.ShadowState.TransitionTime*1000.0);
+        }
+        else
+        {
+            UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] SKIP turn=%u why=DIRTY_PREFIX"),S.Turn);
+        }
+    }
     S.LastTime=Now; S.LastVelocity=V;
     if (T>=.60f || B<=40.f) EndRollingCalibration343105381(TEXT("COMPLETE"));
 }

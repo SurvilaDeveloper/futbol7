@@ -7,6 +7,7 @@
 #include "Engine/EngineBaseTypes.h"
 #include "SoccerInterceptionTypes.h"
 #include "SoccerKickDiag1.h"
+#include "SoccerRollingPrediction343105382.h"
 #include "SoccerBall.generated.h"
 
 class UStaticMeshComponent;
@@ -335,6 +336,16 @@ private:
         TArray<FSoccerBallTrajectorySample> Baseline, Refreshed;
     };
     FTurnBallTrace34221 TurnBallTrace34221;
+    // Shadow only: never feeds the real physics or gameplay predictors.
+    UPROPERTY(EditAnywhere, Category = "Ball|Debug|Rolling Shadow 343105382")
+        bool bLogRollingShadow343105382 = true;
+    UPROPERTY(EditAnywhere, Category = "Ball|Debug|Rolling Shadow 343105382", meta=(ClampMin="1.0", ClampMax="2000.0"))
+        float RollingShadowSlideAcceleration343105382 = 520.f;
+    UPROPERTY(EditAnywhere, Category = "Ball|Debug|Rolling Shadow 343105382", meta=(ClampMin="0.1", ClampMax="10.0"))
+        float RollingShadowSpinGain343105382 = 2.5f;
+    UPROPERTY(EditAnywhere, Category = "Ball|Debug|Rolling Shadow 343105382", meta=(ClampMin="0.1", ClampMax="10.0"))
+        float RollingShadowDamping343105382 = 2.17f;
+
     struct FRollingCalibration343105381
     {
         bool bActive = false, bReferenced = false;
@@ -347,6 +358,11 @@ private:
         FVector ReferenceLocation = FVector::ZeroVector, LastVelocity = FVector::ZeroVector;
         FVector Mark = FVector::ZeroVector;
         TArray<FSoccerBallTrajectorySample> Baseline;
+        bool bShadowValid = false, bSameFrameLogged = false;
+        float ShadowRadius = 0.f, ShadowObservedTransition = -1.f;
+        FVector ShadowDirection = FVector::ZeroVector;
+        SoccerRollingPrediction343105382::FModel ShadowModel;
+        SoccerRollingPrediction343105382::FState ShadowState;
     };
     FRollingCalibration343105381 RollingCalibration343105381;
     void SampleRollingCalibration343105381(const TCHAR* Phase);
