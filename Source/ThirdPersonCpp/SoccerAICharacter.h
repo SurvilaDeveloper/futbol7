@@ -685,6 +685,12 @@ private:
     float AIRecoveryUntil34310536 = -1.f;
     int32 AIRecoveryCount34310536 = 0;
     float AIRecoveryLog34310536 = -1000.f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Initial Launch 34310538")
+        bool bUseAIInitialRollingLaunch34310538 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Initial Launch 34310538")
+        bool bLogAIInitialRollingLaunch34310538 = true;
+    float PlanAIInitialRollingLaunch34310538(ASoccerBall* Ball, const FVector& Target,
+        const FVector& ExecutedTarget, float OriginalInput, float AdjustedInput) const;
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Shared Reception 34310537")
         bool bUseAISharedReception34310537 = true;
     FVector AIApproachAxis34310537=FVector::ZeroVector;

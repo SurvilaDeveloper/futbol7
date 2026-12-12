@@ -189,6 +189,10 @@ public:
         const FVector& Target, float HorizontalSpeed) const;
     bool IsKickDiag23PredictiveGuardEnabled() const { return bUseKickDiag23PredictiveGuard; }
 
+    // Explicit rolling target launch, with the same serial contract as KickToTarget.
+    // Uses the dribble scale and the exact grounded rolling preview.
+    bool KickRollingAutoPass34310538(const FVector& Direction, float Input);
+
     void KickToTarget(
         const FVector& TargetLocation,
         float HorizontalSpeed,

@@ -6,6 +6,7 @@
 #include "SoccerTurnMovement34310534.h"
 #include "SoccerAutoPassRecovery34310536.h"
 #include "SoccerAutoPassApproach34310537.h"
+#include "SoccerAutoPassLaunch34310538.h"
 #include "SoccerTurnApproachCapture343105.h"
 #include "HAL/PlatformTime.h"
 #include "SoccerAIController.h"
@@ -3894,6 +3895,103 @@ bool ASoccerAICharacter::IsAIDribbleTurnAutoPassActive() const
 	return bAIDribbleTurnAutoPassActive;
 }
 
+float ASoccerAICharacter::PlanAIInitialRollingLaunch34310538(ASoccerBall* Ball, const FVector& Target,
+    const FVector& ExecutedTarget, float OriginalInput, float AdjustedInput) const
+{
+    using namespace SoccerAutoPassLaunch34310538;
+    if (!bUseAIInitialRollingLaunch34310538 || !bUseAISharedDestination34310535 ||
+        !bUseAISharedTurnResume34310534 || !bAIProgressiveTurn34310531 || !bAIDribbleTurnAutoPassActive ||
+        !GetWorld() || !IsValid(Ball) || Ball!=ControlledBall || !bAIIsPossessingBall ||
+        bTrainingDribbleTurn6AM10 || ASoccerRondoGameMode::Find(this) || GetPlayerRole()==ESoccerPlayerRole::Goalkeeper)
+        return 0.f;
+    const auto Skip=[&](const TCHAR* Reason)
+    {
+        if (bLogAIInitialRollingLaunch34310538)
+        {
+            UE_LOG(LogTemp,Display,TEXT("[AILaunch34310538] SKIP turn=%u why=%s"),TurnDiag3Id,Reason);
+        }
+        return 0.f;
+    };
+    const ASoccerField* Field=nullptr;
+    for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
+    {
+        auto* M=*It;
+        if (!IsValid(M) || M->GetSoccerBall()!=Ball) continue;
+        if (M->GetMatchPlayState()!=ESoccerMatchPlayState::Playing || !M->IsMatchPeriodGameplayActive() ||
+            M->IsHalfTimeFieldTransitionActive() || M->IsOffsideRestartActive() || M->IsPenaltyKickRestartActive() ||
+            M->IsGoalLineRestartActive() || M->IsThrowInRestartActive() || M->IsCharacterInVisualSubstitution(this) ||
+            !M->CanCharacterTouchBallNow(this)) return Skip(TEXT("RULE"));
+        Field=M->GetSoccerField(); break;
+    }
+    const FVector Start=Ball->GetActorLocation(), Player=GetActorLocation();
+    const FVector Direction=(Target-Start).GetSafeNormal2D(), ActualDirection=(ExecutedTarget-Start).GetSafeNormal2D();
+    if (!IsValid(Field) || Target.ContainsNaN() || ExecutedTarget.ContainsNaN() || Start.ContainsNaN() ||
+        Player.ContainsNaN() || !Field->IsWorldLocationInsidePitch(Target) || !Field->IsWorldLocationInsidePitch(ExecutedTarget) ||
+        Direction.IsNearlyZero() || ActualDirection.IsNearlyZero() || !FMath::IsFinite(OriginalInput) || OriginalInput<=0.f ||
+        !FMath::IsFinite(AdjustedInput) || AdjustedInput<=0.f) return Skip(TEXT("CONTEXT"));
+    float Scale=0.f,Damping=0.f;
+    if (!Ball->GetRollingDribbleModel34391(Scale,Damping)) return Skip(TEXT("GROUND"));
+    const float Distance=FVector::Dist2D(Start,Target);
+    const float Arrival=FMath::Max(10.f,AISharedDestinationArrival34310535);
+    const float Stop=FMath::Max(0.f,AISharedDestinationStopSpeed34310535);
+    const float Cap=bAIProgressiveStrong34310531?GetEnergyAdjustedAIFastRunSpeed():RunSpeed;
+    const float Resume=FMath::Max(0.f,FMath::Min(Cap,bAIProgressiveStrong34310531?FastRunSpeed:RunSpeed)*AIResumeRetention34310534);
+    const float Ramp=AIResumeDuration34310534-FMath::Max(0.f,GetWorld()->GetTimeSeconds()-AIProgressiveStart34310531);
+    if (!FMath::IsFinite(Distance) || !FMath::IsFinite(Cap) || Cap<=1.f || !FMath::IsFinite(Resume) ||
+        !FMath::IsFinite(Ramp) || Ramp<=.01f || Ramp>1.f || Distance<Arrival+80.f || Distance>1500.f)
+        return Skip(TEXT("RANGE"));
+    const float Seed=SoccerAutoPassDestination34310535::RollingInputForDistance(Distance,Damping,Scale,
+        FMath::Max(Ball->GetRollingStopSpeed34393(),60.f),OriginalInput);
+    const float Reach=GetAIKickPhysicalContactRadius52();
+    const float Pressure=GetPlayerProfileTechnicalPressureAlpha();
+    float BestInput=0.f, BestScore=TNumericLimits<float>::Max(), Tested[5]={0.f,0.f,0.f,0.f,0.f};
+    FQuality Best;
+    TArray<FSoccerBallTrajectorySample> Samples;
+    const auto Inspect=[&](const FVector& Dir,float Input,FQuality& Q)
+    {
+        if (!Ball->BuildPredictedRollingAutoPass34393(Dir,Input,3.f,.06f,Samples) || Samples.Num()<2) return false;
+        for (const auto& S:Samples)
+        {
+            const bool bSafe=!S.Location.ContainsNaN() && !S.Velocity.ContainsNaN() && S.bNearGround &&
+                !S.bHitObstacle && !S.bTrajectoryTerminated && Field->IsWorldLocationInsidePitch(S.Location);
+            Q.Sample(S.TimeFromNow,FVector::Dist2D(S.Location,Target),FVector::Dist2D(S.Location,Player),
+                S.Velocity.Size2D(),Reach,Arrival,Stop,Resume,Cap,Ramp,bAIProgressiveStrong34310531,bSafe);
+            if (!Q.bValid) return false;
+            if (S.bBallStopped) break;
+        }
+        return Q.bValid;
+    };
+    for (int32 I=0;I<5;++I)
+    {
+        const float Input=CandidateInput(Seed,OriginalInput,I,Pressure);
+        bool bDuplicate=false;
+        for (int32 J=0;J<I;++J) if (FMath::Abs(Input-Tested[J])<1.f) bDuplicate=true;
+        Tested[I]=Input;
+        if (bDuplicate || Input<=0.f) continue;
+        FQuality Q;
+        if (!Inspect(Direction,Input,Q) || !Q.Accept(Arrival,Stop)) continue;
+        const float Score=Q.Score();
+        if (Score<BestScore) { BestScore=Score; BestInput=Input; Best=Q; }
+    }
+    if (BestInput<=0.f) return Skip(TEXT("NO_PLAN"));
+    // Preserve the single original profile speed draw; do not optimize away
+    // the player's accuracy error or draw fresh random errors per candidate.
+    const float ActualInput=BestInput*(AdjustedInput/OriginalInput);
+    FQuality Actual;
+    if (!FMath::IsFinite(ActualInput) || ActualInput<=0.f || !Inspect(ActualDirection,ActualInput,Actual))
+        return Skip(TEXT("ACTUAL_PATH"));
+    if (Ball->WouldDribbleTouchCrossOwnBody341(this,ActualDirection,ActualInput,0.f)) return Skip(TEXT("SELF_PATH"));
+    if (bLogAIInitialRollingLaunch34310538)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[AILaunch34310538] PLAN turn=%u d=%.0f raw=%.0f old=%.0f"),TurnDiag3Id,Distance,BestInput,OriginalInput);
+        UE_LOG(LogTemp,Display,TEXT("[AILaunch34310538] MODEL turn=%u damp=%.2f scale=%.2f press=%.2f"),TurnDiag3Id,Damping,Scale,Pressure);
+        UE_LOG(LogTemp,Display,TEXT("[AILaunch34310538] MEET turn=%u ms=%.0f b=%.0f pcap=%.0f"),TurnDiag3Id,Best.MeetTime*1000.f,Best.MeetSpeed,Cap);
+        UE_LOG(LogTemp,Display,TEXT("[AILaunch34310538] PRED turn=%u end=%.0f entry=%.0f actual=%.0f"),TurnDiag3Id,Best.End,Best.EntrySpeed,Actual.End);
+        UE_LOG(LogTemp,Display,TEXT("[AILaunch34310538] ERROR turn=%u entry=%.0f endv=%.0f"),TurnDiag3Id,Actual.EntrySpeed,Actual.EndSpeed);
+    }
+    return ActualInput;
+}
+
 void ASoccerAICharacter::ExecuteAIAutoPassImmediate(
 	const FVector& TargetLocation,
 	float HorizontalSpeed,
@@ -3921,7 +4019,9 @@ void ASoccerAICharacter::ExecuteAIAutoPassImmediate(
 		true
 	);
 
-    if (RejectAutoPassImpact22(BallToKick, ExecutedAutoPassTarget, ExecutedAutoPassSpeed,
+    const float RollingInput34310538=PlanAIInitialRollingLaunch34310538(BallToKick,TargetLocation,
+        ExecutedAutoPassTarget,HorizontalSpeed,ExecutedAutoPassSpeed);
+    if (RollingInput34310538<=0.f && RejectAutoPassImpact22(BallToKick, ExecutedAutoPassTarget, ExecutedAutoPassSpeed,
         MinTravelTime, MaxTravelTime, bAIDribbleTurnAutoPassActive ? TEXT("TURN") : TEXT("IMMEDIATE")))
     {
         // A rejected touch is not a release: retain the current logical
@@ -3957,22 +4057,70 @@ void ASoccerAICharacter::ExecuteAIAutoPassImmediate(
 			NewCurrentDirection;
 	}
 
+    const uint32 PlannedSerial34310538=BallToKick->GetTargetKickLaunchSerial();
+    const FVector PlannedPosition34310538=BallToKick->GetActorLocation();
 	ReleaseAIBall();
-
+    if (RollingInput34310538>0.f && (!IsValid(BallToKick) || !bAIAutoPassActive || AIAutoPassBall!=BallToKick ||
+        BallToKick->GetTargetKickLaunchSerial()!=PlannedSerial34310538 ||
+        FVector::DistSquared(PlannedPosition34310538,BallToKick->GetActorLocation())>1.f))
+    {
+        if (bLogAIInitialRollingLaunch34310538)
+        {
+            UE_LOG(LogTemp,Display,TEXT("[AILaunch34310538] CANCEL turn=%u why=RELEASE_CHANGED"),TurnDiag3Id);
+        }
+        ClearAIAutoPassState(); RequestAIMovementReevaluation(); return;
+    }
 	ASoccerRondoGameMode::Report(this, BallToKick, ERondoContact::Dribble, BallToKick->GetActorLocation());
     if (bTurnDiag3InImpact && TurnDiag3Id != 0)
     {
         ResultTurnDiag3(TEXT("LAUNCH_CALL"));
         UE_LOG(LogTemp, Display, TEXT("[KickDiag3] AIM id=%u d=%.1f v=%.1f"),
-            TurnDiag3Id, FVector::Dist2D(BallToKick->GetActorLocation(), ExecutedAutoPassTarget), ExecutedAutoPassSpeed);
+            TurnDiag3Id, FVector::Dist2D(BallToKick->GetActorLocation(), ExecutedAutoPassTarget),
+            RollingInput34310538>0.f?RollingInput34310538:ExecutedAutoPassSpeed);
     }
     const uint32 TurnLaunchSerial31 = BallToKick->GetTargetKickLaunchSerial();
-	BallToKick->KickToTarget(
-		ExecutedAutoPassTarget,
-		ExecutedAutoPassSpeed,
-		MinTravelTime,
-		MaxTravelTime
-	);
+    if (RollingInput34310538>0.f)
+    {
+        // Recheck the exact launch after releasing possession. Never switch
+        // to an unvalidated legacy kick after a failed rolling launch.
+        bool bLegal34310538=false;
+        if (GetWorld() && IsValid(BallToKick))
+        {
+            for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
+            {
+                auto* M=*It;
+                if (!IsValid(M) || M->GetSoccerBall()!=BallToKick) continue;
+                bLegal34310538=M->GetMatchPlayState()==ESoccerMatchPlayState::Playing && M->IsMatchPeriodGameplayActive() &&
+                    !M->IsHalfTimeFieldTransitionActive() && !M->IsOffsideRestartActive() && !M->IsPenaltyKickRestartActive() &&
+                    !M->IsGoalLineRestartActive() && !M->IsThrowInRestartActive() && !M->IsCharacterInVisualSubstitution(this) &&
+                    M->CanCharacterTouchBallNow(this) &&
+                    (!IsValid(M->GetPossessingCharacter()) || M->GetPossessingCharacter()==this) &&
+                    (!IsValid(M->GetLastTouchCharacter()) || M->GetLastTouchCharacter()==this);
+                break;
+            }
+        }
+        const FVector Direction34310538=IsValid(BallToKick)?(ExecutedAutoPassTarget-BallToKick->GetActorLocation()).GetSafeNormal2D():FVector::ZeroVector;
+        float Left34310538=-1.f,Right34310538=-1.f;
+        const bool bSent34310538=bLegal34310538 && bAIAutoPassActive && AIAutoPassBall==BallToKick && IsValid(BallToKick) &&
+            BallToKick->GetTargetKickLaunchSerial()==PlannedSerial34310538 &&
+            IsBallWithinAIKickPhysicalContact(BallToKick) && HasAISharedDestinationFoot34310535(BallToKick,Left34310538,Right34310538) &&
+            !BallToKick->WouldDribbleTouchCrossOwnBody341(this,Direction34310538,RollingInput34310538,0.f) &&
+            BallToKick->KickRollingAutoPass34310538(Direction34310538,RollingInput34310538);
+        if (bLogAIInitialRollingLaunch34310538)
+        {
+            UE_LOG(LogTemp,Display,TEXT("[AILaunch34310538] KICK turn=%u sent=%d input=%.0f"),TurnDiag3Id,bSent34310538?1:0,RollingInput34310538);
+            if (bSent34310538)
+            {
+                UE_LOG(LogTemp,Display,TEXT("[AILaunch34310538] VEL turn=%u b=%.0f z=%.0f"),TurnDiag3Id,
+                    BallToKick->GetBallPhysicsVelocity().Size2D(),BallToKick->GetBallPhysicsVelocity().Z);
+            }
+        }
+        if (!bSent34310538) { ClearAIAutoPassState(); RequestAIMovementReevaluation(); return; }
+    }
+    else
+    {
+        BallToKick->KickToTarget(ExecutedAutoPassTarget,ExecutedAutoPassSpeed,MinTravelTime,MaxTravelTime);
+    }
     if (bStartSharedDestination34310535 && BallToKick->GetTargetKickLaunchSerial()!=TurnLaunchSerial31)
         StartAISharedDestination34310535(BallToKick,TargetLocation,HorizontalSpeed,MinTravelTime,MaxTravelTime);
     if (bTurnDiag3InImpact && TurnDiag3Id != 0 && bUseTurnPreparation31)
@@ -7585,7 +7733,12 @@ bool ASoccerAICharacter::DriveAISharedApproach34310537(ASoccerMatchManager* Mana
     const float BallToward=FVector::DotProduct(BallVel,ToMark);
     // Terminal preparation starts up to 100 ms before entering the mark.
     // This does not authorize an early collection outside the arrival zone.
-    const bool bTerminal=bRecoveryApproach || bAISharedDestinationZone34310535 ||
+    // Keep the terminal governor engaged when a nearby ball has passed the
+    // intended mark and a correction is required. Do not promote back to
+    // cruise merely because the arrival zone was exited.
+    const bool bPassedMark34310538=bUseAIInitialRollingLaunch34310538 && AISharedDestination34310535.bNeedsCorrection &&
+        BallToward<=0.f && BallDistance<=350.f;
+    const bool bTerminal=bRecoveryApproach || bAISharedDestinationZone34310535 || bPassedMark34310538 ||
         (BallToward>0.f && BallDistance<=FMath::Max(10.f,AISharedDestinationArrival34310535)+BallToward*.10f);
     const bool bNeedContact=bTerminal || AISharedDestination34310535.bNeedsCorrection;
     if (bRecoveryApproach && AIApproachAxis34310537.IsNearlyZero())
@@ -7652,6 +7805,10 @@ bool ASoccerAICharacter::DriveAISharedApproach34310537(ASoccerMatchManager* Mana
         AIApproachLog34310537=Now;
         UE_LOG(LogTemp,Display,TEXT("[AIReceive34310537] APPROACH id=%u d=%.0f p=%.0f b=%.0f"),Id,Distance,Speed,BallVel.Size2D());
         UE_LOG(LogTemp,Display,TEXT("[AIReceive34310537] GOV id=%u term=%d rec=%d want=%.0f"),Id,bTerminal?1:0,bRecoveryApproach?1:0,Wanted);
+        if (bPassedMark34310538 && bLogAIInitialRollingLaunch34310538)
+        {
+            UE_LOG(LogTemp,Display,TEXT("[AILaunch34310538] GOV id=%u away=1 want=%.0f"),Id,Wanted);
+        }
         UE_LOG(LogTemp,Display,TEXT("[AIReceive34310537] POS id=%u f=%.0f l=%.0f in=%.2f"),Id,R.FacingLong,R.FacingLat,Scale);
     }
     return true;

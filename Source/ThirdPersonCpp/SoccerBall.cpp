@@ -3252,6 +3252,30 @@ bool ASoccerBall::WouldChargedKickCrossOwnBody341(const ASoccerCharacterBase* Ki
     return !Preview.bValid || Preview.bStaticBlocked || (bUseKickDiag23PredictiveGuard && Preview.bRelativeBlocked);
 }
 
+bool ASoccerBall::KickRollingAutoPass34310538(const FVector& Direction, float Input)
+{
+    const FVector SafeDirection=Direction.GetSafeNormal2D();
+    float Scale=0.f,Damping=0.f;
+    if (!BallMesh || !GetWorld() || !GetRollingDribbleModel34391(Scale,Damping) ||
+        SafeDirection.ContainsNaN() || SafeDirection.IsNearlyZero() || !FMath::IsFinite(Input) || Input<=0.f)
+        return false;
+    const float Speed=GetScaledHorizontalLaunchSpeed(Input,0.f,SessionDribbleHorizontalScale);
+    if (!FMath::IsFinite(Speed) || Speed<=0.f) return false;
+    FScopedBallLaunchDiag1 KickDiagLaunch(*this,Input,TEXT("TARGET_ROLL"));
+    SetPossessed(false);
+    ClearAccumulatedPhysicsForcesUE427(BallMesh);
+    BallMesh->SetLinearDamping(GroundLinearDamping);
+    BallMesh->SetAngularDamping(GroundAngularDamping);
+    BallMesh->SetPhysicsLinearVelocity(SafeDirection*Speed,false);
+    BallMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector,false);
+    BallMesh->WakeAllRigidBodies();
+    KickDiagLaunch.MarkLaunch();
+    ++TargetKickLaunchSerial;
+    MarkTrajectoryChanged();
+    PlayKickAudio(Speed);
+    return true;
+}
+
 void ASoccerBall::KickToTarget(
     const FVector& TargetLocation, float HorizontalSpeed, float MinTravelTime, float MaxTravelTime)
 {
