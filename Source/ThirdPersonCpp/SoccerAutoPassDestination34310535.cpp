@@ -87,7 +87,10 @@ namespace SoccerAutoPassDestination34310535
             NextForecast = Now + (bNear ? .18f : .08f);
             Revision = LiveRevision;
             TArray<FSoccerBallTrajectorySample> Samples;
-            R.bValid = In.bCanPredict && Ball.BuildPredictedTrajectory(4.f, .08f, Samples) && Samples.Num() > 1;
+            R.bUsedTwoPhase343105383 = In.bCanPredict && In.bUseTwoPhase343105383 &&
+                Ball.BuildPredictedTwoPhaseLive343105383(4.f,.08f,Samples) && Samples.Num()>1;
+            R.bValid = R.bUsedTwoPhase343105383 ||
+                (In.bCanPredict && Ball.BuildPredictedTrajectory(4.f, .08f, Samples) && Samples.Num() > 1);
             if (R.bValid) R.Preview = Evaluate(Samples, In.Target, In.Player, In.Cap, In.Reach,
                 In.Arrival, In.GroundZ, In.MinHeight, In.MaxHeight, In.StopSpeed);
             const bool bSlowGround = Ball.IsNearGroundForPrediction() && R.Speed <= In.StopSpeed;
@@ -116,9 +119,28 @@ namespace SoccerAutoPassDestination34310535
         float Scale = 0.f, Damping = 0.f, RollingInput = 0.f;
         if (Ball.GetRollingDribbleModel34391(Scale, Damping))
         {
-            RollingInput = RollingInputForDistance(Remaining, Damping, Scale, Ball.GetRollingStopSpeed34393(), In.RawTargetInput);
-            if (RollingInput > 0.f && Ball.BuildPredictedRollingAutoPass34393(Direction, RollingInput, 4.f, .08f, Samples))
-                R.RollingPreview = Preview(Samples);
+            float Seed=0.f;
+            if (In.bUseTwoPhase343105383 && Ball.FindTwoPhaseAutoPassInput343105383(Direction,Remaining,In.RawTargetInput,false,Seed))
+            {
+                const float Factors[]={1.f,.94f,1.06f};
+                float Score=TNumericLimits<float>::Max();
+                for (float Factor:Factors)
+                {
+                    const float Input=FMath::Min(In.RawTargetInput,Seed*Factor);
+                    if (!Ball.BuildPredictedTwoPhaseAutoPass343105383(Direction,Input,false,4.f,.08f,Samples)) continue;
+                    const FPreview P=Preview(Samples);
+                    if (!P.bComplete || !P.bCleanGroundPath || !P.bArrival || P.End>In.Arrival) continue;
+                    const float Cost=P.End+.15f*P.EntrySpeed+
+                        (P.EntrySpeed>FMath::Max(120.f,2.f*In.StopSpeed)?200.f:0.f);
+                    if (Cost<Score) { Score=Cost; RollingInput=Input; R.RollingPreview=P; R.bUsedTwoPhase343105383=true; }
+                }
+            }
+            if (!R.bUsedTwoPhase343105383)
+            {
+                RollingInput = RollingInputForDistance(Remaining, Damping, Scale, Ball.GetRollingStopSpeed34393(), In.RawTargetInput);
+                if (RollingInput > 0.f && Ball.BuildPredictedRollingAutoPass34393(Direction, RollingInput, 4.f, .08f, Samples))
+                    R.RollingPreview = Preview(Samples);
+            }
         }
         R.bRolling = R.RollingPreview.Best < TNumericLimits<float>::Max() &&
             ((R.RollingPreview.bArrival && !R.TargetPreview.bArrival) ||

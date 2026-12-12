@@ -2445,6 +2445,7 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
     In.StopSpeed=AISharedDestinationStopSpeed34310535;
     In.RawTargetInput=AISharedDestinationInput34310535;
     In.bPreferSettledRolling343105381=bPreferAISettledRolling343105381;
+    In.bUseTwoPhase343105383=bUseAITwoPhasePrediction343105383;
     In.MinTravelTime=AISharedDestinationMin34310535;
     In.MaxTravelTime=AISharedDestinationMax34310535;
     const auto Result=AISharedDestination34310535.Update(*Ball,In,Now,bAISharedDestinationZone34310535);
@@ -2459,6 +2460,11 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
             UE_LOG(LogTemp,Display,TEXT("[AIDest34310535] DEC id=%u need=%d valid=%d"),AISharedDestinationId34310535,
                 AISharedDestination34310535.bNeedsCorrection?1:0,Result.bValid?1:0);
         }
+    }
+    if (Result.bForecast && bLogAITwoPhasePrediction343105383 && In.bUseTwoPhase343105383)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[AIModel343105383] FORE id=%u two=%d end=%.0f"),AISharedDestinationId34310535,
+            Result.bUsedTwoPhase343105383?1:0,Result.Preview.End<TNumericLimits<float>::Max()?Result.Preview.End:-1.f);
     }
     if (Result.bStall) return Abort(TEXT("STALL"));
     const float Gap=FVector::Dist2D(In.Player,BallLocation);
@@ -2554,6 +2560,11 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
         UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] SETTLE id=%u end=%.0f ok=%d"),AISharedDestinationId34310535,
             R.End<TNumericLimits<float>::Max()?R.End:-1.f,(R.bComplete&&R.bCleanGroundPath)?1:0);
     }
+    if (bLogAITwoPhasePrediction343105383 && In.bUseTwoPhase343105383)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[AIModel343105383] CHOICE id=%u two=%d roll=%d input=%.0f"),
+            AISharedDestinationId34310535,Choice.bUsedTwoPhase343105383?1:0,Choice.bRolling?1:0,Choice.Input);
+    }
     if (!Choice.bProgress)
     {
         if (bLogAISharedDestination34310535) { UE_LOG(LogTemp,Display,TEXT("[AIDest34310535] WAIT id=%u why=NO_PROGRESS"),AISharedDestinationId34310535); }
@@ -2571,6 +2582,17 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
         if (bLogAISharedDestination34310535) { UE_LOG(LogTemp,Display,TEXT("[AIDest34310535] WAIT id=%u why=SELF_PATH"),AISharedDestinationId34310535); }
         return Retry(TEXT("SELF_PATH"));
     }
+    if (Choice.bRolling && Choice.bUsedTwoPhase343105383)
+    {
+        TArray<FSoccerBallTrajectorySample> ActualPath;
+        if (!Ball->BuildPredictedTwoPhaseAutoPass343105383(Direction,Input,false,4.f,.08f,ActualPath))
+        {
+            if (bLogAITwoPhasePrediction343105383) { UE_LOG(LogTemp,Display,TEXT("[AIModel343105383] WAIT id=%u why=ACTUAL_PATH"),AISharedDestinationId34310535); }
+            return Retry(TEXT("ACTUAL_PATH"));
+        }
+        for (const auto& S:ActualPath)
+            if (!Field->IsWorldLocationInsidePitch(S.Location)) return Retry(TEXT("ACTUAL_PITCH"));
+    }
     if (!DestinationManager->TryRegisterIntentionalBallTouch(this)) return Abort(TEXT("TOUCH_RULE"));
     // Rule callbacks may have invalidated the follow. Never execute a stale plan.
     if (!bAISharedDestination34310535 || !bAIAutoPassActive || AIAutoPassBall!=Ball ||
@@ -2587,6 +2609,11 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
     AISharedDestinationSerial34310535=Ball->GetTargetKickLaunchSerial();
     AISharedDestinationLastKick34310535=Now;
     AISharedDestination34310535.MarkCorrection();
+    if (Choice.bRolling && Choice.bUsedTwoPhase343105383 && bLogAIRollingCalibration343105381)
+    {
+        if (bLogAITwoPhasePrediction343105383) { UE_LOG(LogTemp,Display,TEXT("[AIModel343105383] CORRECTION id=%u turn=%u n=%d"),AISharedDestinationId34310535,TurnDiag3Id,AISharedDestination34310535.CorrectionCount); }
+        Ball->BeginRollingCalibration343105381(this,TurnDiag3Id,In.Target);
+    }
     if (bAIRecoveryActive34310536 && bLogAISharedDestination34310535)
     {
         UE_LOG(LogTemp,Display,TEXT("[AIRecovery34310536] OK id=%u n=%d"),AISharedDestinationId34310535,AIRecoveryCount34310536);
@@ -3952,16 +3979,18 @@ float ASoccerAICharacter::PlanAIInitialRollingLaunch34310538(ASoccerBall* Ball, 
     if (!FMath::IsFinite(Distance) || !FMath::IsFinite(Cap) || Cap<=1.f || !FMath::IsFinite(Resume) ||
         !FMath::IsFinite(Ramp) || Ramp<=.01f || Ramp>1.f || Distance<Arrival+80.f || Distance>1500.f)
         return Skip(TEXT("RANGE"));
-    const float Seed=SoccerAutoPassDestination34310535::RollingInputForDistance(Distance,Damping,Scale,
+    const float LegacySeed=SoccerAutoPassDestination34310535::RollingInputForDistance(Distance,Damping,Scale,
         FMath::Max(Ball->GetRollingStopSpeed34393(),60.f),OriginalInput);
     const float Reach=GetAIKickPhysicalContactRadius52();
     const float Pressure=GetPlayerProfileTechnicalPressureAlpha();
-    float BestInput=0.f, BestScore=TNumericLimits<float>::Max(), Tested[5]={0.f,0.f,0.f,0.f,0.f};
-    FQuality Best;
+    float BestInput=0.f, BestScore=TNumericLimits<float>::Max();
+    FQuality Best, Actual;
     TArray<FSoccerBallTrajectorySample> Samples;
-    const auto Inspect=[&](const FVector& Dir,float Input,FQuality& Q)
+    const auto Inspect=[&](const FVector& Dir,float Input,bool bTwoPhase,FQuality& Q)
     {
-        if (!Ball->BuildPredictedRollingAutoPass34393(Dir,Input,3.f,.06f,Samples) || Samples.Num()<2) return false;
+        const bool bBuilt=bTwoPhase?Ball->BuildPredictedTwoPhaseAutoPass343105383(Dir,Input,true,4.f,.06f,Samples):
+            Ball->BuildPredictedRollingAutoPass34393(Dir,Input,3.f,.06f,Samples);
+        if (!bBuilt || Samples.Num()<2) return false;
         for (const auto& S:Samples)
         {
             const bool bSafe=!S.Location.ContainsNaN() && !S.Velocity.ContainsNaN() && S.bNearGround &&
@@ -3973,26 +4002,53 @@ float ASoccerAICharacter::PlanAIInitialRollingLaunch34310538(ASoccerBall* Ball, 
         }
         return Q.bValid;
     };
-    for (int32 I=0;I<5;++I)
+    const float Ratio=AdjustedInput/OriginalInput;
+    const float MaxSpeed=FMath::IsFinite(AIInitialRollingMaxSpeed343105383)?FMath::Clamp(AIInitialRollingMaxSpeed343105383,100.f,1800.f):1800.f;
+    // Account for the already drawn profile speed error without erasing it.
+    const float Limit=FMath::Min(1.65f*OriginalInput,MaxSpeed/(Scale*FMath::Max(1.f,Ratio)));
+    float Seed=0.f;
+    bool bUsedTwoPhase=false;
+    const auto Search=[&](bool bTwoPhase,float NominalSeed)
     {
-        const float Input=CandidateInput(Seed,OriginalInput,I,Pressure);
-        bool bDuplicate=false;
-        for (int32 J=0;J<I;++J) if (FMath::Abs(Input-Tested[J])<1.f) bDuplicate=true;
-        Tested[I]=Input;
-        if (bDuplicate || Input<=0.f) continue;
-        FQuality Q;
-        if (!Inspect(Direction,Input,Q) || !Q.Accept(Arrival,Stop)) continue;
-        const float Score=Q.Score();
-        if (Score<BestScore) { BestScore=Score; BestInput=Input; Best=Q; }
+        BestInput=0.f; BestScore=TNumericLimits<float>::Max(); Best=FQuality();
+        float Tested[5]={0.f,0.f,0.f,0.f,0.f};
+        const float Factors[]={1.f,.94f,1.06f,.88f,1.12f};
+        const float Floor=FMath::Min(Limit,OriginalInput*(.60f+.30f*(FMath::IsFinite(Pressure)?FMath::Clamp(Pressure,0.f,1.f):1.f)));
+        for (int32 I=0;I<5;++I)
+        {
+            const float Input=bTwoPhase?FMath::Clamp(NominalSeed*Factors[I],Floor,Limit):CandidateInput(NominalSeed,OriginalInput,I,Pressure);
+            bool bDuplicate=false;
+            for (int32 J=0;J<I;++J) if (FMath::Abs(Input-Tested[J])<1.f) bDuplicate=true;
+            Tested[I]=Input;
+            if (bDuplicate || Input<=0.f) continue;
+            FQuality Q;
+            if (!Inspect(Direction,Input,bTwoPhase,Q) || !Q.Accept(Arrival,Stop)) continue;
+            const float Score=Q.Score();
+            if (Score<BestScore) { BestScore=Score; BestInput=Input; Best=Q; }
+        }
+        if (BestInput<=0.f) return false;
+        const float Input=BestInput*Ratio;
+        Actual=FQuality();
+        return FMath::IsFinite(Input) && Input>0.f && Inspect(ActualDirection,Input,bTwoPhase,Actual) &&
+            !Ball->WouldDribbleTouchCrossOwnBody341(this,ActualDirection,Input,0.f);
+    };
+    if (bUseAITwoPhasePrediction343105383)
+    {
+        const bool bSeed=Limit>0.f && Ball->FindTwoPhaseAutoPassInput343105383(Direction,Distance,Limit,true,Seed);
+        if (bSeed) bUsedTwoPhase=Search(true,Seed);
+        if (!bUsedTwoPhase && bLogAITwoPhasePrediction343105383)
+        {
+            UE_LOG(LogTemp,Display,TEXT("[AIModel343105383] FALLBACK turn=%u why=%s"),TurnDiag3Id,
+                bSeed?TEXT("NO_SAFE_CANDIDATE"):TEXT("MODEL_OR_RANGE"));
+        }
     }
-    if (BestInput<=0.f) return Skip(TEXT("NO_PLAN"));
-    // Preserve the single original profile speed draw; do not optimize away
-    // the player's accuracy error or draw fresh random errors per candidate.
-    const float ActualInput=BestInput*(AdjustedInput/OriginalInput);
-    FQuality Actual;
-    if (!FMath::IsFinite(ActualInput) || ActualInput<=0.f || !Inspect(ActualDirection,ActualInput,Actual))
-        return Skip(TEXT("ACTUAL_PATH"));
-    if (Ball->WouldDribbleTouchCrossOwnBody341(this,ActualDirection,ActualInput,0.f)) return Skip(TEXT("SELF_PATH"));
+    if (!bUsedTwoPhase && !Search(false,LegacySeed)) return Skip(TEXT("NO_SAFE_PLAN"));
+    const float ActualInput=BestInput*Ratio;
+    if (bLogAITwoPhasePrediction343105383 && bUseAITwoPhasePrediction343105383)
+    {
+        UE_LOG(LogTemp,Display,TEXT("[AIModel343105383] PLAN turn=%u two=%d seed=%.0f input=%.0f"),TurnDiag3Id,bUsedTwoPhase?1:0,Seed,ActualInput);
+        UE_LOG(LogTemp,Display,TEXT("[AIModel343105383] PRED turn=%u end=%.0f entry=%.0f"),TurnDiag3Id,Actual.End,Actual.EntrySpeed);
+    }
     if (bLogAIInitialRollingLaunch34310538)
     {
         UE_LOG(LogTemp,Display,TEXT("[AILaunch34310538] PLAN turn=%u d=%.0f raw=%.0f old=%.0f"),TurnDiag3Id,Distance,BestInput,OriginalInput);

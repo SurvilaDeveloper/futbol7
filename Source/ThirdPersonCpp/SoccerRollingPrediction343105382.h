@@ -64,7 +64,7 @@ namespace SoccerRollingPrediction343105382
     {
         if (!IsModelValid(M) || !std::isfinite(Dt) || Dt < 0.0 || Dt > .20 ||
             !std::isfinite(S.Speed) || !std::isfinite(S.Spin) || !std::isfinite(S.Distance) ||
-            !std::isfinite(S.Time) || S.Speed < 0.0 || S.Speed > 5000.0 || S.Time < 0.0 || S.Time + Dt > 2.0)
+            !std::isfinite(S.Time) || S.Speed < 0.0 || S.Speed > 5000.0 || S.Time < 0.0 || S.Time + Dt > 4.001)
             return false;
         double Left = Dt;
         while (Left > 1.e-9)
@@ -108,5 +108,39 @@ namespace SoccerRollingPrediction343105382
             S.Time += H; Left -= H;
         }
         return std::isfinite(S.Distance) && std::isfinite(S.Speed) && std::isfinite(S.Spin);
+    }
+
+    inline bool Range(const FModel& M, double Speed, double Spin, double& OutDistance)
+    {
+        FState S;
+        if (!Initialize(M, Speed, Spin, S)) return false;
+        for (int I=0; I<40 && S.Speed>0.0; ++I)
+            if (!Advance(M,S,.1)) return false;
+        OutDistance=S.Distance;
+        return S.Speed==0.0 && std::isfinite(OutDistance);
+    }
+
+    // Invert the same model used to forecast the chosen launch. The spin is
+    // retained by DribbleTouch but zero for KickRollingAutoPass34310538.
+    inline bool SolveSpeed(const FModel& M, double Distance, double Spin,
+        double MaxSpeed, double& OutSpeed)
+    {
+        OutSpeed=0.0;
+        if (!IsModelValid(M) || !std::isfinite(Distance) || Distance<=0.0 ||
+            !std::isfinite(Spin) || Spin < -5.0 || !std::isfinite(MaxSpeed) || MaxSpeed>5000.0) return false;
+        double Lo=std::fmax(M.StopSpeed+1.0,Spin), Hi=MaxSpeed, D=0.0;
+        if (Lo>Hi || !Range(M,Hi,Spin,D)) return false;
+        // A capped seed may still settle inside the accepted arrival zone.
+        if (D<=Distance) { OutSpeed=Hi; return true; }
+        if (!Range(M,Lo,Spin,D)) return false;
+        if (D>=Distance) { OutSpeed=Lo; return true; }
+        for (int I=0; I<14; ++I)
+        {
+            const double Mid=.5*(Lo+Hi);
+            if (!Range(M,Mid,Spin,D)) return false;
+            if (D<Distance) Lo=Mid; else Hi=Mid;
+        }
+        OutSpeed=.5*(Lo+Hi);
+        return true;
     }
 }

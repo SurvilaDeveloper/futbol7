@@ -693,6 +693,12 @@ private:
         bool bLogAIRollingCalibration343105381 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Rolling Calibration 343105381")
         bool bPreferAISettledRolling343105381 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Two Phase Prediction 343105383")
+        bool bUseAITwoPhasePrediction343105383 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Two Phase Prediction 343105383")
+        bool bLogAITwoPhasePrediction343105383 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Two Phase Prediction 343105383", meta=(ClampMin="100.0", ClampMax="1800.0"))
+        float AIInitialRollingMaxSpeed343105383 = 1800.f;
     float PlanAIInitialRollingLaunch34310538(ASoccerBall* Ball, const FVector& Target,
         const FVector& ExecutedTarget, float OriginalInput, float AdjustedInput) const;
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Shared Reception 34310537")

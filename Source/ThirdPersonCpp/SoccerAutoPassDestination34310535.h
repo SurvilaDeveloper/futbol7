@@ -35,6 +35,7 @@ namespace SoccerAutoPassDestination34310535
         bool bCanPredict = true;
         // Opt-in for the AI experiment; human defaults to the old policy.
         bool bPreferSettledRolling343105381 = false;
+        bool bUseTwoPhase343105383 = false;
     };
     struct FUpdate
     {
@@ -45,6 +46,7 @@ namespace SoccerAutoPassDestination34310535
         bool bForecast = false;
         bool bValid = false;
         bool bStall = false;
+        bool bUsedTwoPhase343105383 = false;
         FPreview Preview;
     };
     struct FChoice
@@ -54,6 +56,7 @@ namespace SoccerAutoPassDestination34310535
         float Input = 0.f;
         bool bProgress = false;
         bool bPreferredRolling343105381 = false;
+        bool bUsedTwoPhase343105383 = false;
     };
     struct FState
     {

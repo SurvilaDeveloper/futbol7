@@ -296,6 +296,14 @@ public:
         return BuildPredictedTrajectoryInternal(Horizon, Step, OutSamples, &Launch, false);
     }
 
+    // Opt-in straight ground model. The default general predictor stays intact.
+    bool BuildPredictedTwoPhaseAutoPass343105383(const FVector& Direction, float Input, bool bResetSpin,
+        float Horizon, float Step, TArray<FSoccerBallTrajectorySample>& OutSamples) const;
+    bool BuildPredictedTwoPhaseLive343105383(float Horizon, float Step,
+        TArray<FSoccerBallTrajectorySample>& OutSamples) const;
+    bool FindTwoPhaseAutoPassInput343105383(const FVector& Direction, float Distance, float MaxInput,
+        bool bResetSpin, float& OutInput) const;
+
     void DribbleTouch(
         const FVector& Direction,
         float TouchSpeed,
@@ -363,6 +371,11 @@ private:
         FVector ShadowDirection = FVector::ZeroVector;
         SoccerRollingPrediction343105382::FModel ShadowModel;
         SoccerRollingPrediction343105382::FState ShadowState;
+        // Game-clock estimates for the launch frame are diagnostic only.
+        bool bOriginValid343105383=false;
+        float LaunchFrameDelta343105383=0.f;
+        SoccerRollingPrediction343105382::FModel OriginModel343105383;
+        SoccerRollingPrediction343105382::FState OriginState343105383;
     };
     FRollingCalibration343105381 RollingCalibration343105381;
     void SampleRollingCalibration343105381(const TCHAR* Phase);
@@ -639,6 +652,10 @@ private:
     bool CalculateTargetKickLaunch(const FVector& TargetLocation, float HorizontalSpeed,
         float MinTravelTime, float MaxTravelTime, bool bAirTarget, FVector& OutLaunchVelocity,
         float& OutTravelTime, float& OutBaseHorizontalSpeed, bool& bOutShortGround) const;
+    bool CaptureTwoPhaseModel343105383(const FVector& Direction, bool bResetSpin,
+        SoccerRollingPrediction343105382::FModel& Model, double& Spin) const;
+    bool BuildTwoPhaseGroundPath343105383(const FVector& Direction, float Speed, bool bResetSpin,
+        float Horizon, float Step, TArray<FSoccerBallTrajectorySample>& OutSamples) const;
     bool BuildPredictedTrajectoryInternal(float MaxPredictionTime, float SampleInterval,
         TArray<FSoccerBallTrajectorySample>& OutSamples, const FVector* HypotheticalLaunchVelocity,
         bool bUseLiveCache = true) const;

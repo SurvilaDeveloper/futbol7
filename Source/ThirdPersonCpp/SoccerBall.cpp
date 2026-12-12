@@ -3274,6 +3274,123 @@ bool ASoccerBall::WouldChargedKickCrossOwnBody341(const ASoccerCharacterBase* Ki
     return !Preview.bValid || Preview.bStaticBlocked || (bUseKickDiag23PredictiveGuard && Preview.bRelativeBlocked);
 }
 
+bool ASoccerBall::CaptureTwoPhaseModel343105383(const FVector& Direction, bool bResetSpin,
+    SoccerRollingPrediction343105382::FModel& Model, double& Spin) const
+{
+    const FVector Dir=Direction.GetSafeNormal2D();
+    const float Radius=GetBallRadiusCm();
+    if (!BallMesh || !GetWorld() || !IsNearGroundForPrediction() || Dir.ContainsNaN() || Dir.IsNearlyZero() ||
+        !FMath::IsFinite(Radius) || Radius<5.f || Radius>30.f ||
+        FMath::Abs(GetActorLocation().Z-CachedPredictionGroundZ-Radius)>5.f ||
+        FMath::Abs(GetBallPhysicsVelocity().Z)>10.f) return false;
+    // The calibration was obtained with the configured ground damping. If
+    // physical settings are changed, opt out rather than extrapolate blindly.
+    if (!FMath::IsNearlyEqual(GroundLinearDamping,1.8f,.05f) ||
+        !FMath::IsNearlyEqual(GroundAngularDamping,3.f,.05f)) return false;
+    Model.LinearDamping=GroundLinearDamping;
+    Model.AngularDamping=GroundAngularDamping;
+    Model.SlideAcceleration=RollingShadowSlideAcceleration343105382;
+    Model.SpinGain=RollingShadowSpinGain343105382;
+    Model.RollDamping=RollingShadowDamping343105382;
+    Model.StopSpeed=GetRollingStopSpeed34393();
+    Spin=0.0;
+    if (!bResetSpin)
+    {
+        const FVector Omega=BallMesh->GetPhysicsAngularVelocityInDegrees()*FMath::DegreesToRadians(1.f);
+        const FVector Tangent=FVector::CrossProduct(Omega,FVector::UpVector)*Radius;
+        Spin=FVector::DotProduct(Tangent,Dir);
+        const float Side=(Tangent-Dir*static_cast<float>(Spin)).Size2D();
+        if (Omega.ContainsNaN() || !FMath::IsFinite(Side) || Side>FMath::Max(15.f,.10f*GetBallPhysicsVelocity().Size2D()) ||
+            FMath::Abs(Omega.Z)*Radius>15.f || Spin < -5.0) return false;
+    }
+    return SoccerRollingPrediction343105382::IsModelValid(Model);
+}
+
+bool ASoccerBall::FindTwoPhaseAutoPassInput343105383(const FVector& Direction, float Distance, float MaxInput,
+    bool bResetSpin, float& OutInput) const
+{
+    OutInput=0.f;
+    float Scale=0.f,Damping=0.f;
+    SoccerRollingPrediction343105382::FModel Model;
+    double Spin=0.0,Speed=0.0;
+    if (!FMath::IsFinite(MaxInput) || MaxInput<=0.f || !GetRollingDribbleModel34391(Scale,Damping) ||
+        !CaptureTwoPhaseModel343105383(Direction,bResetSpin,Model,Spin) ||
+        !SoccerRollingPrediction343105382::SolveSpeed(Model,Distance,Spin,
+            FMath::Min(1800.f,MaxInput*Scale),Speed)) return false;
+    OutInput=static_cast<float>(Speed)/Scale;
+    return FMath::IsFinite(OutInput) && OutInput>0.f;
+}
+
+bool ASoccerBall::BuildTwoPhaseGroundPath343105383(const FVector& Direction, float Speed, bool bResetSpin,
+    float Horizon, float Step, TArray<FSoccerBallTrajectorySample>& OutSamples) const
+{
+    OutSamples.Reset();
+    using namespace SoccerRollingPrediction343105382;
+    FModel Model; FState State; double Spin=0.0;
+    const FVector Dir=Direction.GetSafeNormal2D(), Start=GetActorLocation();
+    if (Start.ContainsNaN() || !FMath::IsFinite(Speed) || Speed>1800.f ||
+        !FMath::IsFinite(Horizon) || Horizon<=0.f || !FMath::IsFinite(Step) || Step<=0.f ||
+        !CaptureTwoPhaseModel343105383(Dir,bResetSpin,Model,Spin) || !Initialize(Model,Speed,Spin,State)) return false;
+    const float Radius=GetBallRadiusCm();
+    const float Limit=FMath::Min(4.f,Horizon), Interval=FMath::Clamp(Step,.02f,.10f);
+    const float Ground=CachedPredictionGroundZ;
+    UWorld* World=GetWorld();
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(SoccerBallTrajectoryPrediction),false,this);
+    Query.AddIgnoredActor(this);
+    FCollisionObjectQueryParams Objects;
+    Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+    Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+    Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
+    const FCollisionShape Shape=FCollisionShape::MakeSphere(FMath::Max(1.f,Radius*.90f));
+    FVector Previous=Start;
+    const auto Add=[&](float T,const FVector& P)
+    {
+        FSoccerBallTrajectorySample Sample;
+        Sample.TimeFromNow=T; Sample.Location=P;
+        Sample.Velocity=Dir*static_cast<float>(State.Speed);
+        Sample.bBallStopped=State.Speed==0.0; Sample.bNearGround=true;
+        OutSamples.Add(Sample);
+    };
+    Add(0.f,Start);
+    // The scalar model is only for a flat, clear path. A collision or changed
+    // floor invalidates the entire preview, never a fabricated clean prefix.
+    // No ball/player transform or physics setting is changed here.
+    double Time=0.0;
+    while (Time<Limit-1.e-6 && State.Speed>0.0)
+    {
+        const double Dt=std::fmin(static_cast<double>(Interval),Limit-Time);
+        if (!Advance(Model,State,Dt)) { OutSamples.Reset(); return false; }
+        Time+=Dt;
+        const FVector Next=Start+Dir*static_cast<float>(State.Distance);
+        FHitResult Hit, Floor;
+        const bool bBlocked=World->SweepSingleByObjectType(Hit,Previous,Next,FQuat::Identity,Objects,Shape,Query) && Hit.bBlockingHit;
+        const bool bFloor=World->LineTraceSingleByChannel(Floor,Next+FVector::UpVector*2.f,
+            Next-FVector::UpVector*(Radius+8.f),ECC_Visibility,Query) && Floor.bBlockingHit &&
+            Floor.ImpactNormal.Z>=.98f && FMath::Abs(Floor.ImpactPoint.Z-Ground)<=3.f;
+        if (bBlocked || !bFloor || Next.ContainsNaN()) { OutSamples.Reset(); return false; }
+        Add(static_cast<float>(Time),Next); Previous=Next;
+    }
+    return OutSamples.Num()>1;
+}
+
+bool ASoccerBall::BuildPredictedTwoPhaseAutoPass343105383(const FVector& Direction, float Input, bool bResetSpin,
+    float Horizon, float Step, TArray<FSoccerBallTrajectorySample>& OutSamples) const
+{
+    OutSamples.Reset();
+    if (!FMath::IsFinite(Input) || Input<=0.f) return false;
+    return BuildTwoPhaseGroundPath343105383(Direction,
+        GetScaledHorizontalLaunchSpeed(Input,0.f,SessionDribbleHorizontalScale),bResetSpin,Horizon,Step,OutSamples);
+}
+
+bool ASoccerBall::BuildPredictedTwoPhaseLive343105383(float Horizon, float Step,
+    TArray<FSoccerBallTrajectorySample>& OutSamples) const
+{
+    OutSamples.Reset();
+    if (!IsAvailableForTrajectoryPrediction()) return false;
+    const FVector V=GetBallPhysicsVelocity();
+    return BuildTwoPhaseGroundPath343105383(V.GetSafeNormal2D(),V.Size2D(),false,Horizon,Step,OutSamples);
+}
+
 bool ASoccerBall::KickRollingAutoPass34310538(const FVector& Direction, float Input)
 {
     const FVector SafeDirection=Direction.GetSafeNormal2D();
@@ -4375,6 +4492,15 @@ void ASoccerBall::BeginRollingCalibration343105381(ASoccerCharacterBase* Kicker,
     S.Revision=GetTrajectoryRevision(); S.Mark=Mark;
     S.LaunchFrame=GFrameCounter; S.LaunchTime=GetWorld()->GetTimeSeconds();
     S.LaunchLocation=P; S.LaunchVelocity=V;
+    if (bLogRollingShadow343105382)
+    {
+        S.LaunchFrameDelta343105383=GetWorld()->GetDeltaSeconds();
+        double Spin=0.0;
+        S.bOriginValid343105383=CaptureTwoPhaseModel343105383(V.GetSafeNormal2D(),false,S.OriginModel343105383,Spin) &&
+            SoccerRollingPrediction343105382::Initialize(S.OriginModel343105383,V.Size2D(),Spin,S.OriginState343105383);
+        UE_LOG(LogTemp,Display,TEXT("[AIRoll343105383] ORIGIN turn=%u ok=%d v=%.1f u=%.1f"),Turn,
+            S.bOriginValid343105383?1:0,V.Size2D(),Spin);
+    }
     UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] START turn=%u s=%u b=%.1f"),Turn,S.Serial,V.Size2D());
     UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] CONFIG turn=%u damp=%.2f post=%d"),Turn,
         BallMesh->GetLinearDamping(),bKickDiag24PostPhysicsActive?1:0);
@@ -4403,6 +4529,17 @@ void ASoccerBall::SampleRollingCalibration343105381(const TCHAR* Phase)
     { EndRollingCalibration343105381(TEXT("RULE_OR_TOUCH")); return; }
     const float Now=GetWorld()->GetTimeSeconds(), Age=Now-S.LaunchTime;
     if (Age<0.f || Age>.85f) { EndRollingCalibration343105381(TEXT("TIME")); return; }
+    // Compare from the actual launch state as well, but the frame clock is
+    // only an estimate of elapsed PhysX time. Never use this for decisions.
+    const auto LogOrigin343105383=[&](float EstimatedTime,int32 Ref)
+    {
+        if (!S.bOriginValid343105383 || !bKickDiag24PostPhysicsActive || EstimatedTime<=0.f || EstimatedTime>.20f) return;
+        auto State=S.OriginState343105383;
+        if (!SoccerRollingPrediction343105382::Advance(S.OriginModel343105383,State,EstimatedTime)) return;
+        UE_LOG(LogTemp,Display,TEXT("[AIRoll343105383] CLOCK turn=%u ref=%d est=%.1f"),S.Turn,Ref,EstimatedTime*1000.f);
+        UE_LOG(LogTemp,Display,TEXT("[AIRoll343105383] V turn=%u real=%.1f pred=%.1f"),S.Turn,GetBallPhysicsVelocity().Size2D(),State.Speed);
+        UE_LOG(LogTemp,Display,TEXT("[AIRoll343105383] X turn=%u real=%.1f pred=%.1f"),S.Turn,FVector::Dist2D(GetActorLocation(),S.LaunchLocation),State.Distance);
+    };
     // Same-frame post-physics observation: do not infer elapsed physics time
     // from the game clock. Retain the existing next-frame fit reference.
     if (GFrameCounter==S.LaunchFrame)
@@ -4412,6 +4549,7 @@ void ASoccerBall::SampleRollingCalibration343105381(const TCHAR* Phase)
             S.bSameFrameLogged=true;
             UE_LOG(LogTemp,Display,TEXT("[AIRoll343105382] SAME turn=%u b=%.1f dx=%.1f"),S.Turn,
                 GetBallPhysicsVelocity().Size2D(),FVector::Dist2D(GetActorLocation(),S.LaunchLocation));
+            LogOrigin343105383(S.LaunchFrameDelta343105383,0);
         }
         return;
     }
@@ -4425,6 +4563,7 @@ void ASoccerBall::SampleRollingCalibration343105381(const TCHAR* Phase)
         // not from an assumed full physics step at the Notify timestamp.
         S.bReferenced=true; S.ReferenceTime=Now; S.LastTime=Now; S.LastFrame=GFrameCounter;
         S.ReferenceLocation=P; S.LastVelocity=V;
+        LogOrigin343105383(Age+S.LaunchFrameDelta343105383,1);
         UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] FIRST turn=%u %s ms=%.1f"),S.Turn,Phase,Age*1000.f);
         UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] FIRST_V turn=%u b=%.1f dx=%.1f"),S.Turn,V.Size2D(),FVector::Dist2D(P,S.LaunchLocation));
         UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] FIRST_SPIN turn=%u z=%.1f w=%.1f hits=%d"),S.Turn,
