@@ -15,6 +15,8 @@ namespace SoccerAutoPassDestination34310535
         float End = TNumericLimits<float>::Max();
         bool bArrival = false;
         bool bComplete = false;
+        float EntrySpeed = TNumericLimits<float>::Max();
+        bool bCleanGroundPath = true;
     };
     struct FInput
     {
@@ -31,6 +33,8 @@ namespace SoccerAutoPassDestination34310535
         float MinTravelTime = .7f;
         float MaxTravelTime = 2.5f;
         bool bCanPredict = true;
+        // Opt-in for the AI experiment; human defaults to the old policy.
+        bool bPreferSettledRolling343105381 = false;
     };
     struct FUpdate
     {
@@ -49,6 +53,7 @@ namespace SoccerAutoPassDestination34310535
         bool bRolling = false;
         float Input = 0.f;
         bool bProgress = false;
+        bool bPreferredRolling343105381 = false;
     };
     struct FState
     {

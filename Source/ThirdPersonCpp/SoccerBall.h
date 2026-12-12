@@ -193,6 +193,10 @@ public:
     // Uses the dribble scale and the exact grounded rolling preview.
     bool KickRollingAutoPass34310538(const FVector& Direction, float Input);
 
+    // Observational only, armed after a confirmed rolling initial launch.
+    void BeginRollingCalibration343105381(ASoccerCharacterBase* Kicker, uint32 Turn, const FVector& Mark);
+    void EndRollingCalibration343105381(const TCHAR* Reason);
+
     void KickToTarget(
         const FVector& TargetLocation,
         float HorizontalSpeed,
@@ -331,6 +335,21 @@ private:
         TArray<FSoccerBallTrajectorySample> Baseline, Refreshed;
     };
     FTurnBallTrace34221 TurnBallTrace34221;
+    struct FRollingCalibration343105381
+    {
+        bool bActive = false, bReferenced = false;
+        TWeakObjectPtr<ASoccerCharacterBase> Kicker;
+        uint32 Turn = 0, Serial = 0;
+        int32 Revision = 0, GroundHits = 0, Samples = 0;
+        uint64 LaunchFrame = 0, LastFrame = 0;
+        float LaunchTime = 0.f, ReferenceTime = 0.f, LastTime = 0.f;
+        FVector LaunchLocation = FVector::ZeroVector, LaunchVelocity = FVector::ZeroVector;
+        FVector ReferenceLocation = FVector::ZeroVector, LastVelocity = FVector::ZeroVector;
+        FVector Mark = FVector::ZeroVector;
+        TArray<FSoccerBallTrajectorySample> Baseline;
+    };
+    FRollingCalibration343105381 RollingCalibration343105381;
+    void SampleRollingCalibration343105381(const TCHAR* Phase);
     // Last actual DribbleTouch, retained even before the trace is armed.
     float LastDribbleTime34221 = -1000.f, LastDribbleInput34221 = 0.f;
     float LastDribbleScale34221 = 0.f, LastDribbleActual34221 = 0.f;

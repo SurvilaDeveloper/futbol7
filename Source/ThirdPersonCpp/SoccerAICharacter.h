@@ -689,6 +689,10 @@ private:
         bool bUseAIInitialRollingLaunch34310538 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Initial Launch 34310538")
         bool bLogAIInitialRollingLaunch34310538 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Rolling Calibration 343105381")
+        bool bLogAIRollingCalibration343105381 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Rolling Calibration 343105381")
+        bool bPreferAISettledRolling343105381 = true;
     float PlanAIInitialRollingLaunch34310538(ASoccerBall* Ball, const FVector& Target,
         const FVector& ExecutedTarget, float OriginalInput, float AdjustedInput) const;
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Auto Pass|Shared Reception 34310537")

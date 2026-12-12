@@ -10,7 +10,10 @@ namespace SoccerAutoPassDestination34310535
 		FPreview Result;
 		for (const FSoccerBallTrajectorySample& Sample : Samples)
 		{
-			if (Sample.Location.ContainsNaN() || Sample.Velocity.ContainsNaN() || !FMath::IsFinite(Sample.TimeFromNow)) break;
+			if (Sample.Location.ContainsNaN() || Sample.Velocity.ContainsNaN() || !FMath::IsFinite(Sample.TimeFromNow))
+            { Result.bCleanGroundPath = false; break; }
+            if (!Sample.bNearGround || Sample.bHitObstacle || Sample.bTrajectoryTerminated)
+                Result.bCleanGroundPath = false;
 			const float Distance = FVector::Dist2D(Sample.Location, Target);
 			Result.End = Distance;
 			const float Height = Sample.Location.Z - GroundZ;
@@ -21,7 +24,11 @@ namespace SoccerAutoPassDestination34310535
 			if (bPlayable && (bReachable || bStopped))
 			{
 				Result.Best = FMath::Min(Result.Best, Distance);
-				if (Distance <= Arrival) Result.bArrival = true;
+				if (Distance <= Arrival)
+                {
+                    if (!Result.bArrival) Result.EntrySpeed = Sample.Velocity.Size2D();
+                    Result.bArrival = true;
+                }
 			}
 			if (Sample.bBallStopped || Sample.bTrajectoryTerminated)
 			{
@@ -116,6 +123,17 @@ namespace SoccerAutoPassDestination34310535
         R.bRolling = R.RollingPreview.Best < TNumericLimits<float>::Max() &&
             ((R.RollingPreview.bArrival && !R.TargetPreview.bArrival) ||
             (R.RollingPreview.bArrival == R.TargetPreview.bArrival && R.RollingPreview.Best + 10.f < R.TargetPreview.Best));
+        // If both reach the accepted zone, don't buy a few centimetres of
+        // precision with a much faster ball. Require a complete, unobstructed
+        // grounded prediction which settles inside that same zone.
+        if (In.bPreferSettledRolling343105381 && !R.bRolling && R.RollingPreview.bArrival &&
+            R.TargetPreview.bArrival && R.RollingPreview.bComplete && R.RollingPreview.bCleanGroundPath &&
+            R.RollingPreview.End <= In.Arrival && R.RollingPreview.EntrySpeed <= FMath::Max(120.f, 2.f*In.StopSpeed) &&
+            R.RollingPreview.EntrySpeed + 60.f < R.TargetPreview.EntrySpeed)
+        {
+            R.bRolling = true;
+            R.bPreferredRolling343105381 = true;
+        }
         const FPreview& Chosen = R.bRolling ? R.RollingPreview : R.TargetPreview;
         R.bProgress = !(Chosen.Best >= Remaining - 10.f && !Chosen.bArrival);
         R.Input = R.bRolling ? RollingInput : In.RawTargetInput;

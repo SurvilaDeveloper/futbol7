@@ -58,7 +58,11 @@ namespace
                 PlayerLocation, PlayerVelocity, bLaunchCalled, Method);
             Ball.RecordHumanKick34222(HumanSnapshot, Requested, bLaunchCalled, Method);
         }
-        void MarkLaunch() { bLaunchCalled = true; }
+        void MarkLaunch()
+        {
+            Ball.EndRollingCalibration343105381(TEXT("NEW_LAUNCH"));
+            bLaunchCalled = true;
+        }
     private:
         ASoccerBall& Ball;
         const float Requested;
@@ -1735,6 +1739,7 @@ void ASoccerBall::TickPassiveContactPostPhysics24(float DeltaTime)
     UpdateKickSamplesDiag1();
     UpdateHumanKickSamples34222();
     SampleTurnBallTrace34221(TEXT("POST"), true);
+    SampleRollingCalibration343105381(TEXT("POST"));
 }
 
 void ASoccerBall::Tick(float DeltaTime)
@@ -1756,6 +1761,7 @@ void ASoccerBall::Tick(float DeltaTime)
     if (!BallMesh->IsSimulatingPhysics())
     {
         ResetPassiveCharacterBodyContactTracking(false);
+        EndRollingCalibration343105381(TEXT("NO_PHYSICS"));
         if (!bKickDiag24PostPhysicsActive) SampleTurnBallTrace34221(TEXT("PRIMARY"), true);
         return;
     }
@@ -1908,7 +1914,11 @@ void ASoccerBall::Tick(float DeltaTime)
         if (TurnBallTrace34221.bActive)
             TraceTurnBallEvent34221(TEXT("STOP"), nullptr, LinearVelocity, FVector::ZeroVector);
     }
-    if (!bKickDiag24PostPhysicsActive) SampleTurnBallTrace34221(TEXT("PRIMARY"), true);
+    if (!bKickDiag24PostPhysicsActive)
+    {
+        SampleTurnBallTrace34221(TEXT("PRIMARY"), true);
+        SampleRollingCalibration343105381(TEXT("PRIMARY"));
+    }
 }
 
 bool ASoccerBall::
@@ -2414,6 +2424,15 @@ void ASoccerBall::OnBallHit(
         )
     );
 
+    // Ground impulses are part of the phenomenon being measured. Other
+    // contacts contaminate the window and must not feed a damping estimate.
+    const bool bCalibrationGround343105381 = SafeImpactNormal.Z >= .55f &&
+        !Cast<ASoccerCharacterBase>(OtherActor) && !IsGoalNetComponent(OtherComp);
+    if (RollingCalibration343105381.bActive)
+    {
+        if (bCalibrationGround343105381) ++RollingCalibration343105381.GroundHits;
+        else EndRollingCalibration343105381(TEXT("ENGINE_CONTACT"));
+    }
     const bool bMeaningfulTrajectoryChange =
         IsGoalNetComponent(OtherComp) ||
         NormalImpulse.Size() >=
@@ -2438,7 +2457,10 @@ void ASoccerBall::OnBallHit(
     }
     if (bMeaningfulTrajectoryChange)
     {
+        const bool bOnlyGroundRevision343105381 = RollingCalibration343105381.bActive &&
+            bCalibrationGround343105381 && RollingCalibration343105381.Revision==GetTrajectoryRevision();
         MarkTrajectoryChanged();
+        if (bOnlyGroundRevision343105381) RollingCalibration343105381.Revision=GetTrajectoryRevision();
         if (auto* Character = Cast<ASoccerCharacterBase>(OtherActor))
         {
             KickDiag2Kicker.Reset();
@@ -3778,6 +3800,7 @@ void ASoccerBall::RecordKickDiag1(ASoccerAICharacter* Kicker,
 
 void ASoccerBall::NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool bPhysical, bool bEngineHit)
 {
+    if (bPhysical && IsValid(Character)) EndRollingCalibration343105381(TEXT("PLAYER_CONTACT"));
     if (bLogHumanKickDiag34222 && bPhysical && IsValid(Character))
         for (auto& Sample : HumanKickSamples34222)
         {
@@ -4035,6 +4058,7 @@ void ASoccerBall::UpdateKickSamplesDiag1(bool bClosing)
 
 void ASoccerBall::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    EndRollingCalibration343105381(TEXT("END_PLAY"));
     TurnBallTrace34221 = FTurnBallTrace34221();
     if (PostPhysicsContactTick24.IsTickFunctionRegistered())
         PostPhysicsContactTick24.UnRegisterTickFunction();
@@ -4337,4 +4361,98 @@ void ASoccerBall::UpdateHumanKickSamples34222(bool bClosing)
             S.Id,S.Self,S.Other,bKickDiag24PostPhysicsActive?1:0);
         HumanKickSamples34222.RemoveAtSwap(I,1,false);
     }
+}
+
+// 343105381: read-only, one bounded calibration window per rolling launch.
+void ASoccerBall::BeginRollingCalibration343105381(ASoccerCharacterBase* Kicker, uint32 Turn, const FVector& Mark)
+{
+    EndRollingCalibration343105381(TEXT("REPLACED"));
+    if (!IsValid(Kicker) || !GetWorld() || !BallMesh || !IsNearGroundForPrediction() || Mark.ContainsNaN()) return;
+    const FVector V=GetBallPhysicsVelocity(), P=GetActorLocation();
+    if (V.ContainsNaN() || P.ContainsNaN() || V.Size2D()<100.f) return;
+    auto& S=RollingCalibration343105381;
+    S.bActive=true; S.Kicker=Kicker; S.Turn=Turn; S.Serial=GetTargetKickLaunchSerial();
+    S.Revision=GetTrajectoryRevision(); S.Mark=Mark;
+    S.LaunchFrame=GFrameCounter; S.LaunchTime=GetWorld()->GetTimeSeconds();
+    S.LaunchLocation=P; S.LaunchVelocity=V;
+    UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] START turn=%u s=%u b=%.1f"),Turn,S.Serial,V.Size2D());
+    UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] CONFIG turn=%u damp=%.2f post=%d"),Turn,
+        BallMesh->GetLinearDamping(),bKickDiag24PostPhysicsActive?1:0);
+}
+
+void ASoccerBall::EndRollingCalibration343105381(const TCHAR* Reason)
+{
+    auto& S=RollingCalibration343105381;
+    if (!S.bActive) return;
+    UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] END turn=%u why=%s n=%d"),S.Turn,Reason,S.Samples);
+    S=FRollingCalibration343105381();
+}
+
+void ASoccerBall::SampleRollingCalibration343105381(const TCHAR* Phase)
+{
+    auto& S=RollingCalibration343105381;
+    if (!S.bActive) return;
+    if (!GetWorld() || !BallMesh || !BallMesh->IsSimulatingPhysics() || !S.Kicker.IsValid())
+    { EndRollingCalibration343105381(TEXT("CONTEXT")); return; }
+    if (GetTargetKickLaunchSerial()!=S.Serial || GetTrajectoryRevision()!=S.Revision)
+    { EndRollingCalibration343105381(TEXT("CHANGED")); return; }
+    auto* M=ResolveMatchManager();
+    if (!IsValid(M) || M->GetSoccerBall()!=this || M->GetMatchPlayState()!=ESoccerMatchPlayState::Playing ||
+        !M->IsMatchPeriodGameplayActive() || IsValid(M->GetPossessingCharacter()) ||
+        (IsValid(M->GetLastTouchCharacter()) && M->GetLastTouchCharacter()!=S.Kicker.Get()))
+    { EndRollingCalibration343105381(TEXT("RULE_OR_TOUCH")); return; }
+    const float Now=GetWorld()->GetTimeSeconds(), Age=Now-S.LaunchTime;
+    if (Age<0.f || Age>.85f) { EndRollingCalibration343105381(TEXT("TIME")); return; }
+    if (GFrameCounter==S.LaunchFrame || GFrameCounter==S.LastFrame) return;
+    const FVector P=GetActorLocation(), V=GetBallPhysicsVelocity();
+    if (P.ContainsNaN() || V.ContainsNaN() || !IsNearGroundForPrediction())
+    { EndRollingCalibration343105381(TEXT("GROUND")); return; }
+    if (!S.bReferenced)
+    {
+        // The launch can occur mid-frame. Fit from the first resolved sample,
+        // not from an assumed full physics step at the Notify timestamp.
+        S.bReferenced=true; S.ReferenceTime=Now; S.LastTime=Now; S.LastFrame=GFrameCounter;
+        S.ReferenceLocation=P; S.LastVelocity=V;
+        UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] FIRST turn=%u %s ms=%.1f"),S.Turn,Phase,Age*1000.f);
+        UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] FIRST_V turn=%u b=%.1f dx=%.1f"),S.Turn,V.Size2D(),FVector::Dist2D(P,S.LaunchLocation));
+        UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] FIRST_SPIN turn=%u z=%.1f w=%.1f hits=%d"),S.Turn,
+            V.Z,BallMesh->GetPhysicsAngularVelocityInDegrees().Size(),S.GroundHits);
+        // Live predictor keeps the measured angular velocity; do not use an
+        // override launch which would reset the simulated spin to zero.
+        if (!BuildPredictedTrajectoryInternal(.75f,.02f,S.Baseline,nullptr,false) || S.Baseline.Num()<2)
+            EndRollingCalibration343105381(TEXT("NO_PREVIEW"));
+        return;
+    }
+    const float Dt=Now-S.LastTime, T=Now-S.ReferenceTime;
+    if (Dt<.095f) return;
+    S.LastFrame=GFrameCounter;
+    FVector PP,PV,PrevPP,PrevPV;
+    bool Obstacle=false,Bounce=false,PrevObstacle=false,PrevBounce=false;
+    if (!SampleTurnTrajectory34221(S.Baseline,T,PP,PV,Obstacle,Bounce) ||
+        !SampleTurnTrajectory34221(S.Baseline,S.LastTime-S.ReferenceTime,PrevPP,PrevPV,PrevObstacle,PrevBounce))
+    { EndRollingCalibration343105381(TEXT("PREVIEW_END")); return; }
+    bool bCleanPrediction=true;
+    for (const auto& Sample:S.Baseline)
+    {
+        if (Sample.TimeFromNow<S.LastTime-S.ReferenceTime-.02f) continue;
+        if (Sample.TimeFromNow>T+.02f) break;
+        if (!Sample.bNearGround || Sample.bHitObstacle || Sample.bAfterBounce || Sample.bTrajectoryTerminated)
+        { bCleanPrediction=false; break; }
+    }
+    const float B=V.Size2D(), Old=S.LastVelocity.Size2D(), Pred=PV.Size2D(), PredOld=PrevPV.Size2D();
+    const bool bFit=bCleanPrediction && Dt<=.18f && B>40.f && Old>40.f && Pred>40.f && PredOld>40.f &&
+        FVector::DotProduct(V.GetSafeNormal2D(),S.LastVelocity.GetSafeNormal2D())>.98f &&
+        !Obstacle && !PrevObstacle && !Bounce && !PrevBounce;
+    const float K=bFit?FMath::Loge(Old/B)/Dt:0.f, KP=bFit?FMath::Loge(PredOld/Pred)/Dt:0.f;
+    ++S.Samples;
+    UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] SAMPLE turn=%u ms=%.0f dt=%.1f"),S.Turn,T*1000.f,Dt*1000.f);
+    UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] SPEED turn=%u real=%.1f pred=%.1f"),S.Turn,B,Pred);
+    UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] MOVE turn=%u real=%.1f pred=%.1f"),S.Turn,
+        FVector::Dist2D(P,S.ReferenceLocation),FVector::Dist2D(PP,S.ReferenceLocation));
+    UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] FIT turn=%u k=%.2f kp=%.2f ok=%d"),S.Turn,K,KP,bFit?1:0);
+    UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] STATE turn=%u damp=%.2f hits=%d"),S.Turn,BallMesh->GetLinearDamping(),S.GroundHits);
+    UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] SPIN turn=%u z=%.1f w=%.1f"),S.Turn,V.Z,BallMesh->GetPhysicsAngularVelocityInDegrees().Size());
+    UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] MARK turn=%u real=%.1f pred=%.1f"),S.Turn,FVector::Dist2D(P,S.Mark),FVector::Dist2D(PP,S.Mark));
+    S.LastTime=Now; S.LastVelocity=V;
+    if (T>=.60f || B<=40.f) EndRollingCalibration343105381(TEXT("COMPLETE"));
 }

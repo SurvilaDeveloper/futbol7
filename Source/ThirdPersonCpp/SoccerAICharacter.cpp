@@ -2444,6 +2444,7 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
     In.MaxHeight=AIPendingKickMaximumPhysicalContactHeight;
     In.StopSpeed=AISharedDestinationStopSpeed34310535;
     In.RawTargetInput=AISharedDestinationInput34310535;
+    In.bPreferSettledRolling343105381=bPreferAISettledRolling343105381;
     In.MinTravelTime=AISharedDestinationMin34310535;
     In.MaxTravelTime=AISharedDestinationMax34310535;
     const auto Result=AISharedDestination34310535.Update(*Ball,In,Now,bAISharedDestinationZone34310535);
@@ -2541,6 +2542,17 @@ bool ASoccerAICharacter::UpdateAISharedDestination34310535(ASoccerMatchManager* 
         UE_LOG(LogTemp,Display,TEXT("[AIDest34310535] CAND id=%u roll=%.0f kick=%.0f"),AISharedDestinationId34310535,
             Choice.RollingPreview.Best<TNumericLimits<float>::Max()?Choice.RollingPreview.Best:-1.f,
             Choice.TargetPreview.Best<TNumericLimits<float>::Max()?Choice.TargetPreview.Best:-1.f);
+    }
+    if (bLogAIRollingCalibration343105381)
+    {
+        const auto& R=Choice.RollingPreview;
+        const auto& T=Choice.TargetPreview;
+        UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] CHOICE id=%u pref=%d roll=%d"),
+            AISharedDestinationId34310535,Choice.bPreferredRolling343105381?1:0,Choice.bRolling?1:0);
+        UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] ENTRY id=%u r=%.0f t=%.0f"),AISharedDestinationId34310535,
+            R.bArrival?R.EntrySpeed:-1.f,T.bArrival?T.EntrySpeed:-1.f);
+        UE_LOG(LogTemp,Display,TEXT("[AIRoll343105381] SETTLE id=%u end=%.0f ok=%d"),AISharedDestinationId34310535,
+            R.End<TNumericLimits<float>::Max()?R.End:-1.f,(R.bComplete&&R.bCleanGroundPath)?1:0);
     }
     if (!Choice.bProgress)
     {
@@ -4116,6 +4128,8 @@ void ASoccerAICharacter::ExecuteAIAutoPassImmediate(
             }
         }
         if (!bSent34310538) { ClearAIAutoPassState(); RequestAIMovementReevaluation(); return; }
+        if (bLogAIRollingCalibration343105381)
+            BallToKick->BeginRollingCalibration343105381(this,TurnDiag3Id,TargetLocation);
     }
     else
     {
