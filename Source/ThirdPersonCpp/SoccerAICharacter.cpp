@@ -3983,7 +3983,7 @@ float ASoccerAICharacter::PlanAIInitialRollingLaunch34310538(ASoccerBall* Ball, 
         FMath::Max(Ball->GetRollingStopSpeed34393(),60.f),OriginalInput);
     const float Reach=GetAIKickPhysicalContactRadius52();
     const float Pressure=GetPlayerProfileTechnicalPressureAlpha();
-    float BestInput=0.f, BestScore=TNumericLimits<float>::Max();
+    float BestInput=0.f;
     FQuality Best, Actual;
     TArray<FSoccerBallTrajectorySample> Samples;
     const auto Inspect=[&](const FVector& Dir,float Input,bool bTwoPhase,FQuality& Q)
@@ -4010,23 +4010,12 @@ float ASoccerAICharacter::PlanAIInitialRollingLaunch34310538(ASoccerBall* Ball, 
     bool bUsedTwoPhase=false;
     const auto Search=[&](bool bTwoPhase,float NominalSeed)
     {
-        BestInput=0.f; BestScore=TNumericLimits<float>::Max(); Best=FQuality();
-        float Tested[5]={0.f,0.f,0.f,0.f,0.f};
-        const float Factors[]={1.f,.94f,1.06f,.88f,1.12f};
         const float Floor=FMath::Min(Limit,OriginalInput*(.60f+.30f*(FMath::IsFinite(Pressure)?FMath::Clamp(Pressure,0.f,1.f):1.f)));
-        for (int32 I=0;I<5;++I)
-        {
-            const float Input=bTwoPhase?FMath::Clamp(NominalSeed*Factors[I],Floor,Limit):CandidateInput(NominalSeed,OriginalInput,I,Pressure);
-            bool bDuplicate=false;
-            for (int32 J=0;J<I;++J) if (FMath::Abs(Input-Tested[J])<1.f) bDuplicate=true;
-            Tested[I]=Input;
-            if (bDuplicate || Input<=0.f) continue;
-            FQuality Q;
-            if (!Inspect(Direction,Input,bTwoPhase,Q) || !Q.Accept(Arrival,Stop)) continue;
-            const float Score=Q.Score();
-            if (Score<BestScore) { BestScore=Score; BestInput=Input; Best=Q; }
-        }
-        if (BestInput<=0.f) return false;
+        if (!SelectNominal343105384([&](int I)
+            { return bTwoPhase ? TwoPhaseCandidate343105384(NominalSeed,Floor,Limit,I)
+                : CandidateInput(NominalSeed,OriginalInput,I,Pressure); },
+            [&](float Input,FQuality& Q) { return Inspect(Direction,Input,bTwoPhase,Q); },
+            Arrival,Stop,BestInput,Best)) return false;
         const float Input=BestInput*Ratio;
         Actual=FQuality();
         return FMath::IsFinite(Input) && Input>0.f && Inspect(ActualDirection,Input,bTwoPhase,Actual) &&

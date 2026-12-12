@@ -292,6 +292,9 @@ protected:
     bool TryPlanNormalAutoPass343104(const TCHAR* Route);
     void CommitPreparedTurn343104(bool bStrong, const FVector& Direction, UAnimMontage* Montage, float Rate);
     void ApplyHumanTurnTargetImpact343104(const FVector& SafeDirection, bool bStrong);
+    bool CanUseHumanTwoPhase343105384() const;
+    float PlanHumanTurnRolling343105384(const FVector& Target, const FVector& Executed,
+        float OriginalInput, float AdjustedInput, bool bStrong);
     void ClearHumanTurnTarget343104();
     void CancelTurnPreparation343102(const TCHAR* Reason);
 
@@ -746,6 +749,14 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Destination 34393")
 		bool bUseAutoPassDestination34393 = true;
+
+    // Match-only: use the validated ball model for human self-pass prediction.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Two Phase Prediction 343105384")
+        bool bUseHumanTwoPhasePrediction343105384 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Two Phase Prediction 343105384")
+        bool bLogHumanTwoPhasePrediction343105384 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Two Phase Prediction 343105384", meta=(ClampMin="100.0", ClampMax="1800.0"))
+        float HumanInitialRollingMaxSpeed343105384 = 1800.f;
 	// Forecast only; impact authorization stays in the live contact gates.
 	TWeakObjectPtr<ASoccerBall> DestinationBall34393;
 	SoccerAutoPassDestination34310535::FState Destination34310535;

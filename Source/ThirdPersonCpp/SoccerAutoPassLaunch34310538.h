@@ -50,4 +50,35 @@ namespace SoccerAutoPassLaunch34310538
         float Score() const
         { return End + .25f*MeetDistance + .15f*MeetSpeed + 45.f*MeetTime + .025f*std::max(0.f,EntrySpeed); }
     };
+    // Both adapters use the same ranking and duplicate suppression. The caller
+    // supplies its candidate bounds and read-only path validation.
+    template<typename FCandidate, typename FInspect>
+    inline bool SelectNominal343105384(FCandidate Candidate, FInspect Inspect,
+        float Arrival, float Stop, float& BestInput, FQuality& Best)
+    {
+        BestInput=0.f; Best=FQuality();
+        float BestScore=std::numeric_limits<float>::max();
+        float Tested[5]={0.f,0.f,0.f,0.f,0.f};
+        for (int I=0; I<5; ++I)
+        {
+            const float Input=Candidate(I);
+            bool bDuplicate=false;
+            for (int J=0; J<I; ++J) if (std::abs(Input-Tested[J])<1.f) bDuplicate=true;
+            Tested[I]=Input;
+            if (bDuplicate || !std::isfinite(Input) || Input<=0.f) continue;
+            FQuality Q;
+            if (!Inspect(Input,Q) || !Q.Accept(Arrival,Stop)) continue;
+            const float Score=Q.Score();
+            if (Score<BestScore) { BestScore=Score; BestInput=Input; Best=Q; }
+        }
+        return BestInput>0.f;
+    }
+    inline float TwoPhaseCandidate343105384(float Seed,float Floor,float Limit,int I)
+    {
+        const float Factors[]={1.f,.94f,1.06f,.88f,1.12f};
+        if (I<0 || I>=5 || !std::isfinite(Seed) || !std::isfinite(Floor) ||
+            !std::isfinite(Limit) || Limit<=0.f || Floor>Limit) return 0.f;
+        return std::max(Floor,std::min(Limit,Seed*Factors[I]));
+    }
+
 }
