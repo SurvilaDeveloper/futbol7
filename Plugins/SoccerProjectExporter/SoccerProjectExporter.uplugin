@@ -1,0 +1,19 @@
+{
+  "FileVersion": 3,
+  "Version": 11,
+  "VersionName": "8.4.0",
+  "FriendlyName": "Soccer Project Exporter",
+  "Description": "Editor reports, manual PIE snapshot and bounded runtime animation trace for UE 4.27.",
+  "Category": "Editor",
+  "EnabledByDefault": true,
+  "CanContainContent": false,
+  "IsBetaVersion": true,
+  "Installed": false,
+  "Modules": [
+    {
+      "Name": "SoccerProjectExporter",
+      "Type": "Editor",
+      "LoadingPhase": "PostEngineInit"
+    }
+  ]
+}

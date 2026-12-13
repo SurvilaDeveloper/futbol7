@@ -29,6 +29,7 @@ namespace SoccerTurnPlanner3422
         float MaxRate = 1.f;
         float ContactDistance = 0.f; // ball radius + provisional foot thickness/tolerance
         bool bStrong = false;
+        bool bSyncBrakeToContact3431053852 = false; // human opt-in
     };
 
     struct FCandidate
@@ -41,6 +42,7 @@ namespace SoccerTurnPlanner3422
         float BrakeScale = 1.f;
         float Hit = 0.f;
         float BrakeTime = 0.f;
+        float BrakeReference3431053852 = 0.f;
         float Worst[2] = {-1.f,-1.f};
         float AtHit[2] = {-1.f,-1.f};
         float Score = 0.f;

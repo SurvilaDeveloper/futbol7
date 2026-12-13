@@ -17,19 +17,41 @@ namespace SoccerTurnPhysics341
         if (bStrong) return T;
         return T < .5f ? 2.f*T*T : 1.f-2.f*(1.f-T)*(1.f-T);
     }
-    inline float BrakeDuration(float Configured, float Hit)
+    inline float BrakeDuration(float Configured, float Hit, bool bSyncToContact3431053852 = false)
     {
+        // Opt-in human profile: keep decelerating until the predicted marker.
+        // Existing AI and legacy callers retain the original brake duration.
+        if (bSyncToContact3431053852 && std::isfinite(Hit) && Hit > 0.f)
+            return std::max(.01f, Hit);
         return std::max(.01f, std::min(Configured, .70f * Hit));
     }
-    inline float BrakeSpeed(float Initial, float Elapsed, float Duration, bool bStrong)
+    // A longer linear brake would add up to a metre of approach travel.
+    // The opt-in profile spreads the same stopping distance over the
+    // marker interval. Its analytic integral is used by every predictor.
+    inline float SyncedBrakeExponent(float Duration, float ReferenceDuration)
     {
+        return std::max(1.f, 2.f*Duration/std::max(.01f,ReferenceDuration)-1.f);
+    }
+    inline float BrakeSpeed(float Initial, float Elapsed, float Duration, bool bStrong, float ReferenceDuration = 0.f)
+    {
+        if (ReferenceDuration > 0.f)
+        {
+            const float D=std::max(.01f,Duration);
+            const float T=Clamp01(Elapsed/D);
+            return std::max(0.f,Initial)*std::pow(1.f-T,SyncedBrakeExponent(D,ReferenceDuration));
+        }
         return std::max(0.f, Initial) * (1.f - Phase(Elapsed / std::max(.01f,Duration), bStrong));
     }
     // Integral of the same braking curve, including stationary hold.
-    inline float BrakeDistance(float Initial, float Elapsed, float Duration, bool bStrong)
+    inline float BrakeDistance(float Initial, float Elapsed, float Duration, bool bStrong, float ReferenceDuration = 0.f)
     {
         const float D = std::max(.01f, Duration);
         const float T = Clamp01(Elapsed / D);
+        if (ReferenceDuration > 0.f)
+        {
+            const float N=SyncedBrakeExponent(D,ReferenceDuration)+1.f;
+            return std::max(0.f,Initial)*D*(1.f-std::pow(1.f-T,N))/N;
+        }
         const float Integral = bStrong ? T - .5f*T*T :
             (T <= .5f ? T - (2.f/3.f)*T*T*T : .5f - (2.f/3.f)*(1.f-T)*(1.f-T)*(1.f-T));
         return std::max(0.f, Initial) * D * Integral;

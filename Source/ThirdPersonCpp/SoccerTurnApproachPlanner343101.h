@@ -19,6 +19,11 @@ namespace SoccerTurnApproachPlanner343101
         float RearTolerance = 10.f, Lateral = 65.f;
         float ReferenceAngle = 0.f;
         bool bReferenceRight = false, bDirectional = true;
+        // Opt-in full contact uncertainty window (human match autopasses).
+        // Default false preserves every existing AI and legacy caller.
+        bool bFullContactWindow343105385 = false;
+        // Human first reverse at normal-run speed only. Keep other callers unchanged.
+        bool bFrameAlignedFirstNormal34310538523 = false;
     };
     enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, Count };
     struct FCandidate

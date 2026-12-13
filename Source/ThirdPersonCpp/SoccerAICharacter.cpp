@@ -1,6 +1,7 @@
 ﻿//SoccerAICharacter.cpp
 
 #include "SoccerAICharacter.h"
+#include "SoccerTraceBridge83.h"
 #include "AnimNotify_SoccerTurnContact34.h"
 #include "SoccerTurnPhysics341.h"
 #include "SoccerTurnMovement34310534.h"
@@ -3823,6 +3824,7 @@ void ASoccerAICharacter::SampleTurnDiag3(const TCHAR* Phase,
 
 void ASoccerAICharacter::ResultTurnDiag3(const TCHAR* Result)
 {
+    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_RESULT"),FString(Result));
     if (TurnDiag3Id == 0) return;
     TurnDiag3LastResult = Result;
     UE_LOG(LogTemp, Display, TEXT("[KickDiag3] RESULT id=%u n=%u %s"), TurnDiag3Id, TurnDiag3Attempt, Result);
@@ -4393,6 +4395,7 @@ const TCHAR* ASoccerAICharacter::GetTurnContactCancelReason34() const
 
 void ASoccerAICharacter::CancelTurnContactImpact34(const TCHAR* Reason)
 {
+    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_CANCEL"),FString(Reason));
     const bool bLost34 = FCString::Strcmp(Reason, TEXT("LOST_CONTROL")) == 0;
     // Mark even a cancelled attempt handled: finish must never retry it.
     bAIDribbleTurnAutoPassHasImpactedBall = true;
@@ -4411,18 +4414,36 @@ void ASoccerAICharacter::CancelTurnContactImpact34(const TCHAR* Reason)
 }
 
 void ASoccerAICharacter::HandleTurnContactNotify34(USkeletalMeshComponent* NotifyMesh,
-    UAnimMontage* NotifyMontage, int32 NotifyInstanceId)
+    UAnimMontage* NotifyMontage, int32 NotifyInstanceId, bool bDeferredUC1, bool bPoseReadyUC1)
 {
     if (!bTurnContactNotifyMode34 || !bAIDribbleTurnAutoPassActive) return;
     const TCHAR* Drop34 = nullptr;
     if (bAIDribbleTurnAutoPassHasImpactedBall || bTurnContactFromNotify34) Drop34 = TEXT("HANDLED");
     else if (NotifyMesh != GetMesh() || NotifyMontage != TurnContactMontage34.Get()) Drop34 = TEXT("ASSET");
     else if (NotifyInstanceId == INDEX_NONE || NotifyInstanceId != TurnContactInstanceId34) Drop34 = TEXT("INSTANCE");
-    else if (!IsTurnContactInstanceLive34()) Drop34 = TEXT("NOT_PLAYING");
+    else if (!(bDeferredUC1 && !bPoseReadyUC1) && !IsTurnContactInstanceLive34()) Drop34 = TEXT("NOT_PLAYING");
     if (Drop34)
     {
+        SOCCER_TRACE_EVENT83(this,TurnDiag3Id,NotifyInstanceId,TEXT("AI_NOTIFY_DROP"),FString(Drop34));
         if (bLogTurnContactNotify34 && TurnDiag3Id != 0)
             UE_LOG(LogTemp, Display, TEXT("[KickDiag34] DROP turn=%u why=%s"), TurnDiag3Id, Drop34);
+        return;
+    }
+    if (bDeferredUC1 && !bPoseReadyUC1)
+    {
+        if (bAIProgressiveTurn34310531) CancelAIProgressiveTurn34310531(TEXT("UC1_POSE_UNAVAILABLE"));
+        else CancelTurnContactImpact34(TEXT("UC1_POSE_UNAVAILABLE"));
+        return;
+    }
+    if (!bDeferredUC1 && UAnimNotify_SoccerTurnContact34::IsDeferredContactEnabledUC1())
+    {
+        if (!UAnimNotify_SoccerTurnContact34::QueueContactUC1(NotifyMesh, NotifyMontage, NotifyInstanceId))
+        {
+            CancelTurnContactImpact34(TEXT("UC1_QUEUE_FAILED"));
+            return;
+        }
+        GetWorldTimerManager().ClearTimer(AIDribbleTurnImpactTimerHandle);
+        SOCCER_TRACE_EVENT83(this,TurnDiag3Id,NotifyInstanceId,TEXT("UC1_QUEUE"),FString::Printf(TEXT("positionS=%.6f"),TurnContactAnim34->Montage_GetPosition(NotifyMontage)));
         return;
     }
     if (bLogTurnContactNotify34 && TurnDiag3Id != 0)
@@ -4947,6 +4968,7 @@ void ASoccerAICharacter::ReportAIProgressiveImpact34310531()
     const float E=FMath::Max(0.f,GetWorld()->GetTimeSeconds()-AIProgressiveStart34310531);
     const FVector Predicted=AIProgressiveOrigin34310531+AIProgressiveIncoming34310531*
         SoccerTurnPhysics341::BrakeDistance(AIProgressiveSpeed34310531,E,AIProgressiveBrake34310531,bAIProgressiveStrong34310531);
+    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_PREDICTED_MOVE"),FString::Printf(TEXT("elapsedS=%.6f predicted=%s actual=%s errorXY=%.6f"),E,*Predicted.ToString(),*GetActorLocation().ToString(),FVector::Dist2D(Predicted,GetActorLocation())));
     if (bLogAIProgressiveTurn34310531)
     {
         UE_LOG(LogTemp, Display, TEXT("[AIPhysics34310531] HIT turn=%u ms=%.0f err=%.1f"),TurnDiag3Id,E*1000.f,FVector::Dist2D(Predicted,GetActorLocation()));
@@ -5550,6 +5572,8 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
         if (bLogTurnContactNotify34 && TurnDiag3Id != 0)
             UE_LOG(LogTemp, Display, TEXT("[KickDiag34] ARM turn=%u inst=%d"), TurnDiag3Id, TurnContactInstanceId34);
     }
+    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_ARM"),FString::Printf(TEXT("montage=%s played=%d progressive=%d markerS=%.6f rate=%.6f predictedFoot=%.6f"),*GetNameSafe(TurnMontage),MontagePlayResult>0.f?1:0,bAIProgressiveTurn34310531?1:0,Marker34,TurnMontagePlayRate,bAIProgressiveTurn34310531?AIProgressiveFoot34310531:-1.f));
+    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_TURN_CONTEXT"),FString::Printf(TEXT("target=%s direction=%s angle=%.6f horizontalSpeed=%.6f possession=%u"),*TargetLocation.ToString(),*SafeDesiredDirection.ToString(),AITurnAngleDegrees,HorizontalSpeed,AIPossessionSequence));
     SampleTurnMontageDiag32(TEXT("PLAY"));
     if (bTurnDiag32Observing)
     {
@@ -5679,6 +5703,13 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 {
     if (!bAIDribbleTurnAutoPassActive || bAIDribbleTurnAutoPassHasImpactedBall) return;
+    // A watchdog or finish fallback cannot bypass UC1 for a notify-driven turn.
+    if (bTurnContactNotifyMode34 && !bTurnContactFromNotify34 && UAnimNotify_SoccerTurnContact34::IsDeferredContactEnabledUC1())
+    {
+        // Do not recurse into Finish from a finish fallback. Mark handled instead.
+        CancelTurnContactImpact34(TEXT("UC1_NO_NOTIFY"));
+        return;
+    }
     FSoccerKickDiagScope1 KickDiagScope(this, PendingTurnIntentDiag1);
 
 	// The timer may execute between character/controller ticks.
@@ -5762,8 +5793,10 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
         const float Limit=ControlledBall->GetBallRadiusCm()+10.f;
         if (bLogAIProgressiveTurn34310531)
             UE_LOG(LogTemp, Display, TEXT("[AIPhysics34310531] FOOT turn=%u l=%.1f r=%.1f lim=%.1f"),TurnDiag3Id,L,R,Limit);
+        SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_FOOT"),FString::Printf(TEXT("accepted=%d left=%.6f right=%.6f limit=%.6f"),bFoot?1:0,L,R,Limit));
         if (!bFoot) { CancelAIProgressiveTurn34310531(TEXT("FOOT")); return; }
     }
+    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_CONTACT_ROUTE"),FString::Printf(TEXT("progressive=%d strictFootGate=%d"),bAIProgressiveTurn34310531?1:0,bAIProgressiveTurn34310531?1:0));
     ResultTurnDiag3(TEXT("CONTACT_OK"));
 	bAIDribbleTurnAutoPassHasImpactedBall = true;
     // A handled contact is not necessarily a physical launch. Keep the old

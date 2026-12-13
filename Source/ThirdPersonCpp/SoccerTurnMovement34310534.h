@@ -11,13 +11,13 @@ namespace SoccerTurnMovement34310534
 {
     inline float Apply(ACharacter& Character, bool bStrong, bool bContactSucceeded,
         float Initial, float Resume, float Elapsed, float Brake, float Total, float HitElapsed,
-        const FVector& Incoming, const FVector& Outgoing)
+        const FVector& Incoming, const FVector& Outgoing, float BrakeReference3431053852 = 0.f)
     {
         UCharacterMovementComponent* Move = Character.GetCharacterMovement();
         if (!Move) return 0.f;
         const float Speed = bContactSucceeded
             ? SoccerTurnPhysics341::AccelSpeed(Resume, Elapsed - HitElapsed, Total - HitElapsed, bStrong)
-            : SoccerTurnPhysics341::BrakeSpeed(Initial, Elapsed, Brake, bStrong);
+            : SoccerTurnPhysics341::BrakeSpeed(Initial, Elapsed, Brake, bStrong, BrakeReference3431053852);
         const FVector Direction = bContactSucceeded ? Outgoing : Incoming;
         Character.ConsumeMovementInputVector();
         const FVector Velocity = Direction.GetSafeNormal2D() * Speed;

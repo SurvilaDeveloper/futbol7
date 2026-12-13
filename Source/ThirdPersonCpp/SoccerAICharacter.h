@@ -991,7 +991,7 @@ public:
 
     // Only the native branching point of the actual running turn may request contact.
     void HandleTurnContactNotify34(USkeletalMeshComponent* NotifyMesh,
-        UAnimMontage* NotifyMontage, int32 NotifyInstanceId);
+        UAnimMontage* NotifyMontage, int32 NotifyInstanceId, bool bDeferredUC1 = false, bool bPoseReadyUC1 = true);
 
 
 private:

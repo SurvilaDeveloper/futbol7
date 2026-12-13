@@ -1,4 +1,4 @@
-// ThirdPersonCppCharacter.h
+﻿// ThirdPersonCppCharacter.h
 
 #pragma once
 
@@ -52,7 +52,7 @@ public:
 
     // Same native branching point already installed in the bot turn montages.
     void HandleHumanTurnContactNotify34(USkeletalMeshComponent* NotifyMesh,
-        UAnimMontage* NotifyMontage, int32 NotifyInstanceId);
+        UAnimMontage* NotifyMontage, int32 NotifyInstanceId, bool bDeferredUC1 = false, bool bPoseReadyUC1 = true);
 
 	void AddScore(int32 Amount);
 
@@ -286,13 +286,36 @@ protected:
         const FVector& Direction, const TCHAR* Route, bool bStrong = true);
     bool BuildTurnApproachInput343102(UAnimMontage* Montage, float Marker, float AuthoredHit,
         const FVector& Direction, SoccerTurnApproachPlanner343101::FInput& In, const TCHAR** OutFailure = nullptr, bool bStrong = true);
+    bool IsFirstReverseAutoPass34310538521() const;
+    void ResetFirstReverseOrder34310538522();
+    // Native order state: preserve the original reverse intent across a failed
+    // preparation, not across a new click or a completed follow.
+    bool bFirstReverseIntent34310538522 = false;
+    bool bFirstReverseRetryPending34310538522 = false;
+    bool bFirstReverseRetried34310538522 = false;
+    TWeakObjectPtr<ASoccerBall> FirstReverseBall34310538522;
+    FVector FirstReverseTarget34310538522 = FVector::ZeroVector;
+    uint32 FirstReversePredictedTurn34310538522 = 0;
+    float FirstReversePredictedFoot34310538522 = -1.f;
+    bool TryPlanFirstReverseAutoPass34310538521(bool bAtContact);
     bool CanPrepareTurn343102(const TCHAR** OutFailure = nullptr);
     bool UpdateTurnPreparation343102();
     bool IsNormalTurnSpeed343104(float Speed) const;
+    bool UseSelectedRunFamily34310538524() const;
+    float GetNormalAutoPassTurnMaxExclusive34310538524() const;
+    bool IsStrongAutoPassTurnSpeed34310538524(float Speed) const;
+    void ReportPostNotifyPose34310538524();
+    uint32 LastPreparedTurn34310538524 = 0;
+    uint32 PoseProbeTurn34310538524 = 0;
+    float PoseProbeTime34310538524 = -1.f;
+    FVector PoseProbeLocalBall34310538524 = FVector::ZeroVector;
+    TWeakObjectPtr<UAnimMontage> PoseProbeMontage34310538524;
+    float PoseProbeLeft34310538524 = -1.f, PoseProbeRight34310538524 = -1.f;
     bool TryPlanNormalAutoPass343104(const TCHAR* Route);
     void CommitPreparedTurn343104(bool bStrong, const FVector& Direction, UAnimMontage* Montage, float Rate);
     void ApplyHumanTurnTargetImpact343104(const FVector& SafeDirection, bool bStrong);
     bool CanUseHumanTwoPhase343105384() const;
+    bool CanUseHumanStrictTurn343105385() const;
     float PlanHumanTurnRolling343105384(const FVector& Target, const FVector& Executed,
         float OriginalInput, float AdjustedInput, bool bStrong);
     void ClearHumanTurnTarget343104();
@@ -303,6 +326,18 @@ protected:
 	float GetBasePhysicalDribbleTouchSpeed34391(float PlayerSpeed) const;
 	bool BuildChainedAutoPassTouch34391(const FVector& Target, bool bRedirect,
 		float LegacyInput, float ProfileFactor, float& OutTouchInput);
+    void ResetLateralAutoPass3431053853();
+    void CaptureLateralAutoPass3431053853(bool bForceSelfPathUC131 = false);
+    bool BeginUC131SelfPathPreparation(const TCHAR* Route);
+    bool TryLateralAutoPass3431053853();
+    bool UpdateLateralAutoPass3431053853();
+    bool IsUC11ReverseOrder(const FVector& Target) const;
+    bool IsUC11FinalAligned(const FVector& Target) const;
+    bool UpdateUC11ReversePreparation();
+    bool CanPlanUC12FinalTurn() const;
+    bool TryPlanUC12FinalTurn();
+    void DriveUC12PreparationPoint(const FVector& Point, float MaximumSpeed);
+    void DriveUC12AfterLateral();
 	void ResetAutoPassRecovery34392(const TCHAR* Reason);
 	bool CanRecoverAutoPass34392();
 	bool CanCorrectAutoPassDestination34393();
@@ -757,7 +792,55 @@ private:
         bool bLogHumanTwoPhasePrediction343105384 = true;
     UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Two Phase Prediction 343105384", meta=(ClampMin="100.0", ClampMax="1800.0"))
         float HumanInitialRollingMaxSpeed343105384 = 1800.f;
-	// Forecast only; impact authorization stays in the live contact gates.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Physical Turn 343105385")
+        bool bUseHumanStrictTurn343105385 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Physical Turn 343105385")
+        bool bLogHumanStrictTurn343105385 = true;
+    // Diagnostic only: shadow search, never an impact or movement gate.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Physical Turn 343105385")
+        bool bLogHumanTurnWindow3431053851 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Physical Turn 343105385")
+        bool bUseFirstReverseTurnPreparation34310538521 = true;
+    // Match-only human autopass: selected Running owns its own montage family.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Physical Turn 343105385")
+        bool bUseSelectedRunTurnFamily34310538524 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Lateral Preparation 3431053853")
+        bool bUseLateralAutoPass3431053853 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Lateral Preparation 3431053853")
+        bool bLogLateralAutoPass3431053853 = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Lateral Preparation 3431053853", meta=(ClampMin="100.0", ClampMax="150.0"))
+        float LateralAutoPassDistance3431053853 = 125.f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|Lateral Preparation 3431053853", meta=(ClampMin="1", ClampMax="5"))
+        int32 AutoPassRecoveryOrderLimit3431053853 = 3;
+    // UC1.1: bounded preparation only for long, near-reverse human orders.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|UC1.1")
+        bool bUseUC11LongReversePreparation = true;
+    bool bUC11LongReverse = false;
+    bool bUC131SelfPathPreparation = false;
+    TWeakObjectPtr<ASoccerBall> UC131BlockedMontageBall;
+    float UC11OrderStart = -1.f;
+    float UC11NextReport = -1.f;
+    float UC11SideSign = 1.f;
+    float UC11MaxPrepTravel = 0.f;
+    float UC12DriveCap = -1.f;
+    float UC12NearStart = -1.f;
+    float UC12NextGateReport = -1.f;
+    FVector UC12PassPoint = FVector::ZeroVector;
+    bool bUC12PassedPoint = false;
+    TWeakObjectPtr<ASoccerBall> LateralOrderBall3431053853;
+    FVector LateralOrderTarget3431053853 = FVector::ZeroVector;
+    FVector LateralIncoming3431053853 = FVector::ZeroVector;
+    FVector LateralLaunch3431053853 = FVector::ZeroVector;
+    FVector LateralDirection3431053853 = FVector::ZeroVector;
+    bool bLateralEligible3431053853 = false;
+    bool bLateralUsed3431053853 = false;
+    bool bLateralFlight3431053853 = false;
+    float LateralStartTime3431053853 = -1.f;
+    float LateralNextAttempt3431053853 = -1.f;
+    TWeakObjectPtr<ASoccerBall> RecoveryOrderBall3431053853;
+    FVector RecoveryOrderTarget3431053853 = FVector::ZeroVector;
+    int32 RecoveryOrderCount3431053853 = 0;
+    // Forecast only; impact authorization stays in the live contact gates.
 	TWeakObjectPtr<ASoccerBall> DestinationBall34393;
 	SoccerAutoPassDestination34310535::FState Destination34310535;
 
@@ -1227,6 +1310,9 @@ private:
         float HumanTurnMaxPlayRate341 = 1.6f;
     UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Human Physics 341", meta=(ClampMin="0.0", ClampMax="40.0"))
         float HumanTurnFootRescueDistance341 = 30.f;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Human Physics 341")
+        bool bSyncHumanTurnBrakeToContact3431053852 = true;
+    bool bHumanTurnResumeLogged3431053852 = false;
     bool bHumanTurnPhysicsActive341 = false;
     bool bHumanTurnContactSucceeded341 = false;
     float HumanTurnExpectedHit341 = 0.f;

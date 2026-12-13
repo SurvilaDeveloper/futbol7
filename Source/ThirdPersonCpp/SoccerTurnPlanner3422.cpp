@@ -1,4 +1,5 @@
 #include "SoccerTurnPlanner3422.h"
+#include "SoccerTraceBridge83.h"
 #include "SoccerTurnGeometry3421.h"
 #include "SoccerTurnPhysics341.h"
 #include "SoccerBall.h"
@@ -40,7 +41,7 @@ namespace SoccerTurnPlanner3422
         const float Coast = FMath::Clamp(T,0.f,Candidate.Wait);
         const float E = FMath::Max(0.f,T-Candidate.Wait);
         const float Distance = In.Velocity.Size2D()*Coast + SoccerTurnPhysics341::BrakeDistance(
-            In.Velocity.Size2D(), E, Candidate.BrakeTime, In.bStrong);
+            In.Velocity.Size2D(), E, Candidate.BrakeTime, In.bStrong, Candidate.BrakeReference3431053852);
         return In.Actor.GetLocation() + In.Velocity.GetSafeNormal2D()*Distance;
     }
 
@@ -68,7 +69,9 @@ namespace SoccerTurnPlanner3422
             Wait < 0.f || BrakeScale <= 0.f || In.Direction.IsNearlyZero()) return C;
         C.Rate=Rate; C.Wait=Wait; C.BrakeScale=BrakeScale;
         C.Hit=Wait+In.AuthoredHit/Rate;
-        C.BrakeTime=SoccerTurnPhysics341::BrakeDuration(In.Brake*BrakeScale,In.AuthoredHit/Rate);
+        C.BrakeTime=SoccerTurnPhysics341::BrakeDuration(In.Brake*BrakeScale,In.AuthoredHit/Rate,In.bSyncBrakeToContact3431053852);
+        C.BrakeReference3431053852=In.bSyncBrakeToContact3431053852?
+            SoccerTurnPhysics341::BrakeDuration(In.Brake*BrakeScale,In.AuthoredHit/Rate):0.f;
         // One foot must be plausible throughout the window; do not mix sides across samples.
         for (int32 K=0; K<3; ++K)
         {
@@ -129,6 +132,7 @@ namespace SoccerTurnPlanner3422
         State.Id=Id; State.Ball=Ball; State.Input=In;
         if (!SoccerTurnGeometry3421::SampleContactLocal(Owner,TurnMesh,Montage,Marker,State.Input.Feet))
         {
+            SOCCER_TRACE_EVENT83(Owner,Id,INDEX_NONE,TEXT("SHADOW_PLAN_SKIP"),FString(TEXT("GEOMETRY")));
             UE_LOG(LogTemp,Display,TEXT("[TurnPlan3422] SKIP id=%u why=GEOMETRY"),Id); return false;
         }
         // Use the existing full ball trajectory predictor once per accepted montage.
@@ -136,9 +140,11 @@ namespace SoccerTurnPlanner3422
         const float Horizon=FMath::Clamp(In.AuthoredHit+.30f,.30f,1.5f);
         if (!Ball->BuildPredictedTrajectory(Horizon,.02f,State.Samples) || !Search(State))
         {
+            SOCCER_TRACE_EVENT83(Owner,Id,INDEX_NONE,TEXT("SHADOW_PLAN_SKIP"),FString(TEXT("TRAJECTORY")));
             UE_LOG(LogTemp,Display,TEXT("[TurnPlan3422] SKIP id=%u why=TRAJECTORY"),Id); return false;
         }
         const auto& Base=State.Baseline; const auto& Best=State.Best;
+        SOCCER_TRACE_EVENT83(Owner,Id,INDEX_NONE,TEXT("SHADOW_PLAN_CAPTURE"),FString::Printf(TEXT("limit=%.6f baselineHitS=%.6f baselineLeft=%.6f baselineRight=%.6f baselineWorstL=%.6f baselineWorstR=%.6f bestHitS=%.6f bestRate=%.6f bestWaitS=%.6f bestWorstL=%.6f bestWorstR=%.6f"),In.ContactDistance,Base.Hit,Base.AtHit[0],Base.AtHit[1],Base.Worst[0],Base.Worst[1],Best.Hit,Best.Rate,Best.Wait,Best.Worst[0],Best.Worst[1]));
         UE_LOG(LogTemp,Display,TEXT("[TurnPlan3422] START id=%u n=%d near=%d lim=%.1f"),Id,State.Evaluated,State.Near,In.ContactDistance);
         const FVector Rel = In.Actor.InverseTransformPosition(Ball->GetActorLocation());
         UE_LOG(LogTemp,Display,TEXT("[TurnPlan3422] INIT id=%u x=%.1f y=%.1f z=%.1f"),Id,Rel.X,Rel.Y,Rel.Z);
@@ -166,12 +172,14 @@ namespace SoccerTurnPlanner3422
         FVector PredBall;
         if (!SampleBall(State.Samples,Elapsed,PredBall))
         {
+            SOCCER_TRACE_EVENT83(Owner,Id,INDEX_NONE,TEXT("SHADOW_PLAN_IMPACT_SKIP"),FString::Printf(TEXT("elapsedS=%.6f reason=TRAJECTORY_RANGE"),Elapsed));
             UE_LOG(LogTemp,Display,TEXT("[TurnPlan3422] COMP_SKIP id=%u ms=%.1f"),Id,Elapsed*1000.f); return;
         }
         const FVector PredPlayer=PredictPlayer(In,Base,Elapsed);
         const float Yaw=PredictYaw(In,Base,Elapsed);
         const FTransform PredPose(FRotator(0.f,Yaw,0.f),PredPlayer,In.Actor.GetScale3D());
         float Pred[2]; Distances(In,PredBall,PredPose,Pred);
+        SOCCER_TRACE_EVENT83(Owner,Id,INDEX_NONE,TEXT("SHADOW_PLAN_IMPACT"),FString::Printf(TEXT("elapsedS=%.6f predictedBall=%s actualBall=%s predictedActor=%s actualActor=%s predictedYaw=%.6f actualYaw=%.6f predictedLeft=%.6f predictedRight=%.6f markerAtActualActorLeft=%.6f markerAtActualActorRight=%.6f"),Elapsed,*PredBall.ToString(),*ActualBall.ToString(),*PredPlayer.ToString(),*Owner->GetActorLocation().ToString(),Yaw,Owner->GetActorRotation().Yaw,Pred[0],Pred[1],Actual[0],Actual[1]));
         UE_LOG(LogTemp,Display,TEXT("[TurnPlan3422] PRED id=%u L=%.1f R=%.1f ms=%.1f"),Id,Pred[0],Pred[1],Elapsed*1000.f);
         UE_LOG(LogTemp,Display,TEXT("[TurnPlan3422] ERR id=%u ball=%.1f bot=%.1f yaw=%.1f"),Id,
             FVector::Dist(PredBall,ActualBall),FVector::Dist(PredPlayer,Owner->GetActorLocation()),

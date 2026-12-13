@@ -20,4 +20,10 @@ public:
     static float ResolveImpactDelay(UAnimMontage* Montage, bool bEnabled, float Legacy,
         bool& bOutNotify, float& OutMarkerTime);
     virtual void BranchingPointNotify(FBranchingPointNotifyPayload& BranchingPointPayload) override;
+
+    // UC1: game-thread, same-world/same-frame deferred dispatch. No forced pose refresh.
+    static void StartupUC1();
+    static void ShutdownUC1();
+    static bool IsDeferredContactEnabledUC1();
+    static bool QueueContactUC1(USkeletalMeshComponent* Mesh, UAnimMontage* Montage, int32 InstanceId);
 };

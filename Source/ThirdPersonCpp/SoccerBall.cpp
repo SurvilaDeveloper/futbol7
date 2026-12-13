@@ -1,6 +1,7 @@
 //SoccerBall.cpp
 
 #include "SoccerBall.h"
+#include "SoccerTraceBridge83.h"
 #include "SoccerPredictionRolling34222.h"
 #include "SoccerLocomotionContact34223Component.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -38,6 +39,22 @@ namespace
             : Ball(InBall), Requested(InRequested), Method(InMethod)
         {
             HumanSnapshot = Ball.CaptureHumanKick34222();
+#if WITH_EDITOR
+            if (SoccerTraceBridge83::Active())
+            {
+                const auto* HumanScopeUC13=FSoccerHumanKickScope34222::Get();
+                if (HumanScopeUC13 && HumanScopeUC13->Ball==&Ball && IsValid(HumanScopeUC13->Kicker) &&
+                    HumanScopeUC13->Kicker->GetWorld()==Ball.GetWorld())
+                {
+                    UC13Human=HumanScopeUC13->Kicker;
+                    UC13Route=HumanScopeUC13->Route;
+                    UC13Intent=HumanScopeUC13->Intent;
+                    UC13Before=Ball.GetBallPhysicsVelocity();
+                    UC13Origin=Ball.GetActorLocation();
+                    UC13Serial=Ball.GetTargetKickLaunchSerial();
+                }
+            }
+#endif
             // The explicit launch owner is also needed when logging is off.
             if (const auto* Scope = FSoccerKickDiagScope1::Get())
             {
@@ -57,6 +74,15 @@ namespace
             Ball.RecordKickDiag1(Kicker.Get(), Intent, Requested,
                 PlayerLocation, PlayerVelocity, bLaunchCalled, Method);
             Ball.RecordHumanKick34222(HumanSnapshot, Requested, bLaunchCalled, Method);
+#if WITH_EDITOR
+            if (UC13Human.IsValid())
+            {
+                SOCCER_TRACE_EVENT83(UC13Human.Get(),0,INDEX_NONE,TEXT("UC13_BALL_LAUNCH"),
+                    FString::Printf(TEXT("intent=%s route=%s method=%s launched=%d input=%.3f before=%s after=%s origin=%s serialBefore=%u serialAfter=%u revision=%d"),
+                        UC13Intent,UC13Route,Method,bLaunchCalled?1:0,Requested,*UC13Before.ToString(),
+                        *Ball.GetBallPhysicsVelocity().ToString(),*UC13Origin.ToString(),UC13Serial,Ball.GetTargetKickLaunchSerial(),Ball.GetTrajectoryRevision()));
+            }
+#endif
         }
         void MarkLaunch()
         {
@@ -72,6 +98,13 @@ namespace
         FVector PlayerLocation = FVector::ZeroVector, PlayerVelocity = FVector::ZeroVector;
         bool bLaunchCalled = false;
         FHumanKickSnapshot34222 HumanSnapshot;
+#if WITH_EDITOR
+        TWeakObjectPtr<AThirdPersonCppCharacter> UC13Human;
+        const TCHAR* UC13Route=TEXT("UNKNOWN");
+        const TCHAR* UC13Intent=TEXT("OTHER");
+        FVector UC13Before=FVector::ZeroVector, UC13Origin=FVector::ZeroVector;
+        uint32 UC13Serial=0;
+#endif
     };
 
     void ClearAccumulatedPhysicsForcesUE427(
@@ -990,6 +1023,10 @@ void ASoccerBall::UpdatePassiveCharacterBodyContact(float DeltaTime)
 
     if (const AThirdPersonCppCharacter* Human = Cast<AThirdPersonCppCharacter>(BestCharacter))
     {
+        SOCCER_TRACE_EVENT83(Human,0,INDEX_NONE,TEXT("UC13_BODY_DEFLECTION"),
+            FString::Printf(TEXT("before=%s after=%s origin=%s normal=%s serial=%u revision=%d"),
+                *IncomingBallVelocity.ToString(),*OutgoingBallVelocity.ToString(),*BestContactBallLocation.ToString(),
+                *BestImpactNormal.ToString(),GetTargetKickLaunchSerial(),GetTrajectoryRevision()));
         if (Human->HasActiveHumanBallClaim())
         {
             UE_LOG(LogTemp, Display, TEXT("[HumanShot6AO2] PASSIVE BODY DEFLECTION incoming=%.1f outgoing=%.1f"),

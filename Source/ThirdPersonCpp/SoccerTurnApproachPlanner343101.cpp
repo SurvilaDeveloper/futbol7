@@ -37,15 +37,30 @@ namespace SoccerTurnApproachPlanner343101
     {
         return In.MaxSpeedExclusive343104>0.f?.1f:.899f;
     }
-    static void Fractions343104(const FInput& In, float (&Out)[4])
+    static int32 Fractions343104(const FInput& In, float (&Out)[6])
     {
         Out[0]=1.f; Out[1]=.9f; Out[2]=.8f; Out[3]=.7f;
-        if (In.MaxSpeedExclusive343104<=0.f) return;
+        if (In.MaxSpeedExclusive343104<=0.f) return 4;
         const float High=FMath::Min(In.MaxSpeedExclusive343104-1.f,In.Move.MaxSpeed);
-        if (High<In.MinSpeed || In.Move.MaxSpeed<=0.f) return;
+        if (High<In.MinSpeed || In.Move.MaxSpeed<=0.f) return 4;
         const float Span=High-In.MinSpeed;
         const float Speeds[]={High-.10f*Span,High-.35f*Span,High-.60f*Span,High-.85f*Span};
         for (int32 I=0; I<4; ++I) Out[I]=FMath::Clamp(Speeds[I]/In.Move.MaxSpeed,.1f,1.f);
+        int32 Count=4;
+        if (In.bFrameAlignedFirstNormal34310538523)
+        {
+            // Retain the old interior candidates and include the actual cap
+            // and current speed if distinct. No speed-family limit changes.
+            const float Current=FMath::Clamp(In.Move.Velocity.Size2D(),In.MinSpeed,High);
+            for (float Speed : {High,Current})
+            {
+                const float F=FMath::Clamp(Speed/In.Move.MaxSpeed,.1f,1.f);
+                bool bDuplicate=false;
+                for (int32 I=0;I<Count;++I) bDuplicate|=FMath::Abs(Out[I]-F)<.001f;
+                if (!bDuplicate) Out[Count++]=F;
+            }
+        }
+        return Count;
     }
 
     FResult Search(const FInput& In, const TArray<FSoccerBallTrajectorySample>& Samples,
@@ -76,9 +91,20 @@ namespace SoccerTurnApproachPlanner343101
         const float Floor=In.Move.Origin.Z-In.Move.HalfHeight;
         const float MaxRate=FMath::Clamp(In.Turn.MaxRate,1.f,2.1f);
         const int32 RateSteps=FMath::Max(0,FMath::CeilToInt((MaxRate-1.f)*10.f-.0001f));
-        const float Offsets[]={0.f,-10.f,10.f,-20.f,20.f};
-        float Fractions[4]; Fractions343104(In,Fractions);
-        const float Waits[]={.05f,.10f,.15f,.20f};
+        const float Offsets[]={0.f,-10.f,10.f,-20.f,20.f,-5.f,5.f,-15.f,15.f};
+        const int32 OffsetCount=In.bFrameAlignedFirstNormal34310538523?9:5;
+        float Fractions[6]; const int32 FractionCount=Fractions343104(In,Fractions);
+        float Waits[19]={.05f,.10f,.15f,.20f};
+        int32 WaitCount=4;
+        if (In.bFrameAlignedFirstNormal34310538523)
+        {
+            // Match FComponent::Timing at reservation creation. No extension
+            // of the existing 150 ms maximum executable preparation. Bound
+            // the search even if a different caller supplies a tiny frame.
+            WaitCount=0;
+            const int32 Frames=FMath::Min(19,FMath::FloorToInt(.1501f/FMath::Max(.008f,In.Turn.Frame)));
+            for (int32 N=1;N<=Frames;++N) Waits[WaitCount++]=N*In.Turn.Frame;
+        }
         auto Reject=[&](EReject Why,bool bImmediate)
         {
             ++R.Rejected[static_cast<int32>(Why)];
@@ -115,15 +141,19 @@ namespace SoccerTurnApproachPlanner343101
                 ++R.Tested;
                 Turn::FCandidate C;
                 C.Rate=Rate; C.Hit=T.AuthoredHit/Rate; C.Wait=0.f;
-                C.BrakeTime=SoccerTurnPhysics341::BrakeDuration(T.Brake,C.Hit);
+                C.BrakeTime=SoccerTurnPhysics341::BrakeDuration(T.Brake,C.Hit,T.bSyncBrakeToContact3431053852);
+                C.BrakeReference3431053852=T.bSyncBrakeToContact3431053852?
+                    SoccerTurnPhysics341::BrakeDuration(T.Brake,C.Hit):0.f;
                 if (C.Hit+T.Frame>T.AuthoredDuration/Rate) { Reject(EReject::Time,bImmediate); continue; }
                 float Worst[2]={0.f,0.f}, WorstReach=0.f;
                 EReject Why=EReject::None;
                 // Frozen authored contact pose across the uncertainty window,
                 // as in 3422. No swapping the selected foot between samples.
-                for (int32 K=0; K<3; ++K)
+                // Check the same authored foot at early as well as late
+                // native-notify times when the caller requests it.
+                for (int32 K=In.bFullContactWindow343105385?-2:0; K<3; ++K)
                 {
-                    const float LocalTime=C.Hit+T.Frame*.5f*K;
+                    const float LocalTime=FMath::Max(0.f,C.Hit+T.Frame*.5f*K);
                     FVector Ball;
                     if (!SampleGround(Samples,Wait+LocalTime,Ball)) { Why=EReject::Path; break; }
                     const FVector P=Turn::PredictPlayer(T,C,LocalTime);
@@ -197,8 +227,9 @@ namespace SoccerTurnApproachPlanner343101
         }
         // Reuse a single simulated locomotion prefix per command. The
         // intermediate checks are conservative body/overrun proxies, NOT sweeps.
-        for (float Offset:Offsets) for (float Fraction:Fractions)
+        for (int32 O=0;O<OffsetCount;++O) for (int32 F=0;F<FractionCount;++F)
         {
+            const float Offset=Offsets[O], Fraction=Fractions[F];
             Loco::FCommand Command;
             Command.Mode=Loco::EMode::Steer; Command.bAnalog3437=true;
             Command.Direction=Loco::RotateYaw(Incoming,Offset);
@@ -206,8 +237,9 @@ namespace SoccerTurnApproachPlanner343101
             if (In.MaxSpeedExclusive343104>0.f && !SpeedInFamily343104(In,In.Move.MaxSpeed*Fraction)) continue;
             Loco::FState State=Loco::Start(In.Move);
             float Elapsed=0.f; bool bBlocked=false;
-            for (float Wait:Waits)
+            for (int32 W=0;W<WaitCount;++W)
             {
+                const float Wait=Waits[W];
                 while (Elapsed+KINDA_SMALL_NUMBER<Wait)
                 {
                     const float Dt=FMath::Min(1.f/120.f,Wait-Elapsed);
@@ -240,12 +272,13 @@ namespace SoccerTurnApproachPlanner343101
         const FVector Axis=Anchor.GetSafeNormal2D(), Old=Current.GetSafeNormal2D();
         const FVector Incoming=In.Move.Velocity.GetSafeNormal2D();
         if (Axis.IsNearlyZero() || Old.IsNearlyZero() || Incoming.IsNearlyZero()) return R;
-        const float Offsets[]={0.f,-10.f,10.f,-20.f,20.f};
-        float Fractions[4]; Fractions343104(In,Fractions);
-        const int32 Count=In.MaxSpeedExclusive343104>0.f?4:2;
-        for (float Offset:Offsets) for (int32 Index=0; Index<Count; ++Index)
+        const float Offsets[]={0.f,-10.f,10.f,-20.f,20.f,-5.f,5.f,-15.f,15.f};
+        const int32 OffsetCount=In.bFrameAlignedFirstNormal34310538523?9:5;
+        float Fractions[6]; const int32 FractionCount=Fractions343104(In,Fractions);
+        const int32 Count=In.MaxSpeedExclusive343104>0.f?FractionCount:2;
+        for (int32 O=0;O<OffsetCount;++O) for (int32 Index=0; Index<Count; ++Index)
         {
-            const float F=Fractions[Index];
+            const float Offset=Offsets[O], F=Fractions[Index];
             const FVector Dir=Loco::RotateYaw(Axis,Offset).GetSafeNormal2D();
             const float Dot=FMath::Clamp(FVector::DotProduct(Dir,Old),-1.f,1.f);
             // Retain the existing safety angle. No reversal or widening of the
