@@ -16,6 +16,7 @@
 
 #include "GameFramework/CharacterMovementComponent.h"
 #include "SoccerBall.h"
+#include "SoccerContactGeometryUC3.h"
 #include "SoccerDebugManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -2252,26 +2253,9 @@ float ASoccerAICharacter::GetTimeSinceAIAutoPassStarted() const
 
 bool ASoccerAICharacter::HasAISharedDestinationFoot34310535(const ASoccerBall* Ball, float& Left, float& Right) const
 {
-    Left=Right=-1.f;
-    if (!IsValid(Ball)) return false;
-        const TCHAR* const Names[4][4]={{TEXT("LeftFoot"),TEXT("foot_l"),TEXT("Foot_L"),nullptr},
-            {TEXT("LeftToeBase"),TEXT("ball_l"),TEXT("toe_l"),TEXT("LeftToe")},
-            {TEXT("RightFoot"),TEXT("foot_r"),TEXT("Foot_R"),nullptr},
-            {TEXT("RightToeBase"),TEXT("ball_r"),TEXT("toe_r"),TEXT("RightToe")}};
-        FVector Points[4]; bool Valid[4]={false,false,false,false};
-        if (GetMesh()) for (int32 I=0; I<4; ++I) for (const TCHAR* Name:Names[I])
-        {
-            if (!Name) continue;
-            const FName Bone(Name);
-            if (GetMesh()->GetBoneIndex(Bone)==INDEX_NONE) continue;
-            Points[I]=GetMesh()->GetBoneLocation(Bone); Valid[I]=!Points[I].ContainsNaN(); break;
-        }
-        const FVector BallLocation=Ball->GetActorLocation();
-        Left=Valid[0]&&Valid[1]?SoccerTurnPlanner3422::SegmentDistance(BallLocation,Points[0],Points[1]):-1.f;
-        Right=Valid[2]&&Valid[3]?SoccerTurnPlanner3422::SegmentDistance(BallLocation,Points[2],Points[3]):-1.f;
-        const float Limit=Ball->GetBallRadiusCm()+10.f;
-        return (Left>=0.f && Left<=Limit)||(Right>=0.f && Right<=Limit);
-
+    SoccerContactGeometryUC3::ReadLiveDistances(GetMesh(), Ball, Left, Right);
+    return SoccerContactGeometryUC3::HasContact(Left, Right,
+        SoccerContactGeometryUC3::ContactLimit(Ball, SoccerContactGeometryUC3::DefaultFootExtra));
 }
 
 void ASoccerAICharacter::ResetAISharedRecovery34310536()
@@ -5789,17 +5773,32 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
     {
         if (!bTurnContactFromNotify34) { CancelAIProgressiveTurn34310531(TEXT("NO_NOTIFY")); return; }
         ReportAIProgressiveImpact34310531();
-        // Same foot-to-toe segment metric as the shared planner. Do not
-        // authorize an air kick on the experimental path.
+    }
+    const bool bUC3 = SoccerContactGeometryUC3::ShouldEnforceMatchTurn(this, ControlledBall);
+    const bool bStrictFoot = bAIProgressiveTurn34310531 || bUC3;
+    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_CONTACT_ROUTE"),FString::Printf(TEXT("progressive=%d strictFootGate=%d uc3=%d"),bAIProgressiveTurn34310531?1:0,bStrictFoot?1:0,bUC3?1:0));
+    if (bStrictFoot)
+    {
         float L=-1.f, R=-1.f;
         const bool bFoot=HasAISharedDestinationFoot34310535(ControlledBall,L,R);
-        const float Limit=ControlledBall->GetBallRadiusCm()+10.f;
-        if (bLogAIProgressiveTurn34310531)
+        const float Limit=SoccerContactGeometryUC3::ContactLimit(ControlledBall,SoccerContactGeometryUC3::DefaultFootExtra);
+        if (bLogAIProgressiveTurn34310531 && bAIProgressiveTurn34310531)
             UE_LOG(LogTemp, Display, TEXT("[AIPhysics34310531] FOOT turn=%u l=%.1f r=%.1f lim=%.1f"),TurnDiag3Id,L,R,Limit);
         SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_FOOT"),FString::Printf(TEXT("accepted=%d left=%.6f right=%.6f limit=%.6f"),bFoot?1:0,L,R,Limit));
-        if (!bFoot) { CancelAIProgressiveTurn34310531(TEXT("FOOT")); return; }
+        if (bUC3)
+        {
+            SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("UC3_FOOT"),FString::Printf(TEXT("route=AI_TURN accepted=%d left=%.6f right=%.6f limit=%.6f notify=%d progressive=%d"),bFoot?1:0,L,R,Limit,bTurnContactFromNotify34?1:0,bAIProgressiveTurn34310531?1:0));
+            UE_LOG(LogTemp,Display,TEXT("[UC3] AI turn=%u ok=%d L=%.1f R=%.1f lim=%.1f"),TurnDiag3Id,bFoot?1:0,L,R,Limit);
+        }
+        if (!bFoot)
+        {
+            // Mark handled in both branches. Neither finish nor watchdog can
+            // retry a rejected impact. The existing AI re-evaluation remains.
+            if (bAIProgressiveTurn34310531) CancelAIProgressiveTurn34310531(bUC3?TEXT("UC3_FOOT"):TEXT("FOOT"));
+            else CancelTurnContactImpact34(TEXT("UC3_FOOT"));
+            return;
+        }
     }
-    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_CONTACT_ROUTE"),FString::Printf(TEXT("progressive=%d strictFootGate=%d"),bAIProgressiveTurn34310531?1:0,bAIProgressiveTurn34310531?1:0));
     ResultTurnDiag3(TEXT("CONTACT_OK"));
 	bAIDribbleTurnAutoPassHasImpactedBall = true;
     // A handled contact is not necessarily a physical launch. Keep the old

@@ -15,6 +15,7 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "Engine/Engine.h"
 #include "SoccerBall.h"
+#include "SoccerContactGeometryUC3.h"
 #include "SoccerField.h"
 #include "SoccerFieldDimensions.h"
 #include "DrawDebugHelpers.h"
@@ -6789,18 +6790,22 @@ void AThirdPersonCppCharacter::LogAutoPassCooldownWait3433()
 
 bool AThirdPersonCppCharacter::CheckHumanFootGeometry3433(const TCHAR* Route, bool bEnforce)
 {
-	if (!bEnforce && !bLogHumanFootGeometry3433) return true;
-	float L = -1.f, R = -1.f;
+    if (!bEnforce && !bLogHumanFootGeometry3433) return true;
+    const bool bUC3 = FCString::Strcmp(Route,TEXT("UC3_TURN_STRONG"))==0 ||
+        FCString::Strcmp(Route,TEXT("UC3_TURN_NORMAL"))==0;
+    float L = -1.f, R = -1.f;
 	int32 AgeL = -1, AgeR = -1;
 	if (IsValid(LocomotionContact34223))
 	{
-		LocomotionContact34223->ReadLiveFootDistances3433(ControlledBall, L, R);
+        if (!bUC3) LocomotionContact34223->ReadLiveFootDistances3433(ControlledBall, L, R);
 		LocomotionContact34223->ReadWindowEvidence34223(AgeL, AgeR);
 	}
-	const float Limit = IsValid(ControlledBall) ? ControlledBall->GetBallRadiusCm() +
-		FMath::Clamp(HumanFootSegmentTolerance3433, 0.f, 15.f) : 0.f;
-	const bool bNearL = L >= 0.f && L <= Limit && Limit > 0.f;
-	const bool bNearR = R >= 0.f && R <= Limit && Limit > 0.f;
+    // New turn gate reads the live mesh directly, not a cached window.
+    if (bUC3) SoccerContactGeometryUC3::ReadLiveDistances(GetMesh(), ControlledBall, L, R);
+    const float Limit = SoccerContactGeometryUC3::ContactLimit(ControlledBall,
+        bUC3 ? SoccerContactGeometryUC3::DefaultFootExtra : HumanFootSegmentTolerance3433);
+    const bool bNearL = SoccerContactGeometryUC3::IsNear(L, Limit);
+    const bool bNearR = SoccerContactGeometryUC3::IsNear(R, Limit);
 	const bool bNear = bNearL || bNearR;
 	// Correlate the callback with the last completed post-physics pose.
 	// Age 1 is explicitly previous-frame evidence, never impact permission.
@@ -6825,7 +6830,12 @@ bool AThirdPersonCppCharacter::CheckHumanFootGeometry3433(const TCHAR* Route, bo
 	}
     if (bEnforce && (FCString::Strcmp(Route,TEXT("TURN_CONTACT385"))==0 || FCString::Strcmp(Route,TEXT("TURN_NORMAL_AUTO"))==0 || FCString::Strcmp(Route,TEXT("TURN_ROLL_COMMIT384"))==0))
         SOCCER_TRACE_EVENT83(this,HumanTurnId34,HumanTurnInstance34,TEXT("HUMAN_FOOT_GATE"),FString::Printf(TEXT("route=%s accepted=%d left=%.6f right=%.6f limit=%.6f phase=%d"),Route,bNear?1:0,L,R,Limit,bPhase?1:0));
-	return !bEnforce || bNear;
+    if (bUC3)
+    {
+        SOCCER_TRACE_EVENT83(this,HumanTurnId34,HumanTurnInstance34,TEXT("UC3_FOOT"),FString::Printf(TEXT("route=%s accepted=%d left=%.6f right=%.6f limit=%.6f notify=%d target=%d"),Route,bNear?1:0,L,R,Limit,bHumanTurnFromNotify34?1:0,bActiveHumanTurnShouldKickToTarget343104?1:0));
+        UE_LOG(LogTemp,Display,TEXT("[UC3] Human turn=%u ok=%d L=%.1f R=%.1f lim=%.1f"),HumanTurnId34,bNear?1:0,L,R,Limit);
+    }
+    return !bEnforce || bNear;
 }
 
 bool AThirdPersonCppCharacter::BuildChainedAutoPassTouch34391(const FVector& Target, bool bRedirect,
@@ -8805,6 +8815,18 @@ void AThirdPersonCppCharacter::PerformStrongRunDribbleTurnImpact()
 		return;
 	}
 
+    if (SoccerContactGeometryUC3::ShouldEnforceMatchTurn(this, ControlledBall) &&
+        !CheckHumanFootGeometry3433(TEXT("UC3_TURN_STRONG"),true))
+    {
+        bActiveStrongRunDribbleTurnPhysicalContactMissed = true;
+        LogHumanTurnResult34(TEXT("UC3_FOOT"));
+        if (bHumanTurnNotifyMode34 && bActiveHumanTurnShouldKickToTarget343104 &&
+            ActiveHumanTurnKickMode343104 == ESoccerPendingKickMode::KickAndFollow &&
+            QueueAutoPassRecovery34392(TEXT("UC3_FOOT"))) return;
+        ReleaseHumanPhysicalPossession(false,TEXT("UC3_FOOT"));
+        return;
+    }
+
 	CurrentDribbleDirection = SafeDirection;
 	DesiredDribbleDirection = SafeDirection;
 	bHasDesiredDribbleDirection = true;
@@ -9587,6 +9609,18 @@ void AThirdPersonCppCharacter::PerformNormalRunDribbleTurnImpact()
 		);
 		return;
 	}
+
+    if (SoccerContactGeometryUC3::ShouldEnforceMatchTurn(this, ControlledBall) &&
+        !CheckHumanFootGeometry3433(TEXT("UC3_TURN_NORMAL"),true))
+    {
+        bActiveNormalRunDribbleTurnPhysicalContactMissed = true;
+        LogHumanTurnResult34(TEXT("UC3_FOOT"));
+        if (bHumanTurnNotifyMode34 && bActiveHumanTurnShouldKickToTarget343104 &&
+            ActiveHumanTurnKickMode343104 == ESoccerPendingKickMode::KickAndFollow &&
+            QueueAutoPassRecovery34392(TEXT("UC3_FOOT"))) return;
+        ReleaseHumanPhysicalPossession(false,TEXT("UC3_FOOT"));
+        return;
+    }
 
 	CurrentDribbleDirection = SafeDirection;
 	DesiredDribbleDirection = SafeDirection;

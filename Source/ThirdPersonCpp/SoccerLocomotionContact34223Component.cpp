@@ -1,5 +1,6 @@
 #include "SoccerLocomotionContact34223Component.h"
 #include "SoccerBall.h"
+#include "SoccerContactGeometryUC3.h"
 #include "SoccerTurnPlanner3422.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Animation/AnimationAsset.h"
@@ -447,21 +448,9 @@ bool USoccerLocomotionContact34223Component::RequestDirectAutoPassSteering3435(
 void USoccerLocomotionContact34223Component::ReadLiveFootDistances3433(
     const ASoccerBall* Ball, float& OutLeft, float& OutRight) const
 {
-    OutLeft = OutRight = -1.f;
     const ACharacter* Character = Cast<ACharacter>(GetOwner());
-    USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
-    if (!IsValid(Ball) || !IsValid(Mesh)) return;
-    const FVector BallPosition = Ball->GetActorLocation();
-    if (BallPosition.ContainsNaN()) return;
-    for (int32 Side = 0; Side < 2; ++Side)
-    {
-        FVector Foot, Toe;
-        if (!ReadFoot34223(Mesh, Side, Foot, Toe)) continue;
-        if (FVector::DistSquared(Foot, Toe) <= SMALL_NUMBER) continue;
-        const float Distance = SegmentDistance34223(BallPosition, Foot, Toe);
-        if (!FMath::IsFinite(Distance)) continue;
-        (Side == 0 ? OutLeft : OutRight) = Distance;
-    }
+    SoccerContactGeometryUC3::ReadLiveDistances(Character ? Character->GetMesh() : nullptr,
+        Ball, OutLeft, OutRight);
 }
 
 void USoccerLocomotionContact34223Component::TickComponent(float DeltaTime, ELevelTick TickType,
