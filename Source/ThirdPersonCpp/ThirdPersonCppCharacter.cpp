@@ -8374,6 +8374,9 @@ void AThirdPersonCppCharacter::StartStrongRunDribbleTurn(
             (bMarker34 ? TurnMontage->RateScale : 1.f));
 
     ArmHumanTurnContact34(TurnMontage, true, bMarker34, MarkerTime34, TurnMontagePlayRate);
+    if (bMarker34 && MontagePlayResult > 0.f)
+        UAnimNotify_SoccerTurnContact34::CoordinateTurnBlendInUC2(GetMesh(), TurnMontage,
+            HumanTurnInstance34, HumanTurnId34, MarkerTime34, MontagePlayResult);
 
 	ActiveStrongRunDribbleTurnDuration = MontageDuration;
 	ActiveStrongRunDribbleTurnElapsedTime = 0.0f;
@@ -9457,6 +9460,9 @@ void AThirdPersonCppCharacter::StartNormalRunDribbleTurn(
             (bMarker34 ? TurnMontage->RateScale : 1.f));
 
     ArmHumanTurnContact34(TurnMontage, false, bMarker34, MarkerTime34, TurnMontagePlayRate);
+    if (bMarker34 && MontagePlayResult > 0.f)
+        UAnimNotify_SoccerTurnContact34::CoordinateTurnBlendInUC2(GetMesh(), TurnMontage,
+            HumanTurnInstance34, HumanTurnId34, MarkerTime34, MontagePlayResult);
 
 	ActiveNormalRunDribbleTurnDuration = MontageDuration;
 	ActiveNormalRunDribbleTurnElapsedTime = 0.0f;

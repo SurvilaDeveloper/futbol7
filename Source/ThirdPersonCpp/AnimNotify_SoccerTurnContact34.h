@@ -22,6 +22,10 @@ public:
     virtual void BranchingPointNotify(FBranchingPointNotifyPayload& BranchingPointPayload) override;
 
     // UC1: game-thread, same-world/same-frame deferred dispatch. No forced pose refresh.
+    // UC2: adjust only the newly started montage instance, not its shared asset.
+    static void CoordinateTurnBlendInUC2(USkeletalMeshComponent* Mesh, UAnimMontage* Montage,
+        int32 InstanceId, uint32 TurnId, float MarkerTime, float PlayResult);
+
     static void StartupUC1();
     static void ShutdownUC1();
     static bool IsDeferredContactEnabledUC1();

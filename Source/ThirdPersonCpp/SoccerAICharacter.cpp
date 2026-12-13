@@ -5574,6 +5574,9 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
     }
     SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_ARM"),FString::Printf(TEXT("montage=%s played=%d progressive=%d markerS=%.6f rate=%.6f predictedFoot=%.6f"),*GetNameSafe(TurnMontage),MontagePlayResult>0.f?1:0,bAIProgressiveTurn34310531?1:0,Marker34,TurnMontagePlayRate,bAIProgressiveTurn34310531?AIProgressiveFoot34310531:-1.f));
     SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_TURN_CONTEXT"),FString::Printf(TEXT("target=%s direction=%s angle=%.6f horizontalSpeed=%.6f possession=%u"),*TargetLocation.ToString(),*SafeDesiredDirection.ToString(),AITurnAngleDegrees,HorizontalSpeed,AIPossessionSequence));
+    if (bTurnContactNotifyMode34 && MontagePlayResult > 0.f)
+        UAnimNotify_SoccerTurnContact34::CoordinateTurnBlendInUC2(GetMesh(), TurnMontage,
+            TurnContactInstanceId34, TurnDiag3Id, Marker34, MontagePlayResult);
     SampleTurnMontageDiag32(TEXT("PLAY"));
     if (bTurnDiag32Observing)
     {

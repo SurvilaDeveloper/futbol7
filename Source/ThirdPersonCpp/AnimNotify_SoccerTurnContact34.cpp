@@ -140,6 +140,69 @@ namespace SoccerDeferredContactUC1
     }
 }
 
+namespace SoccerTurnBlendUC2
+{
+    TAutoConsoleVariable<int32> Enabled(TEXT("Soccer.UC2.Enabled"), 1,
+        TEXT("1: coordinate turn blend-in with the contact marker. 0: authored blend-in. Change between matches."), ECVF_Default);
+}
+
+void UAnimNotify_SoccerTurnContact34::CoordinateTurnBlendInUC2(
+    USkeletalMeshComponent* Mesh, UAnimMontage* Montage, int32 InstanceId,
+    uint32 TurnId, float MarkerTime, float PlayResult)
+{
+    // Only called immediately after successful PlayAnimMontage and ARM, on the game thread.
+    // Do not restart an existing/advanced instance or modify shared UAnimMontage data.
+    if (!IsInGameThread() || !IsValid(Mesh) || !IsValid(Montage) ||
+        !IsValid(Mesh->GetOwner()) || InstanceId == INDEX_NONE || PlayResult <= 0.f ||
+        !FMath::IsFinite(MarkerTime) || MarkerTime <= 0.f || MarkerTime >= Montage->GetPlayLength()) return;
+    UAnimInstance* Anim = Mesh->GetAnimInstance();
+    FAnimMontageInstance* Instance = IsValid(Anim) ? Anim->GetActiveInstanceForMontage(Montage) : nullptr;
+    if (!Instance || Instance->GetInstanceID() != InstanceId) return;
+
+    const float Rate = Instance->GetPlayRate();
+    const float EffectiveRate = Rate * Montage->RateScale;
+    const float Original = Instance->GetBlendTime();
+    const float Authored = Montage->BlendIn.GetBlendTime();
+    if (!FMath::IsFinite(EffectiveRate) || EffectiveRate <= KINDA_SMALL_NUMBER ||
+        !FMath::IsFinite(Original) || Original < 0.f || !FMath::IsFinite(Authored) || Authored < 0.f) return;
+    const float ContactDelay = MarkerTime / EffectiveRate;
+    if (!FMath::IsFinite(ContactDelay) || ContactDelay <= 0.f) return;
+
+    // Leave already adequate blends (in particular the usual Fast Running turns) untouched.
+    // When shortening is necessary, reserve 20% of the pre-contact interval as a margin.
+    // A very early marker could demand an abrupt blend: log it, rather than imposing <35 ms.
+    const float Target = FMath::Min(Original, FMath::Max(0.035f, 0.8f * ContactDelay));
+    const TCHAR* Reason = TEXT("ALREADY_FITS");
+    if (SoccerTurnBlendUC2::Enabled.GetValueOnGameThread() == 0)
+        Reason = TEXT("DISABLED");
+    else if (Original > ContactDelay + KINDA_SMALL_NUMBER)
+    {
+        if (Authored <= KINDA_SMALL_NUMBER || Target >= Original - KINDA_SMALL_NUMBER || Target >= ContactDelay)
+            Reason = TEXT("INSUFFICIENT_WINDOW");
+        else if (!Instance->IsPlaying() || !FMath::IsNearlyZero(Instance->GetPosition(), KINDA_SMALL_NUMBER) ||
+            !FMath::IsNearlyZero(Instance->GetWeight(), KINDA_SMALL_NUMBER))
+            Reason = TEXT("NOT_FRESH");
+        else
+        {
+            // UE4 montage instance Play configures its own blend from the asset and multiplier.
+            // It does not allocate another montage instance or move the montage position.
+            // Restore the multiplier immediately so future blend-outs/replays keep their defaults.
+            const float SavedMultiplier = Instance->DefaultBlendTimeMultiplier;
+            Instance->DefaultBlendTimeMultiplier = Target / Authored;
+            Instance->Play(Rate);
+            Instance->DefaultBlendTimeMultiplier = SavedMultiplier;
+            Reason = FMath::IsNearlyEqual(Instance->GetBlendTime(), Target, 0.001f)
+                ? TEXT("SHORTENED") : TEXT("VERIFY_MISMATCH");
+        }
+    }
+    const float Actual = Instance->GetBlendTime();
+    SOCCER_TRACE_EVENT83(Mesh->GetOwner(),TurnId,InstanceId,TEXT("UC2_BLEND"),
+        FString::Printf(TEXT("reason=%s montage=%s markerS=%.6f rate=%.6f assetRate=%.6f contactS=%.6f authoredS=%.6f originalS=%.6f targetS=%.6f actualS=%.6f weight=%.6f positionS=%.6f"),
+            Reason,*GetNameSafe(Montage),MarkerTime,Rate,Montage->RateScale,ContactDelay,Authored,Original,Target,Actual,Instance->GetWeight(),Instance->GetPosition()));
+    UE_LOG(LogTemp, Display, TEXT("[UC2] %s inst=%d blend=%.1f->%.1f hit=%.1f ms %s"),
+        *GetNameSafe(Mesh->GetOwner()),InstanceId,Original*1000.f,Actual*1000.f,ContactDelay*1000.f,Reason);
+}
+
 void UAnimNotify_SoccerTurnContact34::StartupUC1()
 {
     using namespace SoccerDeferredContactUC1;
