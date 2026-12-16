@@ -493,6 +493,11 @@ private:
     // plan. Legacy preparation/follow remain the fallback. No prep steering yet.
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Physics 34310531")
     bool bUseAIProgressiveTurn34310531 = true;
+    // UC5: open-play field-player turns must have a valid predicted contact.
+    // Disable to compare with UC4.3.3's AI behavior; training/Rondo unchanged.
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5")
+    bool bUseUC5PlannedAITurnContact = true;
+    bool UseUC5PlannedAITurnContact() const;
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Physics 34310531")
     bool bLogAIProgressiveTurn34310531 = true;
     // Post-contact movement is opt-out independently of preparation/braking.
@@ -525,7 +530,8 @@ private:
     float AIProgressiveLastStep34310531 = -1000.f;
     FVector AIProgressiveOrigin34310531 = FVector::ZeroVector;
     FVector AIProgressiveIncoming34310531 = FVector::ZeroVector;
-    bool FindImmediateProgressiveTurn34310531(const FVector& Target, UAnimMontage*& Montage,
+    bool FindImmediateProgressiveTurn34310531(const FVector& Target, float KickSpeed, float MinTime, float MaxTime,
+        UAnimMontage*& Montage,
         FVector& Direction, float& Forced, float& Rate, float& Foot);
     void UpdateAIProgressiveMovement34310531();
     void RestoreAIProgressiveRotation34310531();
@@ -1043,13 +1049,14 @@ private:
     uint64 AISharedMoveFrame34310533 = static_cast<uint64>(-1);
     float AISharedLastSearch34310533 = -1000.f;
     TWeakObjectPtr<UAnimMontage> AISharedMontage34310533;
-    bool BuildAIProgressiveInput34310533(const FVector& Target, UAnimMontage*& Montage,
+    bool BuildAIProgressiveInput34310533(const FVector& Target, float KickSpeed, float MinTime, float MaxTime,
+        UAnimMontage*& Montage,
         FVector& Direction, float& Forced, SoccerTurnApproachPlanner343101::FInput& In,
         bool bPreparing, const TCHAR** OutFailure = nullptr);
     bool ValidateAIProgressiveEarly34310533(const SoccerTurnApproachPlanner343101::FInput& In,
         const TArray<FSoccerBallTrajectorySample>& Samples,
         const SoccerTurnApproachPlanner343101::FCandidate& Candidate, float& Foot);
-    bool TryReserveAISharedPreparation34310533(const FVector& Target);
+    bool TryReserveAISharedPreparation34310533(const FVector& Target, float KickSpeed, float MinTime, float MaxTime);
     int32 UpdateAISharedPreparation34310533();
     void ClearAISharedPreparation34310533(const TCHAR* Reason);
     bool bTurnPrep31Active = false;

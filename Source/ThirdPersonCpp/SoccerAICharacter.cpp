@@ -4632,9 +4632,31 @@ void ASoccerAICharacter::ObserveAITurnApproach3431052(const FVector& Target, UAn
 #endif
 }
 
-// A conservative immediate-only experiment. Do not infer speed from a cached
-// carry direction, and never force a running montage at walking speed.
+bool ASoccerAICharacter::UseUC5PlannedAITurnContact() const
+{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (!bUseUC5PlannedAITurnContact || !bUseAIProgressiveTurn34310531 ||
+        !bUseAIKickMontagePhysicalTiming || !bUseTurnContactNotify34 ||
+        !GetWorld() || !IsValid(ControlledBall) || bTrainingDribbleTurn6AM10 ||
+        (bTurnPrep31Active && bTurnPrep31Training) ||
+        ASoccerRondoGameMode::Find(this) || GetPlayerRole()==ESoccerPlayerRole::Goalkeeper) return false;
+    for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
+    {
+        const auto* M=*It;
+        if (!IsValid(M) || M->GetSoccerBall()!=ControlledBall) continue;
+        return M->GetMatchPlayState()==ESoccerMatchPlayState::Playing &&
+            M->IsMatchPeriodGameplayActive() && !M->IsHalfTimeFieldTransitionActive() &&
+            !M->IsOffsideRestartActive() && !M->IsPenaltyKickRestartActive() &&
+            !M->IsGoalLineRestartActive() && !M->IsThrowInRestartActive();
+    }
+#endif
+    return false;
+}
+
+// Select by actual motion, not cached carry direction. Never force a running
+// montage at walking speed; the shared planner evaluates the authored contact.
 bool ASoccerAICharacter::BuildAIProgressiveInput34310533(const FVector& Target,
+    float KickSpeed, float MinTime, float MaxTime,
     UAnimMontage*& Montage, FVector& Direction, float& Forced,
     SoccerTurnApproachPlanner343101::FInput& In, bool bPreparing, const TCHAR** OutFailure)
 {
@@ -4663,11 +4685,12 @@ bool ASoccerAICharacter::BuildAIProgressiveInput34310533(const FVector& Target,
         if (IsValid(TurnBallOwner34310531) && TurnBallOwner34310531!=this) return Fail(TEXT("OTHER_OWNER"));
         break;
     }
+    const bool bUC5=UseUC5PlannedAITurnContact();
     const FVector Velocity=GetVelocity();
     const FVector BallLocation=ControlledBall->GetActorLocation();
     const FVector BallVelocity=ControlledBall->GetBallPhysicsVelocity();
     if (Target.ContainsNaN() || Velocity.ContainsNaN() || BallLocation.ContainsNaN() || BallVelocity.ContainsNaN() ||
-        (!bPreparing && (BallVelocity.Size2D()<150.f || !IsBallWithinAIKickPhysicalContact(ControlledBall))))
+        (!bPreparing && ((!bUC5 && BallVelocity.Size2D()<150.f) || !IsBallWithinAIKickPhysicalContact(ControlledBall))))
         return Fail(TEXT("BALL"));
     const float Speed=Velocity.Size2D();
     const FVector Incoming=Velocity.GetSafeNormal2D();
@@ -4705,6 +4728,25 @@ bool ASoccerAICharacter::BuildAIProgressiveInput34310533(const FVector& Target,
     In.Turn.MaxRate=FMath::Clamp(1.6f,1.f,FMath::Max(1.f,AIKickMontageMaximumPhysicalPlayRate));
     In.Turn.ContactDistance=In.Move.BallRadius+10.f;
     In.Target=Target;
+    if (bUC5)
+    {
+        if (!FMath::IsFinite(KickSpeed) || KickSpeed<=0.f || !FMath::IsFinite(MinTime) ||
+            !FMath::IsFinite(MaxTime) || MinTime<=0.f || MaxTime<MinTime) return Fail(TEXT("KICK_PARAMS"));
+        In.Turn.ContactDistance=FMath::Min(In.Turn.ContactDistance,
+            SoccerContactGeometryUC3::ContactLimit(ControlledBall,SoccerContactGeometryUC3::DefaultFootExtra));
+        // Rank using the same authored foot for the entire contact window,
+        // including early native Notify samples; do not reject only the best
+        // late-window candidate after ranking.
+        In.bFullContactWindow343105385=true;
+        const TWeakObjectPtr<ASoccerBall> PlannedBall=ControlledBall;
+        In.ExitClearUC433=[this,PlannedBall,Target,KickSpeed,MinTime,MaxTime](
+            const FVector& BallAtContact,const FVector& PlayerAtContact,const FVector& VelocityAtContact)
+        {
+            return PlannedBall.IsValid() && PlannedBall.Get()==ControlledBall &&
+                PlannedBall->IsPredictedTargetKickExitClearUC433(this,BallAtContact,PlayerAtContact,
+                    VelocityAtContact,Target,KickSpeed,MinTime,MaxTime);
+        };
+    }
     In.MinSpeed=bStrong?AIStrongRunDribbleTurnMinPlayerSpeed:AINormalRunDribbleTurnMinPlayerSpeed;
     In.MaxSpeedExclusive343104=bStrong?0.f:FMath::Min(AINormalRunDribbleTurnMaxPlayerSpeed,AIStrongRunDribbleTurnMinPlayerSpeed);
     In.MinAngle=MinAngle; In.HardAngle=HardAngle;
@@ -4727,6 +4769,12 @@ bool ASoccerAICharacter::ValidateAIProgressiveEarly34310533(
 {
     Foot=-1.f;
     if (!SoccerAutoPassPreparation34310532::IsReady(Candidate,In.Turn.ContactDistance)) return false;
+    if (In.bFullContactWindow343105385)
+    {
+        // UC5 has already tested early/nominal/late on the selected foot.
+        Foot=Candidate.WorstFoot;
+        return Candidate.Side>=0 && Candidate.Side<=1;
+    }
     // AI montage playback can advance in the launch frame. Prior logs show
     // native notifies up to one frame BEFORE the nominal world-clock delay.
     // Reserve that early interval as well as the planner's late interval.
@@ -4763,17 +4811,29 @@ bool ASoccerAICharacter::ValidateAIProgressiveEarly34310533(
 }
 
 bool ASoccerAICharacter::FindImmediateProgressiveTurn34310531(const FVector& Target,
+    float KickSpeed, float MinTime, float MaxTime,
     UAnimMontage*& Montage, FVector& Direction, float& Forced, float& Rate, float& Foot)
 {
     Rate=0.f; Foot=-1.f;
     SoccerTurnApproachPlanner343101::FInput In;
-    if (!BuildAIProgressiveInput34310533(Target,Montage,Direction,Forced,In,bAISharedTurn34310533) ||
+    if (!BuildAIProgressiveInput34310533(Target,KickSpeed,MinTime,MaxTime,Montage,Direction,Forced,In,bAISharedTurn34310533) ||
         !IsBallWithinAIKickPhysicalContact(ControlledBall)) return false;
     TArray<FSoccerBallTrajectorySample> Samples;
     if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,In.Turn.AuthoredHit+In.Turn.Frame,Samples)) return false;
     const FVector Incoming=In.Move.Velocity.GetSafeNormal2D();
     const auto R=SoccerTurnApproachPlanner343101::Search(In,Samples,&Incoming,1.f,0.f);
-    if (!ValidateAIProgressiveEarly34310533(In,Samples,R.Immediate,Foot)) return false;
+    const bool bReady=ValidateAIProgressiveEarly34310533(In,Samples,R.Immediate,Foot);
+    if (In.bFullContactWindow343105385)
+    {
+        using EReject=SoccerTurnApproachPlanner343101::EReject;
+        SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC5_PLAN"),
+            FString::Printf(TEXT("route=%s ready=%d tested=%d exits=%d selfPath=%d footReject=%d foot=%.3f rate=%.3f montage=%s possession=%u"),
+                bAISharedTurn34310533?TEXT("PREP_RECHECK"):TEXT("DIRECT"),bReady?1:0,R.Tested,
+                R.ExitCandidatesUC433,R.Rejected[static_cast<int32>(EReject::SelfPathUC433)],
+                R.Rejected[static_cast<int32>(EReject::Foot)],R.Immediate.WorstFoot,
+                bReady?R.Immediate.Rate:0.f,*GetNameSafe(Montage),AIPossessionSequence));
+    }
+    if (!bReady) return false;
     Rate=R.Immediate.Rate;
     return true;
 }
@@ -4964,7 +5024,8 @@ void ASoccerAICharacter::ReportAIProgressiveImpact34310531()
 
 // The existing turn-preparation owner and rules adapter remain authoritative.
 // Only the movement/decision within the short reservation is shared with the human.
-bool ASoccerAICharacter::TryReserveAISharedPreparation34310533(const FVector& Target)
+bool ASoccerAICharacter::TryReserveAISharedPreparation34310533(const FVector& Target,
+    float KickSpeed, float MinTime, float MaxTime)
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     namespace Shared=SoccerAutoPassPreparation34310532;
@@ -4987,7 +5048,7 @@ bool ASoccerAICharacter::TryReserveAISharedPreparation34310533(const FVector& Ta
     UAnimMontage* Montage=nullptr; FVector Direction; float Forced=0.f;
     Prep::FInput In;
     const TCHAR* Why=TEXT("OK");
-    if (!BuildAIProgressiveInput34310533(Target,Montage,Direction,Forced,In,true,&Why))
+    if (!BuildAIProgressiveInput34310533(Target,KickSpeed,MinTime,MaxTime,Montage,Direction,Forced,In,true,&Why))
     {
         if (bLogAISharedPreparation34310533)
             UE_LOG(LogTemp,Display,TEXT("[AIShared34310533] SKIP bot=%s why=%s"),*GetName(),Why);
@@ -4995,17 +5056,26 @@ bool ASoccerAICharacter::TryReserveAISharedPreparation34310533(const FVector& Ta
     }
     if (bAIImmediatePassKickImpact6AO55 && FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),
         (Target-ControlledBall->GetActorLocation()).GetSafeNormal2D())>=0.f) return false;
-    if (ControlledBall->GetBallPhysicsVelocity().Size2D()<150.f ||
+    if ((!In.bFullContactWindow343105385 && ControlledBall->GetBallPhysicsVelocity().Size2D()<150.f) ||
         !Shared::IsBodyClear(ControlledBall->GetActorLocation()-GetActorLocation(),GetVelocity(),In.Move.CapsuleRadius)) return false;
     TArray<FSoccerBallTrajectorySample> Samples;
     if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,.20f+In.Turn.AuthoredHit+In.Turn.Frame,Samples)) return false;
     auto R=Prep::Search(In,Samples);
     float EarlyFoot=-1.f;
-    // Keep the AI launch-frame guard from 34310.5.3.1 in addition to the
-    // common planner margin. A rejected immediate may still have a prep.
+    // The full-window UC5 search already accounts for early Notify frames.
+    // Preserve the separate early guard for older callers, plus live reach
+    // and the same two-centimeter reserve in both modes.
     if (R.Immediate.bValid && (!IsBallWithinAIKickPhysicalContact(ControlledBall) ||
         !ValidateAIProgressiveEarly34310533(In,Samples,R.Immediate,EarlyFoot))) R.Immediate.bValid=false;
     const auto Initial=Shared::SelectInitial(R,In.Turn.ContactDistance,true,false);
+    if (In.bFullContactWindow343105385)
+    {
+        SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC5_SEARCH"),
+            FString::Printf(TEXT("immediate=%d prepared=%d decision=%d tested=%d exits=%d selfPath=%d footReject=%d possession=%u"),
+                R.Immediate.bValid?1:0,R.Executable.bValid?1:0,static_cast<int32>(Initial),R.Tested,
+                R.ExitCandidatesUC433,R.Rejected[static_cast<int32>(Prep::EReject::SelfPathUC433)],
+                R.Rejected[static_cast<int32>(Prep::EReject::Foot)],AIPossessionSequence));
+    }
     if (bLogAISharedPreparation34310533)
     {
         UE_LOG(LogTemp,Display,TEXT("[AIShared34310533] SEARCH bot=%s now=%d exec=%d"),*GetName(),R.Immediate.bValid?1:0,R.Executable.bValid?1:0);
@@ -5071,7 +5141,7 @@ int32 ASoccerAICharacter::UpdateAISharedPreparation34310533()
     UAnimMontage* Montage=nullptr; FVector Direction; float Forced=0.f;
     Prep::FInput In;
     const TCHAR* Why=TEXT("OK");
-    if (!BuildAIProgressiveInput34310533(TurnPrep31Target,Montage,Direction,Forced,In,true,&Why)) return Fail(Why);
+    if (!BuildAIProgressiveInput34310533(TurnPrep31Target,TurnPrep31Speed,TurnPrep31Min,TurnPrep31Max,Montage,Direction,Forced,In,true,&Why)) return Fail(Why);
     if (AISharedMontage34310533.Get()!=Montage ||
         (AISharedPreparation34310533.IsActive() && AISharedPreparation34310533.IsStrong()!=In.Turn.bStrong))
         return Fail(TEXT("FAMILY"));
@@ -5080,7 +5150,7 @@ int32 ASoccerAICharacter::UpdateAISharedPreparation34310533()
     if (!AISharedPreparation34310533.IsActive())
     {
         float Rate=0.f, Foot=-1.f;
-        if (!FindImmediateProgressiveTurn34310531(TurnPrep31Target,Montage,Direction,Forced,Rate,Foot)) return Fail(TEXT("IMMEDIATE_RECHECK"));
+        if (!FindImmediateProgressiveTurn34310531(TurnPrep31Target,TurnPrep31Speed,TurnPrep31Min,TurnPrep31Max,Montage,Direction,Forced,Rate,Foot)) return Fail(TEXT("IMMEDIATE_RECHECK"));
         bAIProgressiveReady34310531=true;
         return 2;
     }
@@ -5092,6 +5162,15 @@ int32 ASoccerAICharacter::UpdateAISharedPreparation34310533()
     TArray<FSoccerBallTrajectorySample> Samples;
     if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,Timing.Wait+In.Turn.AuthoredHit+In.Turn.Frame,Samples)) return Fail(TEXT("PATH"));
     const auto Step=AISharedPreparation34310533.Evaluate(In,Samples,Now,Timing,true);
+    if (In.bFullContactWindow343105385 && (Step.bSearchedAlternative || Step.Decision!=Shared::EDecision::Continue))
+    {
+        SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC5_REPLAN"),
+            FString::Printf(TEXT("id=%u decision=%d why=%s selfPath=%d altSelfPath=%d foot=%.3f switched=%d possession=%u"),
+                AISharedId34310533,static_cast<int32>(Step.Decision),Step.Reason,
+                Step.Search.Rejected[static_cast<int32>(Prep::EReject::SelfPathUC433)],
+                Step.Alternative.Rejected[static_cast<int32>(Prep::EReject::SelfPathUC433)],
+                Step.Chosen.WorstFoot,Step.bSwitched?1:0,AIPossessionSequence));
+    }
     if (bLogAISharedPreparation34310533 && Step.bSearchedAlternative)
         UE_LOG(LogTemp,Display,TEXT("[AIShared34310533] SEARCH_ALT id=%u n=%d ok=%d"),AISharedId34310533,Step.Alternative.Commands,Step.Alternative.Viable);
     if (bLogAISharedPreparation34310533 && Step.bSwitched)
@@ -5170,7 +5249,11 @@ int32 ASoccerAICharacter::PlanTurnPreparation31(const FVector& Target, float Spe
     const bool bSharedReserved=!bTraining && FMath::IsFinite(Speed) && Speed>0.f &&
         FMath::IsFinite(MinTime) && FMath::IsFinite(MaxTime) && MinTime>0.f && MaxTime>=MinTime &&
         !(bTurnPrep31Tried && TurnPrep31Sequence==AIPossessionSequence) &&
-        TryReserveAISharedPreparation34310533(Target);
+        TryReserveAISharedPreparation34310533(Target,Speed,MinTime,MaxTime);
+    // In UC5 a failed shared reservation returns to the existing controller
+    // alternatives (normal auto-pass / own-body approach / tactical replan).
+    // Do not enter the legacy stop-and-force-running-montage preparation.
+    if (!bTraining && UseUC5PlannedAITurnContact() && !bSharedReserved) return 0;
     if (!bSharedReserved && (!Montage || bLegacyReady)) return 0;
     // A failed preparation cannot indefinitely suppress normal tactical alternatives.
     if (bTurnPrep31Tried && TurnPrep31Sequence == AIPossessionSequence)
@@ -5236,6 +5319,11 @@ int32 ASoccerAICharacter::UpdateTurnPreparation31(FVector& OutApproach)
         bAIProgressiveReady34310531=false;
         return UpdateAISharedPreparation34310533();
     }
+    if (!bTurnPrep31Training && UseUC5PlannedAITurnContact())
+    {
+        CancelTurnPreparation31(TEXT("UC5_NO_RESERVATION"));
+        return 0;
+    }
     FVector Direction;
     float Angle = 0.f, Forced = 0.f, Delay = 0.f, Margin = 0.f, Predicted = -1.f;
     bAIProgressiveReady34310531=false;
@@ -5243,7 +5331,7 @@ int32 ASoccerAICharacter::UpdateTurnPreparation31(FVector& OutApproach)
     {
         AIProgressiveLastProbe34310531=Now;
         UAnimMontage* Progressive=nullptr; float Rate=0.f, Foot=-1.f;
-        if (FindImmediateProgressiveTurn34310531(TurnPrep31Target,Progressive,Direction,Forced,Rate,Foot))
+        if (FindImmediateProgressiveTurn34310531(TurnPrep31Target,TurnPrep31Speed,TurnPrep31Min,TurnPrep31Max,Progressive,Direction,Forced,Rate,Foot))
         { bAIProgressiveReady34310531=true; return 2; }
     }
     UAnimMontage* Montage = SelectPreparedTurn31(Direction, Angle, Forced);
@@ -5297,8 +5385,13 @@ bool ASoccerAICharacter::CommitTurnPreparation31()
     UAnimMontage* Montage=nullptr; float ProgressiveRate=0.f, ProgressiveFoot=-1.f;
     const bool bSharedCommit=bAISharedTurn34310533;
     const bool bProgressive=bAIProgressiveReady34310531 &&
-        FindImmediateProgressiveTurn34310531(TurnPrep31Target,Montage,Direction,Forced,ProgressiveRate,ProgressiveFoot);
+        FindImmediateProgressiveTurn34310531(TurnPrep31Target,TurnPrep31Speed,TurnPrep31Min,TurnPrep31Max,Montage,Direction,Forced,ProgressiveRate,ProgressiveFoot);
     bAIProgressiveReady34310531=false;
+    if (!bTurnPrep31Training && UseUC5PlannedAITurnContact() && !bProgressive)
+    {
+        CancelTurnPreparation31(TEXT("UC5_COMMIT_RECHECK"));
+        return false;
+    }
     if (bSharedCommit && (!bProgressive || AISharedMontage34310533.Get()!=Montage ||
         ControlledBall->GetTrajectoryRevision()!=AISharedRevision34310533))
     { CancelTurnPreparation31(TEXT("COMMIT_RECHECK")); return false; }
@@ -5352,6 +5445,34 @@ bool ASoccerAICharacter::TryStartAIDribbleTurnAutoPassToLocation(
     if (!bAIIsPossessingBall || !IsValid(ControlledBall)) return false;
     if (bAIDribbleTurnAutoPassActive) return true;
     if (OwnsAISharedPreparation34310533()) CancelTurnPreparation31(TEXT("NEW_ACTION"));
+    if (UseUC5PlannedAITurnContact())
+    {
+        // The real running direction may be eligible even when the cached
+        // carry direction would reject the legacy montage selector.
+        UAnimMontage* PlannedMontage=nullptr;
+        FVector PlannedDirection;
+        float PlannedForced=0.f, PlannedRate=0.f, PlannedFoot=-1.f;
+        if (!FindImmediateProgressiveTurn34310531(TargetLocation,HorizontalSpeed,MinTravelTime,MaxTravelTime,
+            PlannedMontage,PlannedDirection,PlannedForced,PlannedRate,PlannedFoot))
+        {
+            // Diagnostic only: count requests that the old selector would
+            // have considered, without letting it authorize a turn.
+            FVector LegacyDirection;
+            float LegacyAngle=0.f, LegacyForced=0.f;
+            UAnimMontage* LegacyCandidate=SelectTurnCandidate31(TargetLocation,GetVelocity().Size2D(),
+                LegacyDirection,LegacyAngle,LegacyForced);
+            if (LegacyCandidate)
+            {
+                SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC5_SKIP"),
+                    FString::Printf(TEXT("why=NO_IMMEDIATE_PLAN legacy=%s angle=%.3f speed=%.3f possession=%u"),
+                        *GetNameSafe(LegacyCandidate),LegacyAngle,GetVelocity().Size2D(),AIPossessionSequence));
+            }
+            return false;
+        }
+        StartAIDribbleTurnAutoPass(PlannedDirection,PlannedMontage,TargetLocation,HorizontalSpeed,
+            MinTravelTime,MaxTravelTime,PlannedForced,PlannedRate,PlannedFoot);
+        return true;
+    }
     FVector Direction;
     float Angle = 0.f, Forced = 0.f;
     UAnimMontage* Montage = SelectTurnCandidate31(TargetLocation, GetVelocity().Size2D(), Direction, Angle, Forced);
@@ -5362,7 +5483,7 @@ bool ASoccerAICharacter::TryStartAIDribbleTurnAutoPassToLocation(
     ObserveAITurnApproach3431052(TargetLocation, Montage, TEXT("DIRECT"), bLegacyGate?(bLegacyReady?1:0):-1, Delay, Margin, Predicted);
     UAnimMontage* Progressive=nullptr; FVector ProgressiveDirection;
     float ProgressiveForced=0.f, ProgressiveRate=0.f, ProgressiveFoot=-1.f;
-    if (FindImmediateProgressiveTurn34310531(TargetLocation,Progressive,ProgressiveDirection,ProgressiveForced,ProgressiveRate,ProgressiveFoot))
+    if (FindImmediateProgressiveTurn34310531(TargetLocation,HorizontalSpeed,MinTravelTime,MaxTravelTime,Progressive,ProgressiveDirection,ProgressiveForced,ProgressiveRate,ProgressiveFoot))
     {
         StartAIDribbleTurnAutoPass(ProgressiveDirection,Progressive,TargetLocation,HorizontalSpeed,
             MinTravelTime,MaxTravelTime,ProgressiveForced,ProgressiveRate,ProgressiveFoot);
@@ -5396,6 +5517,23 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 	{
 		return;
 	}
+
+    const bool bUC5=UseUC5PlannedAITurnContact();
+    if (bUC5)
+    {
+        // Last gate before changing any state. Never silently downgrade a
+        // planned match turn to the legacy stopped movement law.
+        auto* PlannedController=Cast<ASoccerAIController>(GetController());
+        if (!FMath::IsFinite(ProgressiveRate34310531) || ProgressiveRate34310531<1.f ||
+            !FMath::IsFinite(ProgressiveFoot34310531) || ProgressiveFoot34310531<0.f ||
+            ProgressiveFoot34310531>SoccerContactGeometryUC3::ContactLimit(ControlledBall,SoccerContactGeometryUC3::DefaultFootExtra)-2.f ||
+            !GetCharacterMovement() || !PlannedController || !IsValid(PlannedController->GetPathFollowingComponent()))
+        {
+            SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC5_BLOCK"),FString(TEXT("why=START_GATE")));
+            RequestAIMovementReevaluation();
+            return;
+        }
+    }
 
 	FVector SafeDesiredDirection =
 		DesiredDirection;
@@ -5489,10 +5627,19 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
                 bAIProgressiveOldOrient34310531,bAIProgressiveOldDesired34310531,bAIProgressiveOldControllerYaw34310531);
             // Cancel only navigation, keeping the live velocity. No teleport or
             // restoring a previously stopped velocity. The turn owns input.
+            const TWeakObjectPtr<ASoccerBall> PlannedBallUC5=ControlledBall;
+            const int32 PlannedRevisionUC5=bUC5?ControlledBall->GetTrajectoryRevision():-1;
+            const FVector PlannedBallPositionUC5=bUC5?ControlledBall->GetActorLocation():FVector::ZeroVector;
             if (Path->GetStatus()!=EPathFollowingStatus::Idle)
                 Path->AbortMove(*this,FPathFollowingResultFlags::ForcedScript,FAIRequestID::CurrentRequest,EPathFollowingVelocityMode::Keep);
             if (!bAIDribbleTurnAutoPassActive) return; // possible synchronous path callback
             if (!IsValid(ControlledBall) || !bAIIsPossessingBall ||
+                (bUC5 && (!bAIProgressiveTurn34310531 || !IsValid(TurnAIController34310531) ||
+                    GetController()!=TurnAIController34310531 || GetCharacterMovement()!=Move || !IsValid(Move) ||
+                    !IsValid(Path) || Path->GetStatus()!=EPathFollowingStatus::Idle ||
+                    PlannedBallUC5.Get()!=ControlledBall || ControlledBall->GetTrajectoryRevision()!=PlannedRevisionUC5 ||
+                    FVector::DistSquared(PlannedBallPositionUC5,ControlledBall->GetActorLocation())>1.f ||
+                    FVector::DistSquared(AIProgressiveOrigin34310531,GetActorLocation())>1.f)) ||
                 FVector::Dist2D(Move->Velocity,AIProgressiveIncoming34310531*AIProgressiveSpeed34310531)>1.f)
             { CancelAIProgressiveTurn34310531(TEXT("NAV_CHANGED")); return; }
             ConsumeMovementInputVector();
@@ -5551,6 +5698,12 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
         }
         if (bLogTurnContactNotify34 && TurnDiag3Id != 0)
             UE_LOG(LogTemp, Display, TEXT("[KickDiag34] ARM turn=%u inst=%d"), TurnDiag3Id, TurnContactInstanceId34);
+    }
+    if (bUC5)
+    {
+        SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_UC5_ARM"),
+            FString::Printf(TEXT("progressive=%d played=%d rate=%.3f foot=%.3f"),bAIProgressiveTurn34310531?1:0,
+                MontagePlayResult>0.f?1:0,ProgressiveRate34310531,ProgressiveFoot34310531));
     }
     SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_ARM"),FString::Printf(TEXT("montage=%s played=%d progressive=%d markerS=%.6f rate=%.6f predictedFoot=%.6f"),*GetNameSafe(TurnMontage),MontagePlayResult>0.f?1:0,bAIProgressiveTurn34310531?1:0,Marker34,TurnMontagePlayRate,bAIProgressiveTurn34310531?AIProgressiveFoot34310531:-1.f));
     SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_TURN_CONTEXT"),FString::Printf(TEXT("target=%s direction=%s angle=%.6f horizontalSpeed=%.6f possession=%u"),*TargetLocation.ToString(),*SafeDesiredDirection.ToString(),AITurnAngleDegrees,HorizontalSpeed,AIPossessionSequence));
@@ -5799,6 +5952,7 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 	bAIDribbleTurnAutoPassHasImpactedBall = true;
     // A handled contact is not necessarily a physical launch. Keep the old
     // release semantics during Execute; arm the resume only after confirmation.
+    const bool bUC5=UseUC5PlannedAITurnContact();
     TWeakObjectPtr<ASoccerBall> ResumeBall34310534=ControlledBall;
     const uint32 ResumeSerial34310534=ControlledBall->GetTargetKickLaunchSerial();
 
@@ -5814,6 +5968,15 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 		false
 	);
     bTurnDiag3InImpact = false;
+    if (bUC5)
+    {
+        const bool bLaunchedUC5=ResumeBall34310534.IsValid() &&
+            ResumeBall34310534->GetTargetKickLaunchSerial()!=ResumeSerial34310534;
+        SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_UC5_LAUNCH"),
+            FString::Printf(TEXT("launched=%d serialBefore=%u serialAfter=%u result=%s"),bLaunchedUC5?1:0,
+                ResumeSerial34310534,ResumeBall34310534.IsValid()?ResumeBall34310534->GetTargetKickLaunchSerial():ResumeSerial34310534,
+                TurnDiag3LastResult));
+    }
     ArmAIProgressiveResume34310534(ResumeBall34310534.Get(),ResumeSerial34310534);
     if (!bAIProgressiveResume34310534 && !bIsAIDribbleTurnActorRotating) RestoreAIProgressiveRotation34310531();
 }
