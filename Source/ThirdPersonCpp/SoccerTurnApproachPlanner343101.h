@@ -3,6 +3,7 @@
 #include "SoccerLocomotionMovePlanner3431.h"
 #include "SoccerTurnPlanner3422.h"
 #include "Templates/Function.h"
+#include "SoccerTurnFramePredictionUC55.h"
 
 // Read-only two-stage search. The caller owns the authored contact geometry
 // and a fresh ball trajectory. No actor, controller or animation side effects.
@@ -52,6 +53,9 @@ namespace SoccerTurnApproachPlanner343101
         // executable starts, finer steering, and the existing live envelope
         // at the future montage start. No effect on immediate candidates.
         bool bPredictivePreparationUC54 = false;
+        // UC5.5 opt-in, AI adapter only. No world state or history in search.
+        bool bFrameContactUC55 = false;
+        SoccerTurnFramePredictionUC55::FModel FrameModelUC55;
     };
     enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, SelfPathUC433, PoseUC51, Count };
     struct FCandidate

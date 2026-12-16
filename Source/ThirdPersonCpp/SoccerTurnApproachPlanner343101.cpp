@@ -169,8 +169,11 @@ namespace SoccerTurnApproachPlanner343101
                 const auto ContactPlayer=[&](float LocalTime)
                 {
                     if (!In.bFrameContactUC51) return Turn::PredictPlayer(T,C,LocalTime);
-                    return T.Actor.GetLocation()+T.Velocity.GetSafeNormal2D()*
+                    const float Travel=In.bFrameContactUC55?
+                        SoccerTurnFramePredictionUC55::Distance(T.Velocity.Size2D(),LocalTime,C.BrakeTime,
+                            T.bStrong,T.Frame,In.FrameModelUC55,bPreparedUC52):
                         SoccerTurnPhysics341::FrameBrakeDistanceUC52(T.Velocity.Size2D(),LocalTime,C.BrakeTime,T.bStrong,T.Frame,bPreparedUC52);
+                    return T.Actor.GetLocation()+T.Velocity.GetSafeNormal2D()*Travel;
                 };
                 const auto ContactWorldTime=[&](float LocalTime)
                 {

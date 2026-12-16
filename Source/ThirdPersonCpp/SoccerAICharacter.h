@@ -8,6 +8,7 @@
 #include "SoccerTeamTypes.h"
 #include "SoccerAutoPassPreparation34310532.h"
 #include "SoccerAutoPassDestination34310535.h"
+#include "SoccerTurnFramePredictionUC55.h"
 #include "SoccerAICharacter.generated.h"
 
 class ASoccerMatchManager;
@@ -513,6 +514,24 @@ private:
     // UC5.4.1: one earlier-time recovery per short AI reservation.
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.4.1")
     bool bUseUC541EarlierRecovery = true;
+    // UC5.5: world-frame history + actual ground-braking parameters.
+    // Disable to restore UC5.4.1's contact predictor without affecting execution.
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.5")
+    bool bUseUC55VariableFramePrediction = true;
+    SoccerTurnFramePredictionUC55::FFrameHistory AIUC55FrameHistory;
+    uint64 AIUC55HistoryFrame = static_cast<uint64>(-1);
+    SoccerTurnFramePredictionUC55::FModel MakeAIFrameModelUC55(float LaunchFrame) const;
+    bool bAIUC55Active = false;
+    SoccerTurnFramePredictionUC55::FModel AIUC55LaunchModel;
+    // Read-only reconstruction using the actual subsequent frame durations;
+    // never used to accept a candidate (these intervals are not yet known).
+    bool bAIUC55ReplayValid = false;
+    uint64 AIUC55ReplayFrame = 0;
+    int32 AIUC55ReplayCount = 0;
+    float AIUC55ReplayElapsed = 0.f;
+    float AIUC55ReplayTravel = 0.f;
+    void ObserveAIFrameUC55(float Elapsed);
+    void TraceAIPositionUC55(bool bReachAccepted);
     bool bAIUC541RecoveryMode = false;
     bool bAIUC54TraceReservation = false;
     bool bAIUC54PreparedMode = false;
