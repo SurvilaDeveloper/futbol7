@@ -12,6 +12,7 @@
 #include "SoccerTurnGeometry3421.h"
 #include "Templates/SharedPointer.h"
 #include "HAL/PlatformTime.h"
+#include "HAL/ConsoleManager.h"
 #include "SoccerAIController.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "Rondo/SoccerRondoGameMode.h"
@@ -34,6 +35,21 @@
 #include "SoccerPlayerProfile.h"
 #include "EngineUtils.h"
 #include "CoreGlobals.h"
+
+namespace
+{
+    // Same exporter gate as the native Notify bridge. Do not spend time
+    // on counterfactual searches in ordinary matches or non-editor builds.
+    bool SoccerAIReachTraceEnabledUC53()
+    {
+#if WITH_EDITOR
+        const IConsoleVariable* Gate=IConsoleManager::Get().FindConsoleVariable(TEXT("Soccer.Trace82.Enabled"));
+        return Gate && Gate->GetInt()!=0;
+#else
+        return false;
+#endif
+    }
+}
 
 ASoccerAICharacter::ASoccerAICharacter()
 {
@@ -4753,6 +4769,8 @@ bool ASoccerAICharacter::BuildAIProgressiveInput34310533(const FVector& Target,
             In.bFrameContactUC51=true;
             In.bPreparedFrameUC52=bUseUC52PreparedFramePrediction;
             In.bPreparationAppliedUC52=HasAppliedAISharedPreparationUC52();
+            In.bObserveReachUC53=bLogAIReachUC53 && SoccerAIReachTraceEnabledUC53();
+            In.PhysicalReachUC53=FMath::Max(1.f,AIPendingKickMaxPhysicalContactDistance);
             // Exact source geometry at each requested late pose. Cache only
             // within this capture (rate/frame/mesh are fixed) so searching
             // many preparations does not resample the same animation bones.
@@ -4810,6 +4828,90 @@ bool ASoccerAICharacter::BuildAIProgressiveInput34310533(const FVector& Target,
 #else
     return Fail(TEXT("EDITOR_ONLY"));
 #endif
+}
+
+// UC5.3: read-only audit after the real search (and after all alternative
+// searches in a shared replan). The shadow result is never returned to
+// the controller, reservation, selection or execution paths.
+void ASoccerAICharacter::TraceAIReachUC53(const SoccerTurnApproachPlanner343101::FInput& In,
+    const TArray<FSoccerBallTrajectorySample>& Samples, const SoccerTurnApproachPlanner343101::FResult& Result,
+    const UAnimMontage* Montage, const TCHAR* Route,
+    const SoccerTurnApproachPlanner343101::FReachAuditUC53* Alternative)
+{
+    if (!In.bObserveReachUC53 || !In.bFrameContactUC51 || !IsValid(ControlledBall)) return;
+    namespace Prep=SoccerTurnApproachPlanner343101;
+    const float BallSpeed=ControlledBall->GetBallPhysicsVelocity().Size2D();
+    const float BallDistance=FVector::Dist2D(In.Move.Origin,ControlledBall->GetActorLocation());
+    const bool bLiveReach=IsBallWithinAIKickPhysicalContact(ControlledBall);
+    const auto Count=[&](Prep::EReject Reason) { return Result.ImmediateRejected[static_cast<int32>(Reason)]; };
+    SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC53_CONTEXT"),
+        FString::Printf(TEXT("route=%s montage=%s strong=%d angle=%.2f speed=%.2f ballSpeed=%.2f ballDist=%.2f frameS=%.6f planReach=%.2f liveReach=%.2f live=%d immediate=%d executable=%d testedTotal=%d possession=%u revision=%d path=%d speedReject=%d family=%d start=%d body=%d time=%d height=%d reach=%d direction=%d foot=%d pose=%d selfPath=%d"),
+            Route,*GetNameSafe(Montage),In.Turn.bStrong?1:0,In.ReferenceAngle,In.Move.Velocity.Size2D(),
+            BallSpeed,BallDistance,In.Turn.Frame,In.Reach,In.PhysicalReachUC53,bLiveReach?1:0,
+            Result.Immediate.bValid?1:0,Result.Executable.bValid?1:0,Result.Tested,AIPossessionSequence,
+            ControlledBall->GetTrajectoryRevision(),Count(Prep::EReject::Path),Count(Prep::EReject::Speed),
+            Count(Prep::EReject::Family),Count(Prep::EReject::Start),Count(Prep::EReject::Body),
+            Count(Prep::EReject::Time),Count(Prep::EReject::Height),Count(Prep::EReject::Reach),
+            Count(Prep::EReject::Direction),Count(Prep::EReject::Foot),Count(Prep::EReject::PoseUC51),
+            Count(Prep::EReject::SelfPathUC433)));
+    const auto LogAudit=[&](const TCHAR* Kind,const Prep::FReachAuditUC53& Audit)
+    {
+        if (Audit.Total<=0) return;
+        const auto& B=Audit.Best;
+        SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC53_REACH"),
+            FString::Printf(TEXT("route=%s kind=%s total=%d complete=%d withinPhysical=%d beyondPhysical=%d incomplete=%d firstEarly=%d firstMarker=%d firstLate=%d bestWorst=%.3f early=%.3f marker=%.3f late=%.3f rate=%.3f waitS=%.3f start=%.3f speed=%.3f worstTimeS=%.3f ballAlong=%.3f playerAlong=%.3f relativeAlong=%.3f possession=%u"),
+                Route,Kind,Audit.Total,Audit.Complete,Audit.WithinPhysical,Audit.BeyondPhysical,Audit.Total-Audit.Complete,
+                Audit.FirstEarly,Audit.FirstMarker,Audit.FirstLate,B.Worst,B.Early,B.Marker,B.Late,B.Rate,B.Wait,B.Start,
+                B.Speed,B.WorstTime,B.BallAlong,B.PlayerAlong,B.RelativeAlong,AIPossessionSequence));
+    };
+    LogAudit(TEXT("NOW"),Result.ImmediateReachUC53);
+    LogAudit(TEXT("PREP"),Result.PreparedReachUC53);
+    if (Alternative) LogAudit(TEXT("ALT"),*Alternative);
+
+    // A bounded counterfactual: only immediate plans that could not start,
+    // with real live reach and at least one full window inside the physical
+    // radius. Reuse the exact foot, pose, yaw, rate, direction and exit rules.
+    // Keep the original lateral bound even if a Blueprint changes it.
+    if (Result.Immediate.bValid || !bLiveReach || Result.ImmediateReachUC53.WithinPhysical<=0 ||
+        In.PhysicalReachUC53<=In.Reach) return;
+    const double Started=FPlatformTime::Seconds();
+    Prep::FInput Shadow=In;
+    Shadow.bObserveReachUC53=false;
+    Shadow.Lateral=FMath::Min(In.Lateral,In.Reach);
+    Shadow.Reach=In.PhysicalReachUC53;
+    const FVector Incoming=In.Move.Velocity.GetSafeNormal2D();
+    const auto Hypothetical=Prep::Search(Shadow,Samples,&Incoming,1.f,0.f);
+    SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC53_SHADOW"),
+        FString::Printf(TEXT("route=%s ready=%d tested=%d near=%d bestReach=%.3f foot=%.3f rate=%.3f reachReject=%d directionReject=%d footReject=%d poseReject=%d pathReject=%d heightReject=%d selfPath=%d costMs=%.3f possession=%u"),
+            Route,Hypothetical.Immediate.bValid?1:0,Hypothetical.Tested,Hypothetical.Near,
+            Hypothetical.Immediate.WorstReach,Hypothetical.Immediate.WorstFoot,Hypothetical.Immediate.Rate,
+            Hypothetical.ImmediateRejected[static_cast<int32>(Prep::EReject::Reach)],
+            Hypothetical.ImmediateRejected[static_cast<int32>(Prep::EReject::Direction)],
+            Hypothetical.ImmediateRejected[static_cast<int32>(Prep::EReject::Foot)],
+            Hypothetical.ImmediateRejected[static_cast<int32>(Prep::EReject::PoseUC51)],
+            Hypothetical.ImmediateRejected[static_cast<int32>(Prep::EReject::Path)],
+            Hypothetical.ImmediateRejected[static_cast<int32>(Prep::EReject::Height)],
+            Hypothetical.ImmediateRejected[static_cast<int32>(Prep::EReject::SelfPathUC433)],
+            (FPlatformTime::Seconds()-Started)*1000.0,AIPossessionSequence));
+}
+
+void ASoccerAICharacter::TraceAILiveReachUC53(bool bWithinReach)
+{
+    if (!bAIUC53ObservedLaunch || !bAIProgressiveTurn34310531 || !GetWorld() || !IsValid(ControlledBall)) return;
+    const FVector BallPosition=ControlledBall->GetActorLocation();
+    const UCapsuleComponent* Capsule=GetCapsuleComponent();
+    const float Ground=GetActorLocation().Z-(Capsule?Capsule->GetScaledCapsuleHalfHeight():0.f);
+    const float Elapsed=FMath::Max(0.f,GetWorld()->GetTimeSeconds()-AIProgressiveStart34310531);
+    const FVector Prediction=AIProgressiveOrigin34310531+AIProgressiveIncoming34310531*
+        SoccerTurnPhysics341::FrameBrakeDistanceUC52(AIProgressiveSpeed34310531,Elapsed+AIUC51LaunchFrame,
+            AIProgressiveBrake34310531,bAIProgressiveStrong34310531,AIUC51LaunchFrame,bAIUC52CorrectionActive);
+    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_UC53_LIVE_REACH"),
+        FString::Printf(TEXT("accepted=%d distance=%.3f limit=%.3f height=%.3f minHeight=%.3f maxHeight=%.3f revisionArm=%d revisionNow=%d serialArm=%u serialNow=%u ballSpeed=%.3f playerError=%.3f prepared=%d elapsedS=%.6f"),
+            bWithinReach?1:0,FVector::Dist2D(GetActorLocation(),BallPosition),FMath::Max(1.f,AIPendingKickMaxPhysicalContactDistance),
+            BallPosition.Z-Ground,AIPendingKickMinimumPhysicalContactHeight,AIPendingKickMaximumPhysicalContactHeight,
+            AIUC53LaunchRevision,ControlledBall->GetTrajectoryRevision(),AIUC53LaunchSerial,ControlledBall->GetTargetKickLaunchSerial(),
+            ControlledBall->GetBallPhysicsVelocity().Size2D(),FVector::Dist2D(Prediction,GetActorLocation()),
+            bAIUC52PreparedLaunch?1:0,Elapsed));
 }
 
 bool ASoccerAICharacter::ValidateAIProgressiveEarly34310533(
@@ -4873,6 +4975,7 @@ bool ASoccerAICharacter::FindImmediateProgressiveTurn34310531(const FVector& Tar
     const FVector Incoming=In.Move.Velocity.GetSafeNormal2D();
     const auto R=SoccerTurnApproachPlanner343101::Search(In,Samples,&Incoming,1.f,0.f);
     const bool bReady=ValidateAIProgressiveEarly34310533(In,Samples,R.Immediate,Foot);
+    TraceAIReachUC53(In,Samples,R,Montage,bAISharedTurn34310533?TEXT("PREP_RECHECK"):TEXT("DIRECT"));
     if (In.bFrameContactUC51)
     {
         using EReject=SoccerTurnApproachPlanner343101::EReject;
@@ -4921,6 +5024,9 @@ void ASoccerAICharacter::ResetAIProgressiveTurn34310531()
     AIUC51LaunchFrame=0.f;
     bAIUC52PreparedLaunch=false;
     bAIUC52CorrectionActive=false;
+    bAIUC53ObservedLaunch=false;
+    AIUC53LaunchRevision=-1;
+    AIUC53LaunchSerial=0;
 }
 
 void ASoccerAICharacter::CancelAIProgressiveTurn34310531(const TCHAR* Reason)
@@ -5151,6 +5257,7 @@ bool ASoccerAICharacter::TryReserveAISharedPreparation34310533(const FVector& Ta
     TArray<FSoccerBallTrajectorySample> Samples;
     if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,.20f+In.Turn.AuthoredHit+In.Turn.Frame,Samples)) return false;
     auto R=Prep::Search(In,Samples);
+    TraceAIReachUC53(In,Samples,R,Montage,TEXT("RESERVE"));
     float EarlyFoot=-1.f;
     // The full-window UC5 search already accounts for early Notify frames.
     // Preserve the separate early guard for older callers, plus live reach
@@ -5261,6 +5368,8 @@ int32 ASoccerAICharacter::UpdateAISharedPreparation34310533()
     TArray<FSoccerBallTrajectorySample> Samples;
     if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,Timing.Wait+In.Turn.AuthoredHit+In.Turn.Frame,Samples)) return Fail(TEXT("PATH"));
     const auto Step=AISharedPreparation34310533.Evaluate(In,Samples,Now,Timing,true);
+    TraceAIReachUC53(In,Samples,Step.Search,Montage,TEXT("REPLAN"),
+        Step.bSearchedAlternative?&Step.Alternative.PreparedReachUC53:nullptr);
     if (In.bFrameContactUC51 && (Step.bSearchedAlternative || Step.Decision!=Shared::EDecision::Continue))
     {
         SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC51_REPLAN"),
@@ -5772,6 +5881,14 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
 	// Unlike the legacy turn, the live ball is not attached or repositioned.
 	// The animation now has to meet the physical ball at its impact time.
 	ControlledBall->SetPossessed(false);
+    // SetPossessed itself changes the revision: snapshot after releasing
+    // the ball, so later changes during the montage can be distinguished.
+    if (bAIUC51Active && bLogAIReachUC53 && SoccerAIReachTraceEnabledUC53() && IsValid(ControlledBall))
+    {
+        bAIUC53ObservedLaunch=true;
+        AIUC53LaunchRevision=ControlledBall->GetTrajectoryRevision();
+        AIUC53LaunchSerial=ControlledBall->GetTargetKickLaunchSerial();
+    }
 
 	const bool bStrongTurn =
 		ForcedLocomotionSpeed >= AIStrongRunDribbleTurnForcedSpeed - 1.0f;
@@ -6033,7 +6150,9 @@ void ASoccerAICharacter::PerformAIDribbleTurnAutoPassImpact()
 		return;
 	}
 
-	if (!IsBallWithinAIKickPhysicalContact(ControlledBall))
+    const bool bWithinTurnReachUC53=IsBallWithinAIKickPhysicalContact(ControlledBall);
+    TraceAILiveReachUC53(bWithinTurnReachUC53);
+	if (!bWithinTurnReachUC53)
 	{
         if (bAIProgressiveTurn34310531) { CancelAIProgressiveTurn34310531(TEXT("REACH")); return; }
         ResultTurnDiag3(TEXT("TURN_CONTACT"));

@@ -44,6 +44,10 @@ namespace SoccerTurnApproachPlanner343101
         bool bPreparedFrameUC52 = false;
         bool bPreparationAppliedUC52 = false;
         TFunction<bool(float,FContactPoseUC51&)> SampleFeetUC51;
+        // UC5.3 observation only. PhysicalReach is the live horizontal
+        // envelope, not an alternative acceptance limit for this search.
+        bool bObserveReachUC53 = false;
+        float PhysicalReachUC53 = 0.f;
     };
     enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, SelfPathUC433, PoseUC51, Count };
     struct FCandidate
@@ -55,6 +59,28 @@ namespace SoccerTurnApproachPlanner343101
         int32 Side = INDEX_NONE;
         FVector Command = FVector::ZeroVector;
     };
+    struct FReachSampleUC53
+    {
+        float Worst = -1.f, Early = -1.f, Marker = -1.f, Late = -1.f;
+        float Rate = 0.f, Wait = 0.f, Start = -1.f, Speed = 0.f;
+        float WorstTime = 0.f, BallAlong = 0.f, PlayerAlong = 0.f, RelativeAlong = 0.f;
+    };
+    struct FReachAuditUC53
+    {
+        int32 Total = 0, Complete = 0, WithinPhysical = 0, BeyondPhysical = 0;
+        int32 FirstEarly = 0, FirstMarker = 0, FirstLate = 0;
+        // Best (smallest maximum horizontal separation) among complete
+        // reach-rejected candidates. This is not a playable candidate.
+        FReachSampleUC53 Best;
+        void Accumulate(const FReachAuditUC53& Other)
+        {
+            Total+=Other.Total; Complete+=Other.Complete;
+            WithinPhysical+=Other.WithinPhysical; BeyondPhysical+=Other.BeyondPhysical;
+            FirstEarly+=Other.FirstEarly; FirstMarker+=Other.FirstMarker; FirstLate+=Other.FirstLate;
+            if (Other.Best.Worst>=0.f && (Best.Worst<0.f || Other.Best.Worst<Best.Worst))
+                Best=Other.Best;
+        }
+    };
     struct FResult
     {
         FCandidate Immediate, Prepared, Executable;
@@ -63,6 +89,7 @@ namespace SoccerTurnApproachPlanner343101
         int32 Rejected[static_cast<int32>(EReject::Count)] = {};
         int32 ImmediateRejected[static_cast<int32>(EReject::Count)] = {};
         float BestMiss = -1.f;
+        FReachAuditUC53 ImmediateReachUC53, PreparedReachUC53;
     };
     // Sample only the clean prefix of a ground trajectory; allow a genuinely
     // stopped ball to remain at its last sample. No extrapolation otherwise.
@@ -78,6 +105,7 @@ namespace SoccerTurnApproachPlanner343101
     {
         FCandidate Best;
         int32 Commands = 0, Viable = 0, Tested = 0;
+        FReachAuditUC53 PreparedReachUC53;
         int32 Rejected[static_cast<int32>(EReject::Count)] = {};
     };
     FReplan343103 SearchRemaining343103(const FInput& In,

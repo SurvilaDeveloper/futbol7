@@ -503,6 +503,12 @@ private:
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.2")
     bool bUseUC52PreparedFramePrediction = true;
     bool HasAppliedAISharedPreparationUC52() const;
+    // UC5.3 is read-only diagnostics, independent of the UC5.2 switch.
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.3")
+    bool bLogAIReachUC53 = true;
+    bool bAIUC53ObservedLaunch = false;
+    int32 AIUC53LaunchRevision = -1;
+    uint32 AIUC53LaunchSerial = 0;
     // Snapshot at montage launch for diagnostics only.
     bool bAIUC51Active = false;
     float AIUC51LaunchFrame = 0.f;
@@ -1064,6 +1070,11 @@ private:
         UAnimMontage*& Montage,
         FVector& Direction, float& Forced, SoccerTurnApproachPlanner343101::FInput& In,
         bool bPreparing, const TCHAR** OutFailure = nullptr);
+    void TraceAIReachUC53(const SoccerTurnApproachPlanner343101::FInput& In,
+        const TArray<FSoccerBallTrajectorySample>& Samples, const SoccerTurnApproachPlanner343101::FResult& Result,
+        const UAnimMontage* Montage, const TCHAR* Route,
+        const SoccerTurnApproachPlanner343101::FReachAuditUC53* Alternative = nullptr);
+    void TraceAILiveReachUC53(bool bWithinReach);
     bool ValidateAIProgressiveEarly34310533(const SoccerTurnApproachPlanner343101::FInput& In,
         const TArray<FSoccerBallTrajectorySample>& Samples,
         const SoccerTurnApproachPlanner343101::FCandidate& Candidate, float& Foot);

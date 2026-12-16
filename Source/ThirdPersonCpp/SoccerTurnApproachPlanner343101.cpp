@@ -163,6 +163,7 @@ namespace SoccerTurnApproachPlanner343101
                 };
                 float Worst[2]={0.f,0.f}, WorstReach=0.f;
                 EReject Why=EReject::None;
+                int32 FirstReachSampleUC53=0;
                 // No swapping the selected foot between samples. UC5.1
                 // samples the actual authored pose after the marker instead
                 // of freezing the marker geometry for all five times.
@@ -176,7 +177,7 @@ namespace SoccerTurnApproachPlanner343101
                     const FVector Rel=Ball-P;
                     WorstReach=FMath::Max(WorstReach,Rel.Size2D());
                     if (H<In.MinHeight || H>In.MaxHeight) { Why=EReject::Height; break; }
-                    if (WorstReach>In.Reach) { Why=EReject::Reach; break; }
+                    if (WorstReach>In.Reach) { Why=EReject::Reach; FirstReachSampleUC53=K; break; }
                     if (In.bDirectional && (FVector::DotProduct(Rel,Direction)<-In.RearTolerance ||
                         FMath::Abs(FVector::DotProduct(Rel,Right))>FMath::Min(In.Reach,In.Lateral)))
                         { Why=EReject::Direction; break; }
@@ -185,10 +186,10 @@ namespace SoccerTurnApproachPlanner343101
                     const FVector* LocalFeet=T.Feet;
                     if (In.bFrameContactUC51)
                     {
-                        const float Offset=SoccerTurnPhysics341::ContactPoseOffsetUC51(LocalTime,C.Hit,Rate);
-                        if (Offset>1.e-5f)
+                        const float PoseOffsetUC51=SoccerTurnPhysics341::ContactPoseOffsetUC51(LocalTime,C.Hit,Rate);
+                        if (PoseOffsetUC51>1.e-5f)
                         {
-                            if (!In.SampleFeetUC51(Offset,SampledPose)) { Why=EReject::PoseUC51; break; }
+                            if (!In.SampleFeetUC51(PoseOffsetUC51,SampledPose)) { Why=EReject::PoseUC51; break; }
                             LocalFeet=SampledPose.Feet;
                         }
                     }
@@ -200,7 +201,56 @@ namespace SoccerTurnApproachPlanner343101
                     }
                     if (Why!=EReject::None) break;
                 }
-                if (Why!=EReject::None) { Reject(Why,bImmediate); continue; }
+                if (Why!=EReject::None)
+                {
+                    Reject(Why,bImmediate);
+                    // Observe only candidates whose actual first rejection
+                    // was reach. Complete the geometric window without
+                    // sampling more bones, invoking callbacks or modifying
+                    // any active candidate, rank or rejection counter.
+                    if (Why==EReject::Reach && In.bObserveReachUC53 && In.bFrameContactUC51 &&
+                        In.bFullContactWindow343105385 && FMath::IsFinite(In.PhysicalReachUC53) &&
+                        In.PhysicalReachUC53>=In.Reach)
+                    {
+                        FReachAuditUC53& Audit=bImmediate?R.ImmediateReachUC53:R.PreparedReachUC53;
+                        ++Audit.Total;
+                        if (FirstReachSampleUC53<0) ++Audit.FirstEarly;
+                        else if (FirstReachSampleUC53>0) ++Audit.FirstLate;
+                        else ++Audit.FirstMarker;
+                        FReachSampleUC53 Observation;
+                        Observation.Rate=Rate; Observation.Wait=Wait;
+                        Observation.Start=StartDistance; Observation.Speed=Speed;
+                        bool bComplete=true;
+                        for (int32 K=-2; K<=2; ++K)
+                        {
+                            const float LocalTime=FMath::Max(0.f,C.Hit+T.Frame*.5f*K);
+                            FVector Ball;
+                            if (!SampleGround(Samples,Wait+LocalTime,Ball)) { bComplete=false; break; }
+                            const FVector P=ContactPlayer(LocalTime);
+                            const float Distance=FVector::Dist2D(Ball,P);
+                            if (!FMath::IsFinite(Distance)) { bComplete=false; break; }
+                            if (K==-2) Observation.Early=Distance;
+                            if (K==0) Observation.Marker=Distance;
+                            if (K==2) Observation.Late=Distance;
+                            if (Distance>Observation.Worst)
+                            {
+                                Observation.Worst=Distance; Observation.WorstTime=LocalTime;
+                                Observation.BallAlong=FVector::DotProduct(Ball-AtStart,VelocityDir);
+                                Observation.PlayerAlong=FVector::DotProduct(P-State.Position,VelocityDir);
+                                Observation.RelativeAlong=FVector::DotProduct(Ball-P,VelocityDir);
+                            }
+                        }
+                        if (bComplete)
+                        {
+                            ++Audit.Complete;
+                            if (Observation.Worst<=In.PhysicalReachUC53) ++Audit.WithinPhysical;
+                            else ++Audit.BeyondPhysical;
+                            if (Audit.Best.Worst<0.f || Observation.Worst<Audit.Best.Worst)
+                                Audit.Best=Observation;
+                        }
+                    }
+                    continue;
+                }
                 const int32 Side=Worst[0]<=Worst[1]?0:1;
                 if (R.BestMiss<0.f || Worst[Side]<R.BestMiss) R.BestMiss=Worst[Side];
                 // Keep the existing two-centimeter launch reserve, but in
@@ -340,6 +390,7 @@ namespace SoccerTurnApproachPlanner343101
             ++R.Commands;
             const FResult Trial=Search(In,Samples,&Dir,F,Wait);
             R.Tested+=Trial.Tested;
+            if (In.bObserveReachUC53) R.PreparedReachUC53.Accumulate(Trial.PreparedReachUC53);
             for (int32 I=0;I<static_cast<int32>(EReject::Count);++I)
                 R.Rejected[I]+=Trial.Rejected[I]-Trial.ImmediateRejected[I];
             if (!Trial.Prepared.bValid || Trial.Prepared.WorstFoot>FMath::Max(0.f,In.Turn.ContactDistance-2.f)) continue;

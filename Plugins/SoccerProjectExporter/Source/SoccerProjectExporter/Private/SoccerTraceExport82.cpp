@@ -31,7 +31,7 @@ namespace SoccerTraceExport82
 namespace Detail82
 {
     constexpr int32 MaxRows = 60000;
-    constexpr int32 MaxSeconds = 120;
+    constexpr int32 MaxSeconds = 360;
     IConsoleObject* StartCommand = nullptr;
     IConsoleObject* StopCommand = nullptr;
     IConsoleObject* NotifyCommand = nullptr;
@@ -46,7 +46,7 @@ namespace Detail82
     TSet<FString> TurnActorsThisFrame;
     double Started = 0.0;
     int32 Seconds = 60, Rows = 0, BeforeRows = 0, AfterRows = 0, PreRows = 0, PostRows = 0;
-    int32 MissingNotifyMesh = 0, UC1ReceiptRows = 0;
+    int32 MissingNotifyMesh = 0;
     uint64 FirstFrame = 0;
     // Session-only IDs. Game preparation, turn and click IDs are different domains.
     struct FLink84 { int32 Id=0; int32 Prep=0; int32 Intent=0; FString Kind; };
@@ -106,9 +106,8 @@ namespace Detail82
         const FPrevious84* Prev=Previous84.Find(Actor);
         if(Prev&&Current.Id>0&&Prev->Id==Current.Id&&Prev->Frame==Current.Frame&&Prev->Epoch==Current.Epoch&&
            !Current.Ball.IsEmpty()&&Prev->Ball==Current.Ball&&Prev->Mesh==Current.Mesh&&Prev->Anim==Current.Anim&&
-           ((Prev->Phase==TEXT("PRE_WORLD_ACTOR_TICK")&&(Current.Phase==TEXT("NOTIFY_BEFORE")||Current.Phase==TEXT("UC1_RECEIPT")||Current.Phase==TEXT("POST_WORLD_ACTOR_TICK")))||
-            (Prev->Phase==TEXT("NOTIFY_AFTER")&&Current.Phase==TEXT("POST_WORLD_ACTOR_TICK"))||
-            (Prev->Phase==TEXT("UC1_RECEIPT")&&Current.Phase==TEXT("NOTIFY_BEFORE"))))
+           ((Prev->Phase==TEXT("PRE_WORLD_ACTOR_TICK")&&(Current.Phase==TEXT("NOTIFY_BEFORE")||Current.Phase==TEXT("POST_WORLD_ACTOR_TICK")))||
+            (Prev->Phase==TEXT("NOTIFY_AFTER")&&Current.Phase==TEXT("POST_WORLD_ACTOR_TICK"))))
         {
             constexpr int32 Steps84=32;
             for(int32 Side=0;Side<2;++Side)
@@ -321,7 +320,6 @@ namespace Detail82
         }
         if(FCString::Strcmp(Phase,TEXT("NOTIFY_BEFORE"))==0)++BeforeRows;
         else if(FCString::Strcmp(Phase,TEXT("NOTIFY_AFTER"))==0)++AfterRows;
-        else if(FCString::Strcmp(Phase,TEXT("UC1_RECEIPT"))==0)++UC1ReceiptRows;
         else if(FCString::Strcmp(Phase,TEXT("PRE_WORLD_ACTOR_TICK"))==0)++PreRows;
         else ++PostRows;
     }
@@ -344,10 +342,9 @@ namespace Detail82
         const bool bSaved=bTraceSaved&&bRawSaved&&bEventSaved&&bLinks&&bIndex&&bSweep;
         const TCHAR* Status=!bSaved||Rows==0||bRowLimit||MissingNotifyMesh>0||BeforeRows!=AfterRows||EventDropped>0?TEXT("PARTIAL"):TEXT("COMPLETE");
         FString Manifest=FString::Printf(TEXT("Exporter=8.4\r\nStatus=%s\r\nStopReason=%s\r\nEngineVersion=%s\r\nWorld=%s\r\nSelection=%s\r\nRequestedSeconds=%d\r\nElapsedWallSeconds=%.6f\r\nRows=%d\r\nPreRows=%d\r\nPostRows=%d\r\nNotifyBeforeRows=%d\r\nNotifyAfterRows=%d\r\nNativeNotifyObserved=%d\r\nMissingNotifyMesh=%d\r\nCsvWritten=%d\r\nRowLimit=%d\r\nPoseSource=Cached component bone transforms, not forced evaluation\r\nBallSource=Single registered SoccerBall mesh, center is component location\r\n"),
-            Status,Reason,*FEngineVersion::Current().ToString(),*WorldPath,bAll?TEXT("all"):TEXT("human"),Seconds,FPlatformTime::Seconds()-Started,Rows,PreRows,PostRows,BeforeRows,AfterRows,(BeforeRows>0||UC1ReceiptRows>0)?1:0,MissingNotifyMesh,bTraceSaved?1:0,bRowLimit?1:0);
+            Status,Reason,*FEngineVersion::Current().ToString(),*WorldPath,bAll?TEXT("all"):TEXT("human"),Seconds,FPlatformTime::Seconds()-Started,Rows,PreRows,PostRows,BeforeRows,AfterRows,BeforeRows>0?1:0,MissingNotifyMesh,bTraceSaved?1:0,bRowLimit?1:0);
         Manifest+=FString::Printf(TEXT("RawRows=%d\r\nRawUnsupported=%d\r\nEventRows=%d\r\nEventDropped=%d\r\nRawWritten=%d\r\nEventsWritten=%d\r\nBotSampling=Turn montage only; may lack PRE for first-frame notify\r\nPredictionSource=Game diagnostic hooks; SHADOW_PLAN is observational, not selected decision\r\n"),RawRows,RawUnsupported,EventRows,EventDropped,bRawSaved?1:0,bEventSaved?1:0);
         Manifest+=FString::Printf(TEXT("ManeuverIds=%d\r\nLinkRows=%d\r\nSweepRows=%d\r\nUnlinkedEvents=%d\r\nLinksWritten=%d\r\nIndexWritten=%d\r\nSweepWritten=%d\r\nSweepModel=Same-frame cached world-space endpoints, linear ball-relative interpolation, 32 intervals; no known notify impulse crossing; not a collision test\r\nIntentContext=Latest accepted human target event, contextual only\r\n"),NextLink84,LinkRows84,SweepRows84,UnlinkedEvents84,bLinks?1:0,bIndex?1:0,bSweep?1:0);
-        Manifest+=FString::Printf(TEXT("UC1ReceiptRows=%d\r\nUC1TraceSemantics=UC1_RECEIPT is native marker; NOTIFY_BEFORE/AFTER surround deferred handler when UC1 enabled; otherwise original immediate handler\r\n"),UC1ReceiptRows);
         const bool bManifest=Write(TEXT("ExportManifest.txt"),Manifest);
         UE_LOG(LogSoccerTrace82,Display,TEXT("[SoccerExporter84] %s rows=%d notifyBefore=%d notifyAfter=%d reason=%s folder=%s"),bManifest?Status:TEXT("MANIFEST_WRITE_FAILED"),Rows,BeforeRows,AfterRows,Reason,*Folder);
         Csv.Empty();RawCsv.Empty();EventCsv.Empty();TurnActorsThisFrame.Reset();TraceWorld.Reset();BallMesh.Reset();
@@ -383,7 +380,7 @@ namespace Detail82
     void NativeNotify(const TArray<FString>& Args)
     {
         if(!bRecording||!IsInGameThread()||Args.Num()!=4)return;
-        if(Args[0]!=TEXT("before")&&Args[0]!=TEXT("after")&&Args[0]!=TEXT("receipt"))return;
+        if(Args[0]!=TEXT("before")&&Args[0]!=TEXT("after"))return;
         USkeletalMeshComponent* Mesh=FindObject<USkeletalMeshComponent>(nullptr,*Args[1]);
         if(!IsValid(Mesh)){++MissingNotifyMesh;return;}
         if(Mesh->GetWorld()!=TraceWorld.Get())return;
@@ -392,7 +389,7 @@ namespace Detail82
         UAnimMontage* Montage=FindObject<UAnimMontage>(nullptr,*Args[2]);
         if(!IsValid(Montage)){++MissingNotifyMesh;return;}
         TurnActorsThisFrame.Add(Path(Player));
-        Sample(Player,Mesh,Args[0]==TEXT("receipt")?TEXT("UC1_RECEIPT"):(Args[0]==TEXT("before")?TEXT("NOTIFY_BEFORE"):TEXT("NOTIFY_AFTER")),Mesh->GetWorld()->GetDeltaSeconds(),Montage,FCString::Atoi(*Args[3]),true);
+        Sample(Player,Mesh,Args[0]==TEXT("before")?TEXT("NOTIFY_BEFORE"):TEXT("NOTIFY_AFTER"),Mesh->GetWorld()->GetDeltaSeconds(),Montage,FCString::Atoi(*Args[3]),true);
     }
     void NativeEvent83(const TArray<FString>& Args)
     {
@@ -461,7 +458,7 @@ namespace Detail82
         if(bRecording){UE_LOG(LogSoccerTrace82,Warning,TEXT("[SoccerExporter84] ALREADY_RECORDING"));return;}
         if(Args.Num()>2||(Args.Num()>0&&Args[0]!=TEXT("human")&&Args[0]!=TEXT("all"))||
             (Args.Num()>1&&(!Args[1].IsNumeric()||FCString::Atoi(*Args[1])<1||FCString::Atoi(*Args[1])>MaxSeconds)))
-        {UE_LOG(LogSoccerTrace82,Warning,TEXT("Usage: Soccer.TraceStart [human|all] [1..120 seconds]"));return;}
+        {UE_LOG(LogSoccerTrace82,Warning,TEXT("Usage: Soccer.TraceStart [human|all] [1..360 seconds]"));return;}
         bAll=Args.Num()>0&&Args[0]==TEXT("all");Seconds=Args.Num()>1?FCString::Atoi(*Args[1]):60;
         TArray<UWorld*> Worlds;
         for(const FWorldContext& Context:GEngine->GetWorldContexts())
@@ -483,7 +480,7 @@ namespace Detail82
         LinkCsv84=TEXT("source,row,maneuverId,basis\r\n");
         SweepCsv84=TEXT("sweep,maneuverId,fromTraceRow,toTraceRow,frame,fromPhase,toPhase,foot,startDistance,endDistance,sampledMin,linearLowerBound,fractionAtSampledMin,linearErrorBound,ballBoundsRadius,ballVelocityChange\r\n");
         TraceWorld=World;WorldPath=Path(World);Started=FPlatformTime::Seconds();FirstFrame=GFrameCounter;
-        Rows=BeforeRows=AfterRows=PreRows=PostRows=MissingNotifyMesh=UC1ReceiptRows=0;bRowLimit=false;bRecording=true;
+        Rows=BeforeRows=AfterRows=PreRows=PostRows=MissingNotifyMesh=0;bRowLimit=false;bRecording=true;
         Enabled->Set(1,ECVF_SetByCode);
         UE_LOG(LogSoccerTrace82,Display,TEXT("[SoccerExporter84] START selection=%s players=%d seconds=%d folder=%s"),bAll?TEXT("all"):TEXT("human"),Count,Seconds,*Folder);
     }
@@ -492,7 +489,7 @@ void Startup()
 {
     using namespace Detail82;
     Enabled=IConsoleManager::Get().RegisterConsoleVariable(TEXT("Soccer.Trace82.Enabled"),0,TEXT("Internal notify trace gate. Use Soccer.TraceStart and Soccer.TraceStop."),ECVF_Default);
-    StartCommand=IConsoleManager::Get().RegisterConsoleCommand(TEXT("Soccer.TraceStart"),TEXT("Start read-only PIE trace: human|all, duration 1..120 seconds."),FConsoleCommandWithArgsDelegate::CreateStatic(&Start),ECVF_Default);
+    StartCommand=IConsoleManager::Get().RegisterConsoleCommand(TEXT("Soccer.TraceStart"),TEXT("Start read-only PIE trace: human|all, duration 1..360 seconds."),FConsoleCommandWithArgsDelegate::CreateStatic(&Start),ECVF_Default);
     StopCommand=IConsoleManager::Get().RegisterConsoleCommand(TEXT("Soccer.TraceStop"),TEXT("Stop trace and save CSV."),FConsoleCommandDelegate::CreateStatic(&Stop),ECVF_Default);
     NotifyCommand=IConsoleManager::Get().RegisterConsoleCommand(TEXT("Soccer.TraceNotify82"),TEXT("Internal native notify diagnostic; do not call manually."),FConsoleCommandWithArgsDelegate::CreateStatic(&NativeNotify),ECVF_Default);
     EventCommand=IConsoleManager::Get().RegisterConsoleCommand(TEXT("Soccer.TraceEvent83"),TEXT("Internal game diagnostic bridge."),FConsoleCommandWithArgsDelegate::CreateStatic(&NativeEvent83),ECVF_Default);
