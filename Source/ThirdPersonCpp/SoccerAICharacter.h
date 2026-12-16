@@ -506,6 +506,16 @@ private:
     // UC5.3 is read-only diagnostics, independent of the UC5.2 switch.
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.3")
     bool bLogAIReachUC53 = true;
+    // UC5.4: executable, frame-aligned short approach for match field bots.
+    // Disable to compare against UC5.3.1 without changing the contact model.
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.4")
+    bool bUseUC54PredictivePreparation = true;
+    // UC5.4.1: one earlier-time recovery per short AI reservation.
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.4.1")
+    bool bUseUC541EarlierRecovery = true;
+    bool bAIUC541RecoveryMode = false;
+    bool bAIUC54TraceReservation = false;
+    bool bAIUC54PreparedMode = false;
     bool bAIUC53ObservedLaunch = false;
     int32 AIUC53LaunchRevision = -1;
     uint32 AIUC53LaunchSerial = 0;

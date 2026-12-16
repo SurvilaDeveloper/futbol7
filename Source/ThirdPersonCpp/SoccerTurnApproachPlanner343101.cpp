@@ -40,14 +40,16 @@ namespace SoccerTurnApproachPlanner343101
     static int32 Fractions343104(const FInput& In, float (&Out)[6])
     {
         Out[0]=1.f; Out[1]=.9f; Out[2]=.8f; Out[3]=.7f;
-        if (In.MaxSpeedExclusive343104<=0.f) return 4;
+        if (In.MaxSpeedExclusive343104<=0.f)
+            // Only these two fractions can actually reserve a Fast Run.
+            return In.bPredictivePreparationUC54?2:4;
         const float High=FMath::Min(In.MaxSpeedExclusive343104-1.f,In.Move.MaxSpeed);
         if (High<In.MinSpeed || In.Move.MaxSpeed<=0.f) return 4;
         const float Span=High-In.MinSpeed;
         const float Speeds[]={High-.10f*Span,High-.35f*Span,High-.60f*Span,High-.85f*Span};
         for (int32 I=0; I<4; ++I) Out[I]=FMath::Clamp(Speeds[I]/In.Move.MaxSpeed,.1f,1.f);
         int32 Count=4;
-        if (In.bFrameAlignedFirstNormal34310538523)
+        if (In.bFrameAlignedFirstNormal34310538523 || In.bPredictivePreparationUC54)
         {
             // Retain the old interior candidates and include the actual cap
             // and current speed if distinct. No speed-family limit changes.
@@ -68,6 +70,9 @@ namespace SoccerTurnApproachPlanner343101
     {
         FResult R;
         if (In.bFrameContactUC51 && (!In.bFullContactWindow343105385 || !In.SampleFeetUC51)) return R;
+        if (In.bPredictivePreparationUC54 && (!In.bFrameContactUC51 ||
+            !FMath::IsFinite(In.PhysicalReachUC53) || In.PhysicalReachUC53<In.Reach ||
+            !FMath::IsFinite(In.Turn.Frame) || In.Turn.Frame<.008f)) return R;
         if (FixedCommand && (FixedCommand->ContainsNaN() || FixedCommand->IsNearlyZero() ||
             !FMath::IsFinite(FixedFraction) || FixedFraction<MinFraction343104(In) || FixedFraction>1.f ||
             !FMath::IsFinite(FixedWait) || FixedWait<0.f || FixedWait>.20f)) return R;
@@ -93,11 +98,11 @@ namespace SoccerTurnApproachPlanner343101
         const float MaxRate=FMath::Clamp(In.Turn.MaxRate,1.f,2.1f);
         const int32 RateSteps=FMath::Max(0,FMath::CeilToInt((MaxRate-1.f)*10.f-.0001f));
         const float Offsets[]={0.f,-10.f,10.f,-20.f,20.f,-5.f,5.f,-15.f,15.f};
-        const int32 OffsetCount=In.bFrameAlignedFirstNormal34310538523?9:5;
+        const int32 OffsetCount=(In.bFrameAlignedFirstNormal34310538523 || In.bPredictivePreparationUC54)?9:5;
         float Fractions[6]; const int32 FractionCount=Fractions343104(In,Fractions);
         float Waits[19]={.05f,.10f,.15f,.20f};
         int32 WaitCount=4;
-        if (In.bFrameAlignedFirstNormal34310538523)
+        if (In.bFrameAlignedFirstNormal34310538523 || In.bPredictivePreparationUC54)
         {
             // Match FComponent::Timing at reservation creation. No extension
             // of the existing 150 ms maximum executable preparation. Bound
@@ -129,6 +134,16 @@ namespace SoccerTurnApproachPlanner343101
             if (Angle<In.MinAngle || (Angle>=In.HardAngle)!=(In.ReferenceAngle>=In.HardAngle) || bRight!=In.bReferenceRight)
                 { Reject(EReject::Family,bImmediate); return; }
             const float StartDistance=FVector::Dist2D(AtStart,State.Position);
+            // A future start is useful only if it can pass the adapter's
+            // existing live physical gate then, as well as all five later
+            // foot/contact samples. Never widen the planning envelope.
+            if (In.bPredictivePreparationUC54 && !bImmediate &&
+                !SoccerTurnPhysics341::WithinEnvelope(StartDistance,AtStart.Z-Floor,
+                    In.PhysicalReachUC53,In.MinHeight,In.MaxHeight))
+            {
+                ++R.PrepStartRejectUC54;
+                Reject(EReject::Start,false); return;
+            }
             const FVector ToBall=(AtStart-State.Position).GetSafeNormal2D();
             const FVector Forward=Loco::RotateYaw(FVector(1.f,0.f,0.f),State.Yaw);
             if (StartDistance>In.StartReach || ToBall.IsNearlyZero() ||
@@ -295,6 +310,10 @@ namespace SoccerTurnApproachPlanner343101
                 {
                     FCandidate E=Q;
                     E.Score+=20.f*(1.f-Fraction);
+                    // UC5.4: slightly favor less steering time when foot
+                    // accuracy is comparable (4 cm extra penalty per 100 ms).
+                    // The full window and 2 cm foot reserve remain hard gates.
+                    if (In.bPredictivePreparationUC54) E.Score+=40.f*Wait;
                     if (!R.Executable.bValid || E.Score<R.Executable.Score) R.Executable=E;
                 }
             }
@@ -313,7 +332,17 @@ namespace SoccerTurnApproachPlanner343101
             float Elapsed=0.f;
             while (Elapsed+KINDA_SMALL_NUMBER<FixedWait)
             {
-                const float Dt=FMath::Min(1.f/120.f,FixedWait-Elapsed);
+                float StepEnd=FixedWait;
+                if (In.bPredictivePreparationUC54)
+                {
+                    // Match the full search's segmented locomotion prefix
+                    // at frame boundaries. Otherwise identical commands
+                    // can yield different states solely from integration
+                    // substep partitioning at intermediate wait samples.
+                    const int32 NextFrame=1+FMath::FloorToInt((Elapsed+KINDA_SMALL_NUMBER)/In.Turn.Frame);
+                    StepEnd=FMath::Min(FixedWait,NextFrame*In.Turn.Frame);
+                }
+                const float Dt=FMath::Min(1.f/120.f,StepEnd-Elapsed);
                 Loco::Step(In.Move,Command,Dt,State); Elapsed+=Dt;
                 if (In.MaxSpeedExclusive343104>0.f && !SpeedInFamily343104(In,State.Velocity.Size2D()))
                     { Reject(EReject::Speed,false); return R; }
@@ -375,7 +404,7 @@ namespace SoccerTurnApproachPlanner343101
         const FVector Incoming=In.Move.Velocity.GetSafeNormal2D();
         if (Axis.IsNearlyZero() || Old.IsNearlyZero() || Incoming.IsNearlyZero()) return R;
         const float Offsets[]={0.f,-10.f,10.f,-20.f,20.f,-5.f,5.f,-15.f,15.f};
-        const int32 OffsetCount=In.bFrameAlignedFirstNormal34310538523?9:5;
+        const int32 OffsetCount=(In.bFrameAlignedFirstNormal34310538523 || In.bPredictivePreparationUC54)?9:5;
         float Fractions[6]; const int32 FractionCount=Fractions343104(In,Fractions);
         const int32 Count=In.MaxSpeedExclusive343104>0.f?FractionCount:2;
         for (int32 O=0;O<OffsetCount;++O) for (int32 Index=0; Index<Count; ++Index)

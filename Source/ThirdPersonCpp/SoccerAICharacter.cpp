@@ -4771,6 +4771,11 @@ bool ASoccerAICharacter::BuildAIProgressiveInput34310533(const FVector& Target,
             In.bPreparationAppliedUC52=HasAppliedAISharedPreparationUC52();
             In.bObserveReachUC53=bLogAIReachUC53 && SoccerAIReachTraceEnabledUC53();
             In.PhysicalReachUC53=FMath::Max(1.f,AIPendingKickMaxPhysicalContactDistance);
+            // Only the preparation adapter opts in. Direct searches and
+            // the final immediate contact recheck use the unchanged model.
+            In.bPredictivePreparationUC54=bPreparing &&
+                (bAISharedTurn34310533 && AISharedPreparation34310533.IsActive()?
+                    bAIUC54PreparedMode:bUseUC54PredictivePreparation);
             // Exact source geometry at each requested late pose. Cache only
             // within this capture (rate/frame/mesh are fixed) so searching
             // many preparations does not resample the same animation bones.
@@ -5256,7 +5261,9 @@ bool ASoccerAICharacter::TryReserveAISharedPreparation34310533(const FVector& Ta
         !Shared::IsBodyClear(ControlledBall->GetActorLocation()-GetActorLocation(),GetVelocity(),In.Move.CapsuleRadius)) return false;
     TArray<FSoccerBallTrajectorySample> Samples;
     if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,.20f+In.Turn.AuthoredHit+In.Turn.Frame,Samples)) return false;
+    const double SearchStartedUC54=FPlatformTime::Seconds();
     auto R=Prep::Search(In,Samples);
+    const double SearchCostUC54=(FPlatformTime::Seconds()-SearchStartedUC54)*1000.0;
     TraceAIReachUC53(In,Samples,R,Montage,TEXT("RESERVE"));
     float EarlyFoot=-1.f;
     // The full-window UC5 search already accounts for early Notify frames.
@@ -5265,6 +5272,17 @@ bool ASoccerAICharacter::TryReserveAISharedPreparation34310533(const FVector& Ta
     if (R.Immediate.bValid && (!IsBallWithinAIKickPhysicalContact(ControlledBall) ||
         !ValidateAIProgressiveEarly34310533(In,Samples,R.Immediate,EarlyFoot))) R.Immediate.bValid=false;
     const auto Initial=Shared::SelectInitial(R,In.Turn.ContactDistance,true,false);
+    const bool bTraceUC54=In.bFrameContactUC51 && SoccerAIReachTraceEnabledUC53();
+    if (bTraceUC54)
+    {
+        const auto& C=R.Executable;
+        SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC54_SEARCH"),
+            FString::Printf(TEXT("enabled=%d decision=%d immediate=%d prepared=%d frameS=%.6f tested=%d near=%d startReject=%d waitS=%.6f hitS=%.6f nowDist=%.3f startDist=%.3f foot=%.3f reach=%.3f frac=%.3f offset=%.1f rate=%.3f costMs=%.3f possession=%u"),
+                In.bPredictivePreparationUC54?1:0,static_cast<int32>(Initial),R.Immediate.bValid?1:0,
+                C.bValid?1:0,In.Turn.Frame,R.Tested,R.PreparedNear,R.PrepStartRejectUC54,
+                C.Wait,C.Hit,FVector::Dist2D(In.Move.Origin,ControlledBall->GetActorLocation()),C.StartDistance,
+                C.WorstFoot,C.WorstReach,C.Fraction,C.Offset,C.Rate,SearchCostUC54,AIPossessionSequence));
+    }
     if (In.bFrameContactUC51)
     {
         SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC51_SEARCH"),
@@ -5294,6 +5312,17 @@ bool ASoccerAICharacter::TryReserveAISharedPreparation34310533(const FVector& Ta
     {
         if (!AISharedPreparation34310533.Arm(ControlledBall,Montage,ControlledBall->GetTrajectoryRevision(),
             AIPossessionSequence,Id,Target,In.Turn.bStrong,Now,In.Move.Velocity,R.Executable)) return false;
+        bAIUC54PreparedMode=In.bPredictivePreparationUC54;
+        bAIUC541RecoveryMode=bAIUC54PreparedMode && bUseUC541EarlierRecovery;
+        bAIUC54TraceReservation=bTraceUC54;
+        if (bTraceUC54)
+        {
+            const auto& C=R.Executable;
+            SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC54_ARM"),
+                FString::Printf(TEXT("id=%u enabled=%d waitS=%.6f startDist=%.3f foot=%.3f reach=%.3f frac=%.3f offset=%.1f possession=%u uc541=%d"),
+                    Id,bAIUC54PreparedMode?1:0,C.Wait,C.StartDistance,C.WorstFoot,C.WorstReach,
+                    C.Fraction,C.Offset,AIPossessionSequence,bAIUC541RecoveryMode?1:0));
+        }
         if (bLogAISharedPreparation34310533)
         {
             const auto& C=R.Executable;
@@ -5321,6 +5350,22 @@ bool ASoccerAICharacter::TryReserveAISharedPreparation34310533(const FVector& Ta
 
 void ASoccerAICharacter::ClearAISharedPreparation34310533(const TCHAR* Reason)
 {
+    if (bAIUC54TraceReservation && bAISharedTurn34310533 && AISharedPreparation34310533.IsActive() &&
+        GetWorld() && SoccerAIReachTraceEnabledUC53())
+    {
+        const float ActualDistUC54=IsValid(ControlledBall)?
+            FVector::Dist2D(GetActorLocation(),ControlledBall->GetActorLocation()):-1.f;
+        SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC54_END"),
+            FString::Printf(TEXT("id=%u enabled=%d why=%s elapsedS=%.6f dist=%.3f speed=%.3f changes=%d moved=%d possession=%u uc541=%d retimes=%d"),
+                AISharedId34310533,bAIUC54PreparedMode?1:0,Reason,
+                GetWorld()->GetTimeSeconds()-AISharedPreparation34310533.GetStart(),ActualDistUC54,
+                GetVelocity().Size2D(),AISharedPreparation34310533.GetChanges(),
+                HasAppliedAISharedPreparationUC52()?1:0,AIPossessionSequence,
+                bAIUC541RecoveryMode?1:0,AISharedPreparation34310533.GetRetimesUC541()));
+    }
+    bAIUC541RecoveryMode=false;
+    bAIUC54TraceReservation=false;
+    bAIUC54PreparedMode=false;
     if (bAISharedTurn34310533 && bLogAISharedPreparation34310533)
         UE_LOG(LogTemp,Display,TEXT("[AIShared34310533] END id=%u why=%s"),AISharedId34310533,Reason);
     if (bAISharedTurn34310533 && AISharedMoveFrame34310533==GFrameCounter)
@@ -5367,7 +5412,31 @@ int32 ASoccerAICharacter::UpdateAISharedPreparation34310533()
     const auto Timing=AISharedPreparation34310533.Timing(Now,Frame);
     TArray<FSoccerBallTrajectorySample> Samples;
     if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,Timing.Wait+In.Turn.AuthoredHit+In.Turn.Frame,Samples)) return Fail(TEXT("PATH"));
-    const auto Step=AISharedPreparation34310533.Evaluate(In,Samples,Now,Timing,true);
+    const bool bTraceStepUC541=bAIUC54TraceReservation && SoccerAIReachTraceEnabledUC53();
+    const double StepStartedUC541=bTraceStepUC541?FPlatformTime::Seconds():0.0;
+    const auto Step=AISharedPreparation34310533.Evaluate(In,Samples,Now,Timing,true,bAIUC541RecoveryMode);
+    const double StepCostUC541=bTraceStepUC541?(FPlatformTime::Seconds()-StepStartedUC541)*1000.0:0.0;
+    if (bTraceStepUC541 && Step.bSearchedEarlierUC541)
+    {
+        SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC541_RETIME"),
+            FString::Printf(TEXT("id=%u recovered=%d changed=%d oldWaitS=%.6f oldRemainingS=%.6f newWaitS=%.6f advanceS=%.6f frameS=%.6f fixedWaits=%d altWaits=%d tested=%d foot=%.3f reach=%.3f costMs=%.3f possession=%u"),
+                AISharedId34310533,Step.bRetimedUC541?1:0,Step.bRetimeChangedCommandUC541?1:0,
+                Timing.Wait,Timing.Remaining,Step.RetimeNewWaitUC541,Step.RetimeAdvanceUC541,Timing.Frame,
+                Step.RetimeFixedWaitsUC541,Step.RetimeAltWaitsUC541,Step.RetimeTestedUC541,
+                Step.Chosen.WorstFoot,Step.Chosen.WorstReach,StepCostUC541,AIPossessionSequence));
+    }
+    if (bTraceStepUC541)
+    {
+        const auto& C=Step.Chosen;
+        SOCCER_TRACE_EVENT83(this,0,-1,TEXT("AI_UC54_STEP"),
+            FString::Printf(TEXT("id=%u enabled=%d decision=%d why=%s elapsedS=%.6f remainingS=%.6f waitS=%.6f due=%d actualDist=%.3f startDist=%.3f foot=%.3f reach=%.3f speed=%.3f frac=%.3f switched=%d startReject=%d possession=%u uc541=%d retimed=%d costMs=%.3f"),
+                AISharedId34310533,bAIUC54PreparedMode?1:0,static_cast<int32>(Step.Decision),Step.Reason,
+                Now-AISharedPreparation34310533.GetStart(),Timing.Remaining,Timing.Wait,Timing.bDue?1:0,
+                FVector::Dist2D(In.Move.Origin,ControlledBall->GetActorLocation()),C.StartDistance,C.WorstFoot,
+                C.WorstReach,In.Move.Velocity.Size2D(),AISharedPreparation34310533.GetFraction(),
+                Step.bSwitched?1:0,Step.Search.PrepStartRejectUC54,AIPossessionSequence,
+                bAIUC541RecoveryMode?1:0,Step.bRetimedUC541?1:0,StepCostUC541));
+    }
     TraceAIReachUC53(In,Samples,Step.Search,Montage,TEXT("REPLAN"),
         Step.bSearchedAlternative?&Step.Alternative.PreparedReachUC53:nullptr);
     if (In.bFrameContactUC51 && (Step.bSearchedAlternative || Step.Decision!=Shared::EDecision::Continue))
@@ -5409,7 +5478,8 @@ int32 ASoccerAICharacter::UpdateAISharedPreparation34310533()
     Cmd.Mode=SoccerLocomotionMovePlanner3431::EMode::Steer;
     Cmd.Direction=AISharedPreparation34310533.GetCommand();
     Cmd.SpeedFraction=AISharedPreparation34310533.GetFraction(); Cmd.bAnalog3437=true;
-    const auto Next=SoccerLocomotionMovePlanner3431::Simulate(In.Move,Cmd,FMath::Max(Frame,Timing.Wait));
+    const float ActiveWaitUC541=Step.bRetimedUC541?Step.RetimeNewWaitUC541:Timing.Wait;
+    const auto Next=SoccerLocomotionMovePlanner3431::Simulate(In.Move,Cmd,FMath::Max(Frame,ActiveWaitUC541));
     for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
     {
         const auto* M=*It;
@@ -5601,6 +5671,9 @@ bool ASoccerAICharacter::CommitTurnPreparation31()
     float Angle = 0.f, Forced = 0.f, Delay = 0.f, Margin = 0.f, Predicted = -1.f;
     UAnimMontage* Montage=nullptr; float ProgressiveRate=0.f, ProgressiveFoot=-1.f;
     const bool bSharedCommit=bAISharedTurn34310533;
+    const bool bTraceCommitUC54=bAIUC54TraceReservation && SoccerAIReachTraceEnabledUC53();
+    const bool bCommitModeUC54=bAIUC54PreparedMode;
+    const uint32 SharedCommitIdUC54=AISharedId34310533;
     // Snapshot before the reservation is cleared. The final live search
     // below still sees the same actual steering history.
     const bool bPreparedLaunchUC52=HasAppliedAISharedPreparationUC52();
@@ -5638,6 +5711,15 @@ bool ASoccerAICharacter::CommitTurnPreparation31()
     FSoccerKickDiagScope1 KickScope(this, TurnPrep31Intent);
     StartAIDribbleTurnAutoPass(Direction, Montage, TurnPrep31Target, TurnPrep31Speed,
         TurnPrep31Min, TurnPrep31Max, Forced, bProgressive?ProgressiveRate:0.f, ProgressiveFoot,bPreparedLaunchUC52);
+    if (bTraceCommitUC54)
+    {
+        const bool bMontageStartedUC54=bAIDribbleTurnAutoPassActive && bProgressive;
+        SOCCER_TRACE_EVENT83(this,bMontageStartedUC54?TurnDiag3Id:0,
+            bMontageStartedUC54?TurnContactInstanceId34:-1,TEXT("AI_UC54_COMMIT"),
+            FString::Printf(TEXT("id=%u enabled=%d montage=%d autoPass=%d applied=%d rate=%.3f foot=%.3f possession=%u"),
+                SharedCommitIdUC54,bCommitModeUC54?1:0,bMontageStartedUC54?1:0,bAIAutoPassActive?1:0,
+                bPreparedLaunchUC52?1:0,ProgressiveRate,ProgressiveFoot,AIPossessionSequence));
+    }
     TurnPrep31CommitId = 0;
     TurnPrep31Ball.Reset();
     return bAIDribbleTurnAutoPassActive || bAIAutoPassActive;

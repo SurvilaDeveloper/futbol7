@@ -33,6 +33,7 @@ namespace SoccerAutoPassPreparation34310532
         Target = Command = FVector::ZeroVector;
         Fraction = 1.f; Revision = -1; Sequence = 0; Id = 0;
         Anchor = FVector::ZeroVector; Changes = 0; LastChange = -1.f; bStrong = true;
+        RetimesUC541 = 0;
     }
 
     void FComponent::ResetOrder()
@@ -57,6 +58,7 @@ namespace SoccerAutoPassPreparation34310532
         Sequence = InSequence; Id = InId; Target = InTarget;
         Command = Candidate.Command; Fraction = Candidate.Fraction;
         Anchor = Velocity.GetSafeNormal2D(); Changes = 0; LastChange = -1.f;
+        RetimesUC541 = 0;
         return true;
     }
 
@@ -81,14 +83,93 @@ namespace SoccerAutoPassPreparation34310532
     FTiming FComponent::Timing(float Now, float Frame) const
     {
         FTiming T;
+        T.Frame = Frame;
         T.Remaining = FMath::Max(0.f, Due - Now);
         T.bDue = T.Remaining <= .5f * Frame;
         T.Wait = T.bDue ? 0.f : FMath::Min(.20f, Frame * FMath::Max(1, FMath::CeilToInt(T.Remaining / Frame - .5f)));
         return T;
     }
 
+    bool FComponent::TryEarlierUC541(const Prep::FInput& In, const TArray<FSoccerBallTrajectorySample>& Samples,
+        float Now, const FTiming& Time, FStep& Step)
+    {
+        // Only a live UC5.4 reservation may try this. Never recover after
+        // its due window or move the deadline later. At very small raw
+        // frames UC5.1 clamps its contact model; keep the old policy.
+        if (!In.bPredictivePreparationUC54 || !In.bFrameContactUC51 ||
+            RetimesUC541!=0 || Time.bDue || Time.Frame<.008f ||
+            !IsTimeValid(Now,Time.Frame) || !FMath::IsFinite(Time.Wait) ||
+            !FMath::IsFinite(Time.Remaining)) return false;
+        Step.bSearchedEarlierUC541 = true;
+        const float Limit=FMath::Min(Time.Wait,FMath::Min(Time.Remaining,Due-Now));
+        const int32 Frames=FMath::Clamp(FMath::FloorToInt((Limit-KINDA_SMALL_NUMBER)/Time.Frame),0,18);
+        if (Frames<=0) return false;
+
+        // Same geometry/exit/physical-start restrictions as the normal
+        // search. Extra probes need no second UC5.3 observer or shadow.
+        Prep::FInput Probe=In;
+        Probe.bObserveReachUC53=false;
+        const FVector Incoming=In.Move.Velocity.GetSafeNormal2D();
+        const auto AcceptUC541=[&](const Prep::FCandidate& Candidate,bool bChangeCommand)
+        {
+            const float NewDue=Now+Candidate.Wait;
+            if (!IsReady(Candidate,In.Turn.ContactDistance) ||
+                !FMath::IsFinite(Candidate.Wait) || Candidate.Wait<=0.f ||
+                Candidate.Wait>=Time.Wait || NewDue<=Now || NewDue>=Due-KINDA_SMALL_NUMBER ||
+                Candidate.Command.ContainsNaN() || Candidate.Command.IsNearlyZero() ||
+                FVector::DotProduct(Candidate.Command,Incoming)<.75f ||
+                !FMath::IsFinite(Candidate.Fraction) || Candidate.Fraction<=0.f || Candidate.Fraction>1.f)
+                return false;
+            Step.Chosen=Candidate;
+            Step.RetimeNewWaitUC541=Candidate.Wait;
+            Step.RetimeAdvanceUC541=Due-NewDue;
+            Step.bRetimedUC541=true;
+            Step.bRetimeChangedCommandUC541=bChangeCommand;
+            if (bChangeCommand)
+            {
+                Command=Candidate.Command; Fraction=Candidate.Fraction;
+                ++Changes; LastChange=Now; Step.bSwitched=true;
+            }
+            Due=NewDue;
+            ++RetimesUC541;
+            Step.Decision=EDecision::Continue;
+            Step.Reason=TEXT("RETIME");
+            return true;
+        };
+
+        // 1. Prefer the existing command and scan all earlier real frame
+        // boundaries (at most 18). Earliest fully safe geometry wins.
+        if (!Command.IsNearlyZero() && FVector::DotProduct(Command,Incoming)>=.75f)
+        {
+            for (int32 N=1;N<=Frames;++N)
+            {
+                const float WaitUC541=N*Time.Frame;
+                ++Step.RetimeFixedWaitsUC541;
+                const auto Trial=Prep::Search(Probe,Samples,&Command,Fraction,WaitUC541);
+                Step.RetimeTestedUC541+=Trial.Tested;
+                if (AcceptUC541(Trial.Prepared,false)) return true;
+            }
+        }
+
+        // 2. If the old command cannot work at an earlier time, allow at
+        // most two alternative-direction searches at the closest earlier
+        // frame boundaries, obeying the unchanged steering change budget.
+        if (Changes<2 && (LastChange<0.f || Now-LastChange>=.04f))
+        {
+            for (int32 N=Frames;N>0 && Step.RetimeAltWaitsUC541<2;--N)
+            {
+                const float WaitUC541=N*Time.Frame;
+                ++Step.RetimeAltWaitsUC541;
+                const auto Trial=Prep::SearchRemaining343103(Probe,Samples,Anchor,Command,Fraction,WaitUC541);
+                Step.RetimeTestedUC541+=Trial.Tested;
+                if (AcceptUC541(Trial.Best,true)) return true;
+            }
+        }
+        return false;
+    }
+
     FStep FComponent::Evaluate(const Prep::FInput& In, const TArray<FSoccerBallTrajectorySample>& Samples,
-        float Now, const FTiming& Time, bool bDynamic)
+        float Now, const FTiming& Time, bool bDynamic, bool bEarlierRecoveryUC541)
     {
         FStep S;
         S.Search = Prep::Search(In, Samples, &Command, Fraction, Time.Wait);
@@ -116,7 +197,13 @@ namespace SoccerAutoPassPreparation34310532
                 ++Changes; LastChange = Now; S.bSwitched = true;
             }
         }
-        if (!S.Chosen.bValid || S.Chosen.WorstFoot > In.Turn.ContactDistance) return S;
+        if (!S.Chosen.bValid || S.Chosen.WorstFoot > In.Turn.ContactDistance)
+        {
+            // Preserve every successful UC5.4 decision. Only rescue an
+            // otherwise canceled plan, and only on explicit AI opt-in.
+            if (bDynamic && bEarlierRecoveryUC541) TryEarlierUC541(In,Samples,Now,Time,S);
+            return S;
+        }
         if (Command.IsNearlyZero() || FVector::DotProduct(Command, In.Move.Velocity.GetSafeNormal2D()) < .75f)
         {
             S.Reason = TEXT("DIRECTION"); return S;

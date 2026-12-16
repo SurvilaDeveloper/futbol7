@@ -48,6 +48,10 @@ namespace SoccerTurnApproachPlanner343101
         // envelope, not an alternative acceptance limit for this search.
         bool bObserveReachUC53 = false;
         float PhysicalReachUC53 = 0.f;
+        // UC5.4: opt-in for open-play AI preparation only. Frame-aligned
+        // executable starts, finer steering, and the existing live envelope
+        // at the future montage start. No effect on immediate candidates.
+        bool bPredictivePreparationUC54 = false;
     };
     enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, SelfPathUC433, PoseUC51, Count };
     struct FCandidate
@@ -86,6 +90,8 @@ namespace SoccerTurnApproachPlanner343101
         FCandidate Immediate, Prepared, Executable;
         int32 Tested = 0, Near = 0, PreparedNear = 0;
         int32 ExitCandidatesUC433 = 0;
+        // Future approach states discarded before sampling a montage rate.
+        int32 PrepStartRejectUC54 = 0;
         int32 Rejected[static_cast<int32>(EReject::Count)] = {};
         int32 ImmediateRejected[static_cast<int32>(EReject::Count)] = {};
         float BestMiss = -1.f;
