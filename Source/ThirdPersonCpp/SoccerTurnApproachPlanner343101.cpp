@@ -114,6 +114,8 @@ namespace SoccerTurnApproachPlanner343101
         auto Evaluate=[&](const Loco::FState& State, float Wait, float Offset, float Fraction, const FVector& Command)
         {
             const bool bImmediate=Wait<=0.f;
+            const bool bPreparedUC52=In.bPreparedFrameUC52 &&
+                (!bImmediate || In.bPreparationAppliedUC52);
             FVector AtStart;
             if (!SampleGround(Samples,Wait,AtStart)) { Reject(EReject::Path,bImmediate); return; }
             const float Speed=State.Velocity.Size2D();
@@ -153,7 +155,7 @@ namespace SoccerTurnApproachPlanner343101
                 {
                     if (!In.bFrameContactUC51) return Turn::PredictPlayer(T,C,LocalTime);
                     return T.Actor.GetLocation()+T.Velocity.GetSafeNormal2D()*
-                        SoccerTurnPhysics341::FrameBrakeDistanceUC51(T.Velocity.Size2D(),LocalTime,C.BrakeTime,T.bStrong,T.Frame);
+                        SoccerTurnPhysics341::FrameBrakeDistanceUC52(T.Velocity.Size2D(),LocalTime,C.BrakeTime,T.bStrong,T.Frame,bPreparedUC52);
                 };
                 const auto ContactWorldTime=[&](float LocalTime)
                 {

@@ -500,9 +500,14 @@ private:
     bool UseUC5PlannedAITurnContact() const;
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.1")
     bool bUseUC51FrameContactPrediction = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.2")
+    bool bUseUC52PreparedFramePrediction = true;
+    bool HasAppliedAISharedPreparationUC52() const;
     // Snapshot at montage launch for diagnostics only.
     bool bAIUC51Active = false;
     float AIUC51LaunchFrame = 0.f;
+    bool bAIUC52PreparedLaunch = false;
+    bool bAIUC52CorrectionActive = false;
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Physics 34310531")
     bool bLogAIProgressiveTurn34310531 = true;
     // Post-contact movement is opt-out independently of preparation/braking.
@@ -948,7 +953,8 @@ private:
 		float MinTravelTime,
 		float MaxTravelTime,
 		float ForcedLocomotionSpeed,
-        float ProgressiveRate34310531 = 0.f, float ProgressiveFoot34310531 = -1.f
+        float ProgressiveRate34310531 = 0.f, float ProgressiveFoot34310531 = -1.f,
+        bool bPreparedLaunchUC52 = false
 	);
 
 	void PerformAIDribbleTurnAutoPassImpact();

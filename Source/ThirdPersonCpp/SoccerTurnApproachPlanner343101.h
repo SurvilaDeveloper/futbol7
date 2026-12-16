@@ -38,6 +38,11 @@ namespace SoccerTurnApproachPlanner343101
         // rate 1 (the adapter converts to montage time using RateScale).
         // The read-only callback lives only for the current search.
         bool bFrameContactUC51 = false;
+        // UC5.2: enabled only by the open-play AI adapter. A future nonzero
+        // wait models actual steering; immediate rechecks use the adapter's
+        // record of a previously applied preparation command, not reservation.
+        bool bPreparedFrameUC52 = false;
+        bool bPreparationAppliedUC52 = false;
         TFunction<bool(float,FContactPoseUC51&)> SampleFeetUC51;
     };
     enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, SelfPathUC433, PoseUC51, Count };

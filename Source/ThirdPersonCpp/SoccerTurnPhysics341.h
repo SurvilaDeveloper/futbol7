@@ -79,6 +79,25 @@ namespace SoccerTurnPhysics341
         }
         return Distance;
     }
+    // UC5.2: a launch immediately after shared analog preparation has
+    // less travel in its first physics frame than a direct launch. In the
+    // three UC5.1 prepared traces, loss / (Initial * Frame^2) was 8.22-8.24/s.
+    // Use a bounded, frame-scaled estimate of that single interval; the
+    // remaining held-frame brake curve and all execution stay unchanged.
+    inline float PreparedFirstFrameLossUC52(float Initial, float PhysicalElapsed, float Frame)
+    {
+        if (!std::isfinite(Initial) || !std::isfinite(PhysicalElapsed) ||
+            !std::isfinite(Frame) || Initial<=0.f || PhysicalElapsed<=0.f || Frame<=0.f) return 0.f;
+        const float Step=std::max(.008f,std::min(Frame,.08f));
+        const float LossFraction=std::min(.50f,8.2f*Step);
+        return Initial*std::min(PhysicalElapsed,Step)*LossFraction;
+    }
+    inline float FrameBrakeDistanceUC52(float Initial, float PhysicalElapsed, float Duration,
+        bool bStrong, float Frame, bool bPrepared)
+    {
+        const float Base=FrameBrakeDistanceUC51(Initial,PhysicalElapsed,Duration,bStrong,Frame);
+        return bPrepared?std::max(0.f,Base-PreparedFirstFrameLossUC52(Initial,PhysicalElapsed,Frame)):Base;
+    }
     // The native marker cannot be crossed before its authored time. The
     // deferred pose may be evaluated later in that same frame. Earlier
     // physics samples in the uncertainty window still use the marker pose.
