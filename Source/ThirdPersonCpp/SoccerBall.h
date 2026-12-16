@@ -184,6 +184,12 @@ public:
     bool WouldTargetKickCrossOwnBody22(const ASoccerCharacterBase* Kicker,
         const FVector& TargetLocation, float HorizontalSpeed,
         float MinTravelTime, float MaxTravelTime, bool* bOutPredictiveOnly = nullptr) const;
+    // UC4.3.3: evaluate the existing launch guard at hypothetical contact
+    // positions. Read-only; nominal target speed/direction, not profile RNG.
+    bool IsPredictedTargetKickExitClearUC433(const ASoccerCharacterBase* Kicker,
+        const FVector& PredictedBall, const FVector& PredictedPlayer,
+        const FVector& PredictedVelocity, const FVector& TargetLocation,
+        float HorizontalSpeed, float MinTravelTime, float MaxTravelTime) const;
     bool WouldDribbleTouchCrossOwnBody341(const ASoccerCharacterBase* Kicker,
         const FVector& Direction, float TouchSpeed, float UpwardSpeed) const;
     bool WouldChargedKickCrossOwnBody341(const ASoccerCharacterBase* Kicker,
@@ -424,7 +430,7 @@ private:
     };
     FOwnBodyPreview23 EvaluateOwnBodyPath23(const ASoccerCharacterBase* Kicker,
         const FVector& LaunchVelocity, const FVector& PlayerVelocity,
-        bool bShortGround) const;
+        bool bShortGround, const FVector* StartInLiveCapsuleFrameUC433 = nullptr) const;
 
     struct FKickSampleDiag1
     {
@@ -651,7 +657,8 @@ private:
      */
     bool CalculateTargetKickLaunch(const FVector& TargetLocation, float HorizontalSpeed,
         float MinTravelTime, float MaxTravelTime, bool bAirTarget, FVector& OutLaunchVelocity,
-        float& OutTravelTime, float& OutBaseHorizontalSpeed, bool& bOutShortGround) const;
+        float& OutTravelTime, float& OutBaseHorizontalSpeed, bool& bOutShortGround,
+        const FVector* PredictedStartUC433 = nullptr) const;
     bool CaptureTwoPhaseModel343105383(const FVector& Direction, bool bResetSpin,
         SoccerRollingPrediction343105382::FModel& Model, double& Spin) const;
     bool BuildTwoPhaseGroundPath343105383(const FVector& Direction, float Speed, bool bResetSpin,

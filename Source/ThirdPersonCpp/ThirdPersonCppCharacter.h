@@ -285,7 +285,7 @@ protected:
 	bool DiagnoseTurnApproach343101(UAnimMontage* Montage, float Marker, float AuthoredHit,
         const FVector& Direction, const TCHAR* Route, bool bStrong = true);
     bool BuildTurnApproachInput343102(UAnimMontage* Montage, float Marker, float AuthoredHit,
-        const FVector& Direction, SoccerTurnApproachPlanner343101::FInput& In, const TCHAR** OutFailure = nullptr, bool bStrong = true);
+        const FVector& Direction, SoccerTurnApproachPlanner343101::FInput& In, const TCHAR** OutFailure = nullptr, bool bStrong = true, bool bPlanTargetExitUC433 = true);
     bool IsFirstReverseAutoPass34310538521() const;
     void ResetFirstReverseOrder34310538522();
     // Native order state: preserve the original reverse intent across a failed
@@ -299,6 +299,11 @@ protected:
     float FirstReversePredictedFoot34310538522 = -1.f;
     bool TryPlanFirstReverseAutoPass34310538521(bool bAtContact);
     bool CanPrepareTurn343102(const TCHAR** OutFailure = nullptr);
+    bool UseUC432TurnPlanning() const;
+    bool UseUC433TurnExitPlanning() const;
+    bool FindUC432DribbleRate(UAnimMontage* Montage, float Marker, float AuthoredHit,
+        const FVector& Direction, bool bStrong, float& OutRate);
+    void FinishUC432RejectedTurn();
     bool UpdateTurnPreparation343102();
     bool IsNormalTurnSpeed343104(float Speed) const;
     bool UseSelectedRunFamily34310538524() const;
@@ -333,7 +338,15 @@ protected:
     bool UpdateLateralAutoPass3431053853();
     bool IsUC11ReverseOrder(const FVector& Target) const;
     bool IsUC11FinalAligned(const FVector& Target) const;
+    bool IsUC41FinalCooldownReady() const;
+    float GetUC41PreparationCap(float Distance, float Reserve, float Terminal, const FVector& Direction) const;
+    void ReportUC41Drive(const TCHAR* Phase, float Cap, float Gap, float Facing, float Travel);
+    void UpdateUC42KickCarry();
+    void UpdateUC43KickCarry();
     bool UpdateUC11ReversePreparation();
+    float GetUC431FirstTouchCooldownRemaining(float Now) const;
+    void DriveUC431FirstTouch(const FVector& Ball, const FVector& Player, float Now, bool bReapproach);
+    void ReportUC431FirstTouch(const TCHAR* Phase, float Now, float Distance, float Along);
     bool CanPlanUC12FinalTurn() const;
     bool TryPlanUC12FinalTurn();
     void DriveUC12PreparationPoint(const FVector& Point, float MaximumSpeed);
@@ -815,6 +828,40 @@ private:
     // UC1.1: bounded preparation only for long, near-reverse human orders.
     UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|UC1.1")
         bool bUseUC11LongReversePreparation = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|UC4.1")
+        bool bUseUC41AgilePreparation = true;
+    // UC4.2: independent experimental switches; no asset changes.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|UC4.2")
+        bool bUseUC42KickInertia = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|UC4.2")
+        bool bUseUC42ExtendedLateralTouch = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|UC4.2", meta=(ClampMin="0.0", ClampMax="100.0"))
+        float UC42ExtraLateralDistance = 100.f;
+    // UC4.3: let a verified kick hand off to ordinary pursuit before the
+    // old montage-finish timer, including when the montage is blending out.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|UC4.3")
+        bool bUseUC43ContinuousFollow = true;
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|UC4.3.1")
+        bool bUseUC431KeepFirstTouchOrder = true;
+    // UC4.3.2: use authored foot planning before open-play human turns.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|UC4.3.2")
+        bool bUseUC432PlannedTurnContact = true;
+    // UC4.3.3: opt-in nominal launch feasibility and faster SELF_PATH recovery.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Auto Pass|UC4.3.3")
+        bool bUseUC433TurnExitPlanning = true;
+    uint32 UC432EarlyRecoveryTurn = 0;
+    bool bUC431Reapproach = false;
+    FVector UC431RecoveryAxis = FVector::ZeroVector;
+    float UC431NextReport = -1.f;
+    int32 UC43CarryMontageInstance = INDEX_NONE;
+    TWeakObjectPtr<ASoccerBall> UC42CarryBall;
+    uint32 UC42CarrySerial = 0;
+    FVector UC42CarryDirection = FVector::ZeroVector;
+    float UC42CarryInitialSpeed = 0.f;
+    float UC42CarryStart = -1.f;
+    float UC41NextDriveReport = -1.f;
+    TWeakObjectPtr<UAnimMontage> UC41ExpectedKickMontage;
+    TWeakObjectPtr<UAnimMontage> UC41EarlyRecoveryMontage;
     bool bUC11LongReverse = false;
     bool bUC131SelfPathPreparation = false;
     TWeakObjectPtr<ASoccerBall> UC131BlockedMontageBall;
@@ -1314,6 +1361,10 @@ private:
         bool bSyncHumanTurnBrakeToContact3431053852 = true;
     bool bHumanTurnResumeLogged3431053852 = false;
     bool bHumanTurnPhysicsActive341 = false;
+    bool bUC4RotationOwned = false;
+    bool bUC4OldOrient = false;
+    bool bUC4OldDesired = false;
+    bool bUC4OldControllerYaw = false;
     bool bHumanTurnContactSucceeded341 = false;
     float HumanTurnExpectedHit341 = 0.f;
     float HumanTurnHitElapsed341 = 0.f;

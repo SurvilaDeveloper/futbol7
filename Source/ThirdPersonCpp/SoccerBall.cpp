@@ -3019,7 +3019,8 @@ void ASoccerBall::ApplyPreLaunchSeparation(
 bool ASoccerBall::CalculateTargetKickLaunch(
     const FVector& TargetLocation, float HorizontalSpeed, float MinTravelTime,
     float MaxTravelTime, bool bAirTarget, FVector& OutLaunchVelocity,
-    float& OutTravelTime, float& OutBaseHorizontalSpeed, bool& bOutShortGround) const
+    float& OutTravelTime, float& OutBaseHorizontalSpeed, bool& bOutShortGround,
+    const FVector* PredictedStartUC433) const
 {
     OutLaunchVelocity = FVector::ZeroVector;
     OutTravelTime = 0.0f;
@@ -3029,7 +3030,7 @@ bool ASoccerBall::CalculateTargetKickLaunch(
     {
         return false;
     }
-    const FVector Start = GetActorLocation();
+    const FVector Start = PredictedStartUC433 ? *PredictedStartUC433 : GetActorLocation();
     FVector End = TargetLocation;
     if (!bAirTarget)
     {
@@ -3104,7 +3105,8 @@ bool ASoccerBall::BuildPredictedTargetKickTrajectory(
 
 ASoccerBall::FOwnBodyPreview23 ASoccerBall::EvaluateOwnBodyPath23(
     const ASoccerCharacterBase* Kicker, const FVector& LaunchVelocity,
-    const FVector& PlayerVelocity, bool bShortGround) const
+    const FVector& PlayerVelocity, bool bShortGround,
+    const FVector* StartInLiveCapsuleFrameUC433) const
 {
     FOwnBodyPreview23 Result;
     if (!IsValid(Kicker) || Kicker->GetPlayerRole() == ESoccerPlayerRole::Goalkeeper ||
@@ -3112,7 +3114,7 @@ ASoccerBall::FOwnBodyPreview23 ASoccerBall::EvaluateOwnBodyPath23(
     const UCapsuleComponent* Capsule = Kicker->GetCapsuleComponent();
     if (!IsValid(Capsule)) return Result;
 
-    const FVector Start = GetActorLocation();
+    const FVector Start = StartInLiveCapsuleFrameUC433 ? *StartInLiveCapsuleFrameUC433 : GetActorLocation();
     const FVector Center = Capsule->GetComponentLocation();
     if (Start.ContainsNaN() || Center.ContainsNaN()) return Result;
     const FVector Direction = LaunchVelocity.GetSafeNormal2D();
@@ -3283,6 +3285,36 @@ bool ASoccerBall::WouldTargetKickCrossOwnBody22(const ASoccerCharacterBase* Kick
         Preview.bRelativeBlocked && !Preview.bStaticBlocked;
     if (bOutPredictiveOnly) *bOutPredictiveOnly = bPredictiveOnly;
     return Preview.bStaticBlocked || bPredictiveOnly;
+}
+
+// Same nominal target-kick model and the same static/moving capsule guard
+// as the live decision. A translation into the unchanged live capsule frame
+// lets us reuse the exact capsule geometry without moving either actor.
+bool ASoccerBall::IsPredictedTargetKickExitClearUC433(const ASoccerCharacterBase* Kicker,
+    const FVector& PredictedBall, const FVector& PredictedPlayer,
+    const FVector& PredictedVelocity, const FVector& TargetLocation,
+    float HorizontalSpeed, float MinTravelTime, float MaxTravelTime) const
+{
+    if (!IsValid(Kicker) || Kicker->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper ||
+        !GetWorld() || PredictedBall.ContainsNaN() || PredictedPlayer.ContainsNaN() ||
+        PredictedVelocity.ContainsNaN() || TargetLocation.ContainsNaN() ||
+        !FMath::IsFinite(HorizontalSpeed) || HorizontalSpeed<=0.f ||
+        !FMath::IsFinite(MinTravelTime) || !FMath::IsFinite(MaxTravelTime) ||
+        MinTravelTime<=0.f || MaxTravelTime<MinTravelTime) return false;
+    const UCapsuleComponent* Capsule=Kicker->GetCapsuleComponent();
+    if (!IsValid(Capsule)) return false;
+    FVector LaunchVelocity;
+    float TravelTime=0.f, BaseSpeed=0.f;
+    bool bShortGround=false;
+    if (!CalculateTargetKickLaunch(TargetLocation,HorizontalSpeed,MinTravelTime,MaxTravelTime,
+        false,LaunchVelocity,TravelTime,BaseSpeed,bShortGround,&PredictedBall)) return false;
+    // The character capsule is upright and translates with the actor. Its
+    // relative position is invariant under this world-space translation.
+    const FVector StartInLiveCapsuleFrame=PredictedBall+(Kicker->GetActorLocation()-PredictedPlayer);
+    const FOwnBodyPreview23 Preview=EvaluateOwnBodyPath23(Kicker,LaunchVelocity,
+        PredictedVelocity,bShortGround,&StartInLiveCapsuleFrame);
+    return Preview.bValid && !Preview.bStaticBlocked &&
+        !(bUseKickDiag23PredictiveGuard && Preview.bRelativeBlocked);
 }
 
 // Use the exact horizontal scaling of the corresponding live launch. Read-only.

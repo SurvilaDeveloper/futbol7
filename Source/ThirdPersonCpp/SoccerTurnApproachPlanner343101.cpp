@@ -178,6 +178,28 @@ namespace SoccerTurnApproachPlanner343101
                 const int32 Side=Worst[0]<=Worst[1]?0:1;
                 if (R.BestMiss<0.f || Worst[Side]<R.BestMiss) R.BestMiss=Worst[Side];
                 if (Worst[Side]>T.ContactDistance) { Reject(EReject::Foot,bImmediate); continue; }
+                // Only evaluate the outgoing path for an otherwise plausible
+                // foot contact. Use exactly the same uncertainty window as
+                // the geometric test, and the same braking curve for velocity.
+                if (In.ExitClearUC433)
+                {
+                    ++R.ExitCandidatesUC433;
+                    bool bExitClear=true;
+                    for (int32 K=In.bFullContactWindow343105385?-2:0; K<3; ++K)
+                    {
+                        const float LocalTime=FMath::Max(0.f,C.Hit+T.Frame*.5f*K);
+                        FVector BallAtContact;
+                        if (!SampleGround(Samples,Wait+LocalTime,BallAtContact))
+                        { bExitClear=false; break; }
+                        const FVector PlayerAtContact=Turn::PredictPlayer(T,C,LocalTime);
+                        const float ContactSpeed=SoccerTurnPhysics341::BrakeSpeed(T.Velocity.Size2D(),
+                            LocalTime,C.BrakeTime,T.bStrong,C.BrakeReference3431053852);
+                        const FVector VelocityAtContact=T.Velocity.GetSafeNormal2D()*ContactSpeed;
+                        if (!In.ExitClearUC433(BallAtContact,PlayerAtContact,VelocityAtContact))
+                        { bExitClear=false; break; }
+                    }
+                    if (!bExitClear) { Reject(EReject::SelfPathUC433,bImmediate); continue; }
+                }
                 ++R.Near; if (!bImmediate) ++R.PreparedNear;
                 FCandidate Q;
                 Q.bValid=true; Q.Wait=Wait; Q.Offset=Offset; Q.Fraction=Fraction; Q.Rate=Rate;

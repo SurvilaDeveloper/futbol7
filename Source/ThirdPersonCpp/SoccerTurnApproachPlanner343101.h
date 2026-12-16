@@ -2,6 +2,7 @@
 
 #include "SoccerLocomotionMovePlanner3431.h"
 #include "SoccerTurnPlanner3422.h"
+#include "Templates/Function.h"
 
 // Read-only two-stage search. The caller owns the authored contact geometry
 // and a fresh ball trajectory. No actor, controller or animation side effects.
@@ -24,8 +25,12 @@ namespace SoccerTurnApproachPlanner343101
         bool bFullContactWindow343105385 = false;
         // Human first reverse at normal-run speed only. Keep other callers unchanged.
         bool bFrameAlignedFirstNormal34310538523 = false;
+        // UC4.3.3 optional pure launch filter; unbound for AI/legacy/dribble.
+        // Arguments are the predicted ball center, actor origin and velocity
+        // at the candidate's native contact window. Never saved in a reservation.
+        TFunction<bool(const FVector&,const FVector&,const FVector&)> ExitClearUC433;
     };
-    enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, Count };
+    enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, SelfPathUC433, Count };
     struct FCandidate
     {
         bool bValid = false;
@@ -39,6 +44,7 @@ namespace SoccerTurnApproachPlanner343101
     {
         FCandidate Immediate, Prepared, Executable;
         int32 Tested = 0, Near = 0, PreparedNear = 0;
+        int32 ExitCandidatesUC433 = 0;
         int32 Rejected[static_cast<int32>(EReject::Count)] = {};
         int32 ImmediateRejected[static_cast<int32>(EReject::Count)] = {};
         float BestMiss = -1.f;

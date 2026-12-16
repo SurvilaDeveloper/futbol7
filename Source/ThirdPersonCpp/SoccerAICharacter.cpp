@@ -4780,14 +4780,8 @@ bool ASoccerAICharacter::FindImmediateProgressiveTurn34310531(const FVector& Tar
 
 void ASoccerAICharacter::RestoreAIProgressiveRotation34310531()
 {
-    if (!bAIProgressiveRotationOwned34310531) return;
-    bAIProgressiveRotationOwned34310531=false;
-    if (auto* Move=GetCharacterMovement())
-    {
-        Move->bOrientRotationToMovement=bAIProgressiveOldOrient34310531;
-        Move->bUseControllerDesiredRotation=bAIProgressiveOldDesired34310531;
-    }
-    bUseControllerRotationYaw=bAIProgressiveOldControllerYaw34310531;
+    SoccerTurnMovement34310534::RestoreRotation(*this,bAIProgressiveRotationOwned34310531,
+        bAIProgressiveOldOrient34310531,bAIProgressiveOldDesired34310531,bAIProgressiveOldControllerYaw34310531);
 }
 
 void ASoccerAICharacter::ResetAIProgressiveTurn34310531()
@@ -4952,6 +4946,13 @@ void ASoccerAICharacter::ReportAIProgressiveImpact34310531()
     const float E=FMath::Max(0.f,GetWorld()->GetTimeSeconds()-AIProgressiveStart34310531);
     const FVector Predicted=AIProgressiveOrigin34310531+AIProgressiveIncoming34310531*
         SoccerTurnPhysics341::BrakeDistance(AIProgressiveSpeed34310531,E,AIProgressiveBrake34310531,bAIProgressiveStrong34310531);
+    const float Quick=bAIProgressiveStrong34310531?AIStrongRunDribbleTurnQuickRotationDuration:AINormalRunDribbleTurnQuickRotationDuration;
+    const float Delta=FMath::FindDeltaAngleDegrees(AIDribbleTurnActorStartRotation.Yaw,AIDribbleTurnActorTargetRotation.Yaw);
+    const float Expected=AIDribbleTurnActorStartRotation.Yaw+SoccerTurnPhysics341::TurnYawDelta(Delta,E,
+        FMath::Max(Quick,AIDribbleTurnActorRotationCurrentDuration),Quick,bAIProgressiveStrong34310531?90.f:45.f);
+    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("UC4_ROTATION_IMPACT"),
+        FString::Printf(TEXT("elapsedS=%.6f expectedYaw=%.6f actualYaw=%.6f errorDeg=%.6f owned=%d"),
+            E,Expected,GetActorRotation().Yaw,FMath::Abs(FMath::FindDeltaAngleDegrees(Expected,GetActorRotation().Yaw)),bAIProgressiveRotationOwned34310531?1:0));
     SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_PREDICTED_MOVE"),FString::Printf(TEXT("elapsedS=%.6f predicted=%s actual=%s errorXY=%.6f"),E,*Predicted.ToString(),*GetActorLocation().ToString(),FVector::Dist2D(Predicted,GetActorLocation())));
     if (bLogAIProgressiveTurn34310531)
     {
@@ -5484,13 +5485,8 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
             AIProgressiveOrigin34310531=GetActorLocation();
             AIProgressiveFoot34310531=ProgressiveFoot34310531;
             AIProgressiveLastStep34310531=-1000.f;
-            bAIProgressiveOldOrient34310531=Move->bOrientRotationToMovement;
-            bAIProgressiveOldDesired34310531=Move->bUseControllerDesiredRotation;
-            bAIProgressiveOldControllerYaw34310531=bUseControllerRotationYaw;
-            bAIProgressiveRotationOwned34310531=true;
-            Move->bOrientRotationToMovement=false;
-            Move->bUseControllerDesiredRotation=false;
-            bUseControllerRotationYaw=false;
+            SoccerTurnMovement34310534::AcquireRotation(*this,bAIProgressiveRotationOwned34310531,
+                bAIProgressiveOldOrient34310531,bAIProgressiveOldDesired34310531,bAIProgressiveOldControllerYaw34310531);
             // Cancel only navigation, keeping the live velocity. No teleport or
             // restoring a previously stopped velocity. The turn owns input.
             if (Path->GetStatus()!=EPathFollowingStatus::Idle)
