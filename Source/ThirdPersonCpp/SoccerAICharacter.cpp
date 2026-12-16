@@ -258,6 +258,33 @@ void ASoccerAICharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
     Super::EndPlay(EndPlayReason);
 }
 
+void ASoccerAICharacter::NotifyHit(UPrimitiveComponent* SelfComponentUC551,AActor* OtherActorUC551,
+    UPrimitiveComponent* OtherComponentUC551,bool bSelfMovedUC551,FVector HitLocationUC551,
+    FVector HitNormalUC551,FVector NormalImpulseUC551,const FHitResult& HitUC551)
+{
+    // Native hit evidence, not a movement veto. Some collisions may not emit
+    // NotifyHit; absence of a trace is not proof that the path was clear.
+    if (bAIUC55Active && bAIProgressiveTurn34310531 && !bAIDribbleTurnAutoPassHasImpactedBall &&
+        !bAIUC551ContactReported && bLogAIReachUC53 && SoccerAIReachTraceEnabledUC53() &&
+        (HitUC551.bBlockingHit || HitUC551.bStartPenetrating))
+    {
+        ++AIUC551BlockingHits;
+        const bool bCapsuleUC551=SelfComponentUC551==GetCapsuleComponent();
+        if (bCapsuleUC551) ++AIUC551CapsuleHits;
+        // Bound the number of records per turn, but keep counting subsequent hits.
+        if (AIUC551BlockingHits<=4)
+        {
+            SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_UC551_BLOCK_HIT"),
+                FString::Printf(TEXT("other=%s selfComp=%s otherComp=%s capsule=%d selfMoved=%d blocking=%d penetrating=%d penetrationCm=%.3f incomingDot=%.3f normal=%s"),
+                    *GetNameSafe(OtherActorUC551),*GetNameSafe(SelfComponentUC551),*GetNameSafe(OtherComponentUC551),
+                    bCapsuleUC551?1:0,bSelfMovedUC551?1:0,HitUC551.bBlockingHit?1:0,HitUC551.bStartPenetrating?1:0,
+                    HitUC551.PenetrationDepth,FVector::DotProduct(AIProgressiveIncoming34310531,HitNormalUC551),*HitNormalUC551.ToString()));
+        }
+    }
+    Super::NotifyHit(SelfComponentUC551,OtherActorUC551,OtherComponentUC551,bSelfMovedUC551,
+        HitLocationUC551,HitNormalUC551,NormalImpulseUC551,HitUC551);
+}
+
 void ASoccerAICharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
@@ -4697,8 +4724,10 @@ SoccerTurnFramePredictionUC55::FModel ASoccerAICharacter::MakeAIFrameModelUC55(f
     // Out-of-range launch: keep UC5.2. Stale history uses the current frame.
     if (!MovementUC55 || !GetWorld() || !SupportedFrame(GetWorld()->GetDeltaSeconds()) ||
         !SupportedFrame(LaunchFrame) || !MovementUC55->IsMovingOnGround()) return Model;
-    Model.FutureFrame=(AIUC55HistoryFrame==GFrameCounter || AIUC55HistoryFrame==GFrameCounter-1)?
-        AIUC55FrameHistory.Estimate(LaunchFrame):LaunchFrame;
+    const bool bFreshHistoryUC551=AIUC55HistoryFrame==GFrameCounter || AIUC55HistoryFrame==GFrameCounter-1;
+    Model.FutureFrame=bFreshHistoryUC551?AIUC55FrameHistory.Estimate(LaunchFrame):LaunchFrame;
+    if (bUseUC551FirstFollowPrediction && bFreshHistoryUC551 && AIUC55FrameHistory.Count>=5)
+        Model.FirstFollowFrameUC551=EstimateFirstFollowUC551(Model.FutureFrame);
     Model.Friction=FMath::Max(0.f,MovementUC55->bUseSeparateBrakingFriction?
         MovementUC55->BrakingFriction:MovementUC55->GroundFriction)*FMath::Max(0.f,MovementUC55->BrakingFrictionFactor);
     Model.Deceleration=MovementUC55->GetMaxBrakingDeceleration();
@@ -5067,6 +5096,10 @@ void ASoccerAICharacter::ResetAIProgressiveTurn34310531()
     AIUC55ReplayFrame=0;
     AIUC55ReplayCount=0;
     AIUC55ReplayElapsed=AIUC55ReplayTravel=0.f;
+    AIUC551Progress=SoccerTurnFramePredictionUC55::FProgressUC551();
+    AIUC551FirstObservedFrame=-1.f;
+    AIUC551BlockingHits=AIUC551CapsuleHits=0;
+    bAIUC551ContactReported=false;
     bAIUC53ObservedLaunch=false;
     AIUC53LaunchRevision=-1;
     AIUC53LaunchSerial=0;
@@ -5075,6 +5108,7 @@ void ASoccerAICharacter::ResetAIProgressiveTurn34310531()
 void ASoccerAICharacter::CancelAIProgressiveTurn34310531(const TCHAR* Reason)
 {
     if (!bAIProgressiveTurn34310531) return;
+    if (!bAIDribbleTurnAutoPassHasImpactedBall) TraceAIProgressEndUC551(Reason);
     if (bLogAIProgressiveTurn34310531)
         UE_LOG(LogTemp, Display, TEXT("[AIPhysics34310531] CANCEL turn=%u why=%s"),TurnDiag3Id,Reason);
     UAnimMontage* Montage=TurnContactMontage34.Get();
@@ -5207,6 +5241,32 @@ void ASoccerAICharacter::ObserveAIFrameUC55(float Elapsed)
     AIUC55ReplayElapsed=Elapsed;
     AIUC55ReplayFrame=GFrameCounter;
     ++AIUC55ReplayCount;
+    const bool bFirstFollowUC551=AIUC55ReplayCount==2;
+    if (bFirstFollowUC551) AIUC551FirstObservedFrame=Interval;
+    const FVector ActualDeltaUC551=GetActorLocation()-AIProgressiveOrigin34310531;
+    const float ActualAlongUC551=FVector::DotProduct(ActualDeltaUC551,AIProgressiveIncoming34310531);
+    const auto StepUC551=AIUC551Progress.Observe(AIUC55ReplayTravel,ActualAlongUC551);
+    if (bFirstFollowUC551 || (StepUC551.bLimited && AIUC551Progress.Limited<=4))
+    {
+        const float LateralUC551=(ActualDeltaUC551-AIProgressiveIncoming34310531*ActualAlongUC551).Size2D();
+        SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_UC551_PROGRESS"),
+            FString::Printf(TEXT("frameS=%.6f elapsedS=%.6f prefix=%d expectedStepCm=%.3f actualStepCm=%.3f expectedTotalCm=%.3f actualAlongCm=%.3f lateralCm=%.3f deficitCm=%.3f limited=%d streak=%d hits=%d capsuleHits=%d"),
+                Interval,Elapsed,bFirstFollowUC551?1:0,StepUC551.Expected,StepUC551.Actual,AIUC55ReplayTravel,
+                ActualAlongUC551,LateralUC551,StepUC551.CumulativeDeficit,StepUC551.bLimited?1:0,AIUC551Progress.Consecutive,
+                AIUC551BlockingHits,AIUC551CapsuleHits));
+    }
+}
+
+void ASoccerAICharacter::TraceAIProgressEndUC551(const TCHAR* Reason)
+{
+    if (!bAIUC55Active || bAIUC551ContactReported || !bLogAIReachUC53 ||
+        !SoccerAIReachTraceEnabledUC53()) return;
+    // Do not extrapolate a missing/interrupted movement interval at cancellation.
+    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_UC551_END"),
+        FString::Printf(TEXT("why=%s replayValid=%d samples=%d limited=%d maxStreak=%d maxDeficitCm=%.3f suspect=%d hits=%d capsuleHits=%d firstObservedS=%.6f"),
+            Reason,bAIUC55ReplayValid?1:0,AIUC551Progress.Samples,AIUC551Progress.Limited,AIUC551Progress.MaxConsecutive,
+            AIUC551Progress.MaxCumulativeDeficit,AIUC551Progress.IsSuspect()?1:0,AIUC551BlockingHits,AIUC551CapsuleHits,AIUC551FirstObservedFrame));
+    bAIUC551ContactReported=true;
 }
 
 void ASoccerAICharacter::UpdateAIProgressiveMovement34310531()
@@ -5255,6 +5315,21 @@ void ASoccerAICharacter::TraceAIPositionUC55(bool bReachAccepted)
             FVector::Dist2D(PredictedUC52,GetActorLocation()),FVector::Dist2D(Predicted,GetActorLocation()),
             bReplayComplete?1:0,AIUC55ReplayCount,bReplayComplete?FVector::Dist2D(Replay,GetActorLocation()):-1.f,
             *Predicted.ToString(),*GetActorLocation().ToString()));
+    const FVector PredictedUC551=AIProgressiveOrigin34310531+AIProgressiveIncoming34310531*
+        SoccerTurnFramePredictionUC55::DistanceUC551(AIProgressiveSpeed34310531,E+AIUC51LaunchFrame,
+            AIProgressiveBrake34310531,bAIProgressiveStrong34310531,AIUC51LaunchFrame,
+            AIUC55LaunchModel,bAIUC52CorrectionActive);
+    SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_UC551_MOVE"),
+        FString::Printf(TEXT("active=%d prepared=%d reachAccepted=%d notify=%d elapsedS=%.6f firstForecastS=%.6f firstObservedS=%.6f futureFrameS=%.6f uc55Error=%.6f uc551Error=%.6f replayValid=%d replayError=%.6f samples=%d limited=%d maxStreak=%d maxDeficitCm=%.3f suspect=%d hits=%d capsuleHits=%d predicted=%s actual=%s"),
+            AIUC55LaunchModel.FirstFollowFrameUC551>AIUC55LaunchModel.FutureFrame?1:0,
+            bAIUC52CorrectionActive?1:0,bReachAccepted?1:0,bTurnContactFromNotify34?1:0,E,
+            AIUC55LaunchModel.FirstFollowFrameUC551>0.f?AIUC55LaunchModel.FirstFollowFrameUC551:AIUC55LaunchModel.FutureFrame,
+            AIUC551FirstObservedFrame,AIUC55LaunchModel.FutureFrame,
+            FVector::Dist2D(Predicted,GetActorLocation()),FVector::Dist2D(PredictedUC551,GetActorLocation()),
+            bReplayComplete?1:0,bReplayComplete?FVector::Dist2D(Replay,GetActorLocation()):-1.f,
+            AIUC551Progress.Samples,AIUC551Progress.Limited,AIUC551Progress.MaxConsecutive,AIUC551Progress.MaxCumulativeDeficit,
+            AIUC551Progress.IsSuspect()?1:0,AIUC551BlockingHits,AIUC551CapsuleHits,*PredictedUC551.ToString(),*GetActorLocation().ToString()));
+    bAIUC551ContactReported=true;
     bAIUC55ReplayValid=false;
 }
 
@@ -5291,7 +5366,7 @@ void ASoccerAICharacter::ReportAIProgressiveImpact34310531()
     }
     const FVector Predicted=bAIUC55Active?
         AIProgressiveOrigin34310531+AIProgressiveIncoming34310531*
-            SoccerTurnFramePredictionUC55::Distance(AIProgressiveSpeed34310531,E+AIUC51LaunchFrame,
+            SoccerTurnFramePredictionUC55::DistanceUC551(AIProgressiveSpeed34310531,E+AIUC51LaunchFrame,
                 AIProgressiveBrake34310531,bAIProgressiveStrong34310531,AIUC51LaunchFrame,
                 AIUC55LaunchModel,bAIUC52CorrectionActive):PredictedUC52;
     const float Quick=bAIProgressiveStrong34310531?AIStrongRunDribbleTurnQuickRotationDuration:AINormalRunDribbleTurnQuickRotationDuration;
@@ -6219,6 +6294,15 @@ void ASoccerAICharacter::StartAIDribbleTurnAutoPass(
                 FString::Printf(TEXT("active=%d launchFrameS=%.6f futureFrameS=%.6f history=%d friction=%.6f deceleration=%.3f subStepS=%.6f brakeS=%.6f"),
                     bAIUC55Active?1:0,AIUC51LaunchFrame,AIUC55LaunchModel.FutureFrame,AIUC55FrameHistory.Count,
                     AIUC55LaunchModel.Friction,AIUC55LaunchModel.Deceleration,AIUC55LaunchModel.SubStep,AIProgressiveBrake34310531));
+            if (bAIUC55Active)
+            {
+                SOCCER_TRACE_EVENT83(this,TurnDiag3Id,TurnContactInstanceId34,TEXT("AI_UC551_ARM"),
+                    FString::Printf(TEXT("active=%d launchFrameS=%.6f firstForecastS=%.6f futureFrameS=%.6f extraMs=%.3f history=%d"),
+                        AIUC55LaunchModel.FirstFollowFrameUC551>AIUC55LaunchModel.FutureFrame?1:0,AIUC51LaunchFrame,
+                        AIUC55LaunchModel.FirstFollowFrameUC551>0.f?AIUC55LaunchModel.FirstFollowFrameUC551:AIUC55LaunchModel.FutureFrame,
+                        AIUC55LaunchModel.FutureFrame,1000.f*FMath::Max(0.f,AIUC55LaunchModel.FirstFollowFrameUC551-AIUC55LaunchModel.FutureFrame),
+                        AIUC55FrameHistory.Count));
+            }
         }
         AIResumeDuration34310534=MontageDuration;
         if (bLogAIProgressiveTurn34310531)

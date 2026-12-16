@@ -38,6 +38,8 @@ namespace SoccerTurnFramePredictionUC55
     struct FModel
     {
         float FutureFrame=0.f, Friction=0.f, Deceleration=0.f, SubStep=0.f;
+        // Zero is UC5.5 (including insufficient history). Snapshot at planning/arm.
+        float FirstFollowFrameUC551=0.f;
 
         bool IsValid() const
         {
@@ -100,4 +102,80 @@ namespace SoccerTurnFramePredictionUC55
         }
         return Result;
     }
+
+    // The first interval AFTER the montage launch is slightly longer in the
+    // historical traces than later intervals. A bounded bias, not the duration
+    // of a future hitch (which cannot be known in advance).
+    inline float EstimateFirstFollowUC551(float FutureFrame)
+    {
+        if (!SupportedFrame(FutureFrame)) return 0.f;
+        return std::min(.08f,FutureFrame+std::min(.003f,.10f*FutureFrame));
+    }
+
+    // Keep Distance() as the exact UC5.5 reference. The optional first
+    // subsequent interval shifts ONLY the subsequent command sampling times.
+    // The launch interval, authored contact pose, and real brake law are unchanged.
+    inline float DistanceUC551(float Initial, float PhysicalElapsed, float Duration, bool bStrong,
+        float LaunchFrame, const FModel& Model, bool bPrepared)
+    {
+        const float FirstFollow=Model.FirstFollowFrameUC551;
+        if (!Model.IsValid() || !SupportedFrame(LaunchFrame) || !SupportedFrame(FirstFollow) ||
+            FirstFollow<Model.FutureFrame || FirstFollow-Model.FutureFrame>.00301f ||
+            FirstFollow==Model.FutureFrame)
+            return Distance(Initial,PhysicalElapsed,Duration,bStrong,LaunchFrame,Model,bPrepared);
+        if (!std::isfinite(Initial) || !std::isfinite(PhysicalElapsed) || !std::isfinite(Duration) ||
+            Initial<=0.f || PhysicalElapsed<=0.f || Duration<=0.f) return 0.f;
+        float Result=FirstFrame(Initial,PhysicalElapsed,LaunchFrame,bPrepared);
+        const float Brake=std::max(.01f,std::min(Duration,.60f));
+        const float Remaining=PhysicalElapsed-LaunchFrame;
+        for (int I=0; I<80; ++I)
+        {
+            const float Start=I==0?0.f:FirstFollow+(I-1)*Model.FutureFrame;
+            const float Step=I==0?FirstFollow:Model.FutureFrame;
+            if (Start>=Remaining || Start>=Brake) break;
+            Result+=IntervalSpeed(Initial,Start,Brake,bStrong,Step,Model)*std::min(Step,Remaining-Start);
+        }
+        return Result;
+    }
+
+    // UC5.5.1 observation only: compare actual signed travel along the launch
+    // direction with the replay using ACTUAL deltas. A short first sample can
+    // include launch + first following frame. Low travel is evidence of a
+    // movement limitation, not proof of a collision.
+    struct FProgressStepUC551
+    {
+        float Expected=0.f, Actual=0.f, CumulativeDeficit=0.f;
+        bool bLimited=false;
+    };
+    struct FProgressUC551
+    {
+        float LastExpected=0.f, LastActual=0.f, MaxCumulativeDeficit=0.f;
+        int Samples=0, Limited=0, Consecutive=0, MaxConsecutive=0;
+
+        FProgressStepUC551 Observe(float ExpectedTotal,float ActualTotal)
+        {
+            FProgressStepUC551 Step;
+            if (!std::isfinite(ExpectedTotal) || !std::isfinite(ActualTotal) || ExpectedTotal<LastExpected)
+                return Step;
+            Step.Expected=ExpectedTotal-LastExpected;
+            Step.Actual=ActualTotal-LastActual;
+            Step.CumulativeDeficit=ExpectedTotal-ActualTotal;
+            Step.bLimited=Step.Expected>=2.5f && Step.Actual<=.30f*Step.Expected &&
+                Step.Expected-Step.Actual>=2.f;
+            LastExpected=ExpectedTotal;
+            LastActual=ActualTotal;
+            MaxCumulativeDeficit=std::max(MaxCumulativeDeficit,Step.CumulativeDeficit);
+            ++Samples;
+            if (Step.bLimited)
+            {
+                ++Limited;
+                ++Consecutive;
+                MaxConsecutive=std::max(MaxConsecutive,Consecutive);
+            }
+            else Consecutive=0;
+            return Step;
+        }
+
+        bool IsSuspect() const { return MaxConsecutive>=2 && MaxCumulativeDeficit>=5.f; }
+    };
 }

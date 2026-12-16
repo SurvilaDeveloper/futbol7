@@ -71,6 +71,9 @@ public:
 	ASoccerAICharacter();
 
 	virtual void Tick(float DeltaTime) override;
+    virtual void NotifyHit(UPrimitiveComponent* SelfComponentUC551,AActor* OtherActorUC551,
+        UPrimitiveComponent* OtherComponentUC551,bool bSelfMovedUC551,FVector HitLocationUC551,
+        FVector HitNormalUC551,FVector NormalImpulseUC551,const FHitResult& HitUC551) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	// During scripted movements (for example, leaving the NavMesh for a
@@ -518,6 +521,9 @@ private:
     // Disable to restore UC5.4.1's contact predictor without affecting execution.
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.5")
     bool bUseUC55VariableFramePrediction = true;
+    // Opt-out returns the exact UC5.5 distance; UC5.5.1 observation is read-only.
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.5.1")
+    bool bUseUC551FirstFollowPrediction = true;
     SoccerTurnFramePredictionUC55::FFrameHistory AIUC55FrameHistory;
     uint64 AIUC55HistoryFrame = static_cast<uint64>(-1);
     SoccerTurnFramePredictionUC55::FModel MakeAIFrameModelUC55(float LaunchFrame) const;
@@ -532,6 +538,12 @@ private:
     float AIUC55ReplayTravel = 0.f;
     void ObserveAIFrameUC55(float Elapsed);
     void TraceAIPositionUC55(bool bReachAccepted);
+    SoccerTurnFramePredictionUC55::FProgressUC551 AIUC551Progress;
+    float AIUC551FirstObservedFrame = -1.f;
+    int32 AIUC551BlockingHits = 0;
+    int32 AIUC551CapsuleHits = 0;
+    bool bAIUC551ContactReported = false;
+    void TraceAIProgressEndUC551(const TCHAR* Reason);
     bool bAIUC541RecoveryMode = false;
     bool bAIUC54TraceReservation = false;
     bool bAIUC54PreparedMode = false;
