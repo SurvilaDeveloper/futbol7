@@ -8,6 +8,10 @@
 // and a fresh ball trajectory. No actor, controller or animation side effects.
 namespace SoccerTurnApproachPlanner343101
 {
+    struct FContactPoseUC51
+    {
+        FVector Feet[4] = {FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector};
+    };
     struct FInput
     {
         SoccerLocomotionMovePlanner3431::FInput Move;
@@ -29,8 +33,14 @@ namespace SoccerTurnApproachPlanner343101
         // Arguments are the predicted ball center, actor origin and velocity
         // at the candidate's native contact window. Never saved in a reservation.
         TFunction<bool(const FVector&,const FVector&,const FVector&)> ExitClearUC433;
+        // UC5.1 opt-in AI-only held-frame braking + authored pose after
+        // the native marker. Argument: seconds past marker at authored
+        // rate 1 (the adapter converts to montage time using RateScale).
+        // The read-only callback lives only for the current search.
+        bool bFrameContactUC51 = false;
+        TFunction<bool(float,FContactPoseUC51&)> SampleFeetUC51;
     };
-    enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, SelfPathUC433, Count };
+    enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, SelfPathUC433, PoseUC51, Count };
     struct FCandidate
     {
         bool bValid = false;

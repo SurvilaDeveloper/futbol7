@@ -56,6 +56,44 @@ namespace SoccerTurnPhysics341
             (T <= .5f ? T - (2.f/3.f)*T*T*T : .5f - (2.f/3.f)*(1.f-T)*(1.f-T)*(1.f-T));
         return std::max(0.f, Initial) * D * Integral;
     }
+    // UC5.1: preview only. The AI uses the velocity command from a world
+    // tick during the next movement interval, and the montage can advance
+    // in the launch frame. Integrate the held velocity, starting at t=0,
+    // rather than the continuous curve. The frame duration is an estimate
+    // of future frames, not a teleport or an alteration of BrakeSpeed.
+    inline float FrameBrakeDistanceUC51(float Initial, float PhysicalElapsed, float Duration, bool bStrong, float Frame)
+    {
+        if (!std::isfinite(Initial) || !std::isfinite(PhysicalElapsed) ||
+            !std::isfinite(Duration) || !std::isfinite(Frame) || Initial<=0.f ||
+            PhysicalElapsed<=0.f || Duration<=0.f || Frame<=0.f) return 0.f;
+        const float Step=std::max(.008f,std::min(Frame,.08f));
+        const float Brake=std::max(.01f,std::min(Duration,.60f));
+        const float End=std::min(PhysicalElapsed,Brake+Step);
+        float Distance=0.f;
+        // At most 76 nonzero intervals within the supported brake range.
+        for (int I=0; I<80; ++I)
+        {
+            const float Start=I*Step;
+            if (Start>=End || Start>=Brake) break;
+            Distance+=BrakeSpeed(Initial,Start,Brake,bStrong)*std::min(Step,End-Start);
+        }
+        return Distance;
+    }
+    // The native marker cannot be crossed before its authored time. The
+    // deferred pose may be evaluated later in that same frame. Earlier
+    // physics samples in the uncertainty window still use the marker pose.
+    // Return authored-rate-one seconds beyond the marker.
+    inline float ContactPoseOffsetUC51(float PhysicalElapsed, float Hit, float Rate)
+    {
+        return std::max(0.f,PhysicalElapsed-Hit)*std::max(0.f,Rate);
+    }
+    // Rotation/velocity commands use the world clock from turn start.
+    // Model the launch-frame advance; for early physics samples do not
+    // predict a world clock earlier than a plausible native receipt.
+    inline float ContactWorldClockUC51(float PhysicalElapsed,float Hit,float Frame)
+    {
+        return std::max(0.f,std::max(PhysicalElapsed,Hit)-std::max(0.f,Frame));
+    }
     // Two-phase rotation shared by the player, AI and prediction. Input is
     // the shortest signed yaw delta; output is the applied signed delta.
     inline float TurnYawDelta(float Delta, float Elapsed, float Total, float QuickTime, float QuickDegrees)

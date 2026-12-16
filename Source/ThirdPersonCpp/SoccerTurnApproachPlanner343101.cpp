@@ -67,6 +67,7 @@ namespace SoccerTurnApproachPlanner343101
         const FVector* FixedCommand, float FixedFraction, float FixedWait)
     {
         FResult R;
+        if (In.bFrameContactUC51 && (!In.bFullContactWindow343105385 || !In.SampleFeetUC51)) return R;
         if (FixedCommand && (FixedCommand->ContainsNaN() || FixedCommand->IsNearlyZero() ||
             !FMath::IsFinite(FixedFraction) || FixedFraction<MinFraction343104(In) || FixedFraction>1.f ||
             !FMath::IsFinite(FixedWait) || FixedWait<0.f || FixedWait>.20f)) return R;
@@ -145,18 +146,30 @@ namespace SoccerTurnApproachPlanner343101
                 C.BrakeReference3431053852=T.bSyncBrakeToContact3431053852?
                     SoccerTurnPhysics341::BrakeDuration(T.Brake,C.Hit):0.f;
                 if (C.Hit+T.Frame>T.AuthoredDuration/Rate) { Reject(EReject::Time,bImmediate); continue; }
+                // UC5.1 uses a physical elapsed clock for displacement and
+                // ball trajectory, and a world clock for commanded yaw/speed.
+                // Non-opt-in callers use precisely their previous prediction.
+                const auto ContactPlayer=[&](float LocalTime)
+                {
+                    if (!In.bFrameContactUC51) return Turn::PredictPlayer(T,C,LocalTime);
+                    return T.Actor.GetLocation()+T.Velocity.GetSafeNormal2D()*
+                        SoccerTurnPhysics341::FrameBrakeDistanceUC51(T.Velocity.Size2D(),LocalTime,C.BrakeTime,T.bStrong,T.Frame);
+                };
+                const auto ContactWorldTime=[&](float LocalTime)
+                {
+                    return In.bFrameContactUC51?SoccerTurnPhysics341::ContactWorldClockUC51(LocalTime,C.Hit,T.Frame):LocalTime;
+                };
                 float Worst[2]={0.f,0.f}, WorstReach=0.f;
                 EReject Why=EReject::None;
-                // Frozen authored contact pose across the uncertainty window,
-                // as in 3422. No swapping the selected foot between samples.
-                // Check the same authored foot at early as well as late
-                // native-notify times when the caller requests it.
+                // No swapping the selected foot between samples. UC5.1
+                // samples the actual authored pose after the marker instead
+                // of freezing the marker geometry for all five times.
                 for (int32 K=In.bFullContactWindow343105385?-2:0; K<3; ++K)
                 {
                     const float LocalTime=FMath::Max(0.f,C.Hit+T.Frame*.5f*K);
                     FVector Ball;
                     if (!SampleGround(Samples,Wait+LocalTime,Ball)) { Why=EReject::Path; break; }
-                    const FVector P=Turn::PredictPlayer(T,C,LocalTime);
+                    const FVector P=ContactPlayer(LocalTime);
                     const float H=Ball.Z-Floor;
                     const FVector Rel=Ball-P;
                     WorstReach=FMath::Max(WorstReach,Rel.Size2D());
@@ -165,10 +178,21 @@ namespace SoccerTurnApproachPlanner343101
                     if (In.bDirectional && (FVector::DotProduct(Rel,Direction)<-In.RearTolerance ||
                         FMath::Abs(FVector::DotProduct(Rel,Right))>FMath::Min(In.Reach,In.Lateral)))
                         { Why=EReject::Direction; break; }
-                    const FTransform Pose(FRotator(0.f,Turn::PredictYaw(T,C,LocalTime),0.f),P,T.Actor.GetScale3D());
+                    const FTransform Pose(FRotator(0.f,Turn::PredictYaw(T,C,ContactWorldTime(LocalTime)),0.f),P,T.Actor.GetScale3D());
+                    FContactPoseUC51 SampledPose;
+                    const FVector* LocalFeet=T.Feet;
+                    if (In.bFrameContactUC51)
+                    {
+                        const float Offset=SoccerTurnPhysics341::ContactPoseOffsetUC51(LocalTime,C.Hit,Rate);
+                        if (Offset>1.e-5f)
+                        {
+                            if (!In.SampleFeetUC51(Offset,SampledPose)) { Why=EReject::PoseUC51; break; }
+                            LocalFeet=SampledPose.Feet;
+                        }
+                    }
                     for (int32 Side=0; Side<2; ++Side)
                     {
-                        const float D=Turn::SegmentDistance(Ball,Pose.TransformPosition(T.Feet[2*Side]),Pose.TransformPosition(T.Feet[2*Side+1]));
+                        const float D=Turn::SegmentDistance(Ball,Pose.TransformPosition(LocalFeet[2*Side]),Pose.TransformPosition(LocalFeet[2*Side+1]));
                         if (!FMath::IsFinite(D)) { Why=EReject::Foot; break; }
                         Worst[Side]=FMath::Max(Worst[Side],D);
                     }
@@ -177,7 +201,11 @@ namespace SoccerTurnApproachPlanner343101
                 if (Why!=EReject::None) { Reject(Why,bImmediate); continue; }
                 const int32 Side=Worst[0]<=Worst[1]?0:1;
                 if (R.BestMiss<0.f || Worst[Side]<R.BestMiss) R.BestMiss=Worst[Side];
-                if (Worst[Side]>T.ContactDistance) { Reject(EReject::Foot,bImmediate); continue; }
+                // Keep the existing two-centimeter launch reserve, but in
+                // UC5.1 apply it BEFORE ranking so a marginal slow rate
+                // cannot hide a genuinely executable alternative rate.
+                const float FootLimit=In.bFrameContactUC51?FMath::Max(0.f,T.ContactDistance-2.f):T.ContactDistance;
+                if (Worst[Side]>FootLimit) { Reject(EReject::Foot,bImmediate); continue; }
                 // Only evaluate the outgoing path for an otherwise plausible
                 // foot contact. Use exactly the same uncertainty window as
                 // the geometric test, and the same braking curve for velocity.
@@ -191,9 +219,9 @@ namespace SoccerTurnApproachPlanner343101
                         FVector BallAtContact;
                         if (!SampleGround(Samples,Wait+LocalTime,BallAtContact))
                         { bExitClear=false; break; }
-                        const FVector PlayerAtContact=Turn::PredictPlayer(T,C,LocalTime);
+                        const FVector PlayerAtContact=ContactPlayer(LocalTime);
                         const float ContactSpeed=SoccerTurnPhysics341::BrakeSpeed(T.Velocity.Size2D(),
-                            LocalTime,C.BrakeTime,T.bStrong,C.BrakeReference3431053852);
+                            ContactWorldTime(LocalTime),C.BrakeTime,T.bStrong,C.BrakeReference3431053852);
                         const FVector VelocityAtContact=T.Velocity.GetSafeNormal2D()*ContactSpeed;
                         if (!In.ExitClearUC433(BallAtContact,PlayerAtContact,VelocityAtContact))
                         { bExitClear=false; break; }

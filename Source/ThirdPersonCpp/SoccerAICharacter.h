@@ -498,6 +498,11 @@ private:
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5")
     bool bUseUC5PlannedAITurnContact = true;
     bool UseUC5PlannedAITurnContact() const;
+    UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|UC5.1")
+    bool bUseUC51FrameContactPrediction = true;
+    // Snapshot at montage launch for diagnostics only.
+    bool bAIUC51Active = false;
+    float AIUC51LaunchFrame = 0.f;
     UPROPERTY(EditAnywhere, Category = "Soccer|AI Dribble Turn|Physics 34310531")
     bool bLogAIProgressiveTurn34310531 = true;
     // Post-contact movement is opt-out independently of preparation/braking.
