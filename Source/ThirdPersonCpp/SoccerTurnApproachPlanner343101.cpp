@@ -168,7 +168,17 @@ namespace SoccerTurnApproachPlanner343101
                 // Non-opt-in callers use precisely their previous prediction.
                 const auto ContactPlayer=[&](float LocalTime)
                 {
-                    if (!In.bFrameContactUC51) return Turn::PredictPlayer(T,C,LocalTime);
+                    if (!In.bFrameContactUC51)
+                    {
+                        if (In.bHumanFrameContactUC61 && In.HumanFrameModelUC61.IsValid())
+                        {
+                            const float Travel=SoccerTurnFramePredictionUC55::HumanDistanceUC6(
+                                T.Velocity.Size2D(),LocalTime,C.BrakeTime,T.bStrong,
+                                C.BrakeReference3431053852,In.HumanFrameModelUC61,false);
+                            return T.Actor.GetLocation()+T.Velocity.GetSafeNormal2D()*Travel;
+                        }
+                        return Turn::PredictPlayer(T,C,LocalTime);
+                    }
                     const float Travel=In.bFrameContactUC55?
                         SoccerTurnFramePredictionUC55::DistanceUC551(T.Velocity.Size2D(),LocalTime,C.BrakeTime,
                             T.bStrong,T.Frame,In.FrameModelUC55,bPreparedUC52):

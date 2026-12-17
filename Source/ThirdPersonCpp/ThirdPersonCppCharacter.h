@@ -1381,6 +1381,38 @@ private:
         SoccerTurnFramePredictionUC55::FProgressUC551 Progress;
     };
     FHumanPositionUC6 HumanPositionUC6;
+    // Separate causal snapshot of the selected immediate candidate (also
+    // at the end of a preparation), not the observational UC3422 search.
+    struct FHumanCommitUC61
+    {
+        bool bValid=false, bActiveModel=false, bFullWindow=false, bPrepared=false;
+        uint32 Turn=0, PlanId=0, Order=0;
+        uint64 Frame=0;
+        int32 Revision=INDEX_NONE, Side=INDEX_NONE;
+        float Time=0.f, Marker=0.f, Limit=0.f, WorstFoot=-1.f, WorstReach=-1.f;
+        float Reach=0.f, MinHeight=0.f, MaxHeight=0.f, Rear=0.f, Lateral=0.f;
+        FVector Target=FVector::ZeroVector, BallStart=FVector::ZeroVector, BallVelocity=FVector::ZeroVector;
+        TWeakObjectPtr<ASoccerBall> Ball;
+        TWeakObjectPtr<UAnimMontage> Montage;
+        SoccerTurnPlanner3422::FInput Input;
+        SoccerTurnPlanner3422::FCandidate TurnCandidate;
+        SoccerTurnFramePredictionUC55::FModel Model;
+        TArray<FSoccerBallTrajectorySample> Samples;
+    };
+    FHumanCommitUC61 HumanCommitUC61;
+    SoccerTurnFramePredictionUC55::FModel MakeHumanFrameModelUC61(float Frame) const;
+    void TraceHumanSearchUC61(const SoccerTurnApproachPlanner343101::FInput& In,
+        const TArray<FSoccerBallTrajectorySample>& Samples,
+        const SoccerTurnApproachPlanner343101::FResult& Result,uint32 PlanId,
+        const TCHAR* Route,const TCHAR* Stage,float Remaining,
+        const SoccerAutoPassPreparation34310532::FStep* Step=nullptr);
+    void TraceHumanCommitUC61(const SoccerTurnApproachPlanner343101::FInput& In,
+        const TArray<FSoccerBallTrajectorySample>& Samples,
+        const SoccerTurnApproachPlanner343101::FCandidate& Candidate,
+        UAnimMontage* Montage,float Marker,uint32 PlanId,bool bPrepared);
+    void TraceHumanContactUC61();
+    void TraceHumanCommitCancelUC61(const TCHAR* Reason);
+
     void UpdateHumanHistoryUC6(float DeltaTime);
     void ArmHumanPositionUC6();
     void ObserveHumanPositionUC6();

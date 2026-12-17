@@ -56,6 +56,12 @@ namespace SoccerTurnApproachPlanner343101
         // UC5.5 opt-in, AI adapter only. No world state or history in search.
         bool bFrameContactUC55 = false;
         SoccerTurnFramePredictionUC55::FModel FrameModelUC55;
+        // UC6.1: independent human position-only opt-in. Preserve the human
+        // world clock, synchronized braking reference and existing pose window.
+        // No new timing grid or AI launch interval is applied.
+        bool bHumanFrameContactUC61 = false;
+        bool bHumanContactScopeUC61 = false; // adapter diagnostic context only
+        SoccerTurnFramePredictionUC55::FModel HumanFrameModelUC61;
     };
     enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, SelfPathUC433, PoseUC51, Count };
     struct FCandidate

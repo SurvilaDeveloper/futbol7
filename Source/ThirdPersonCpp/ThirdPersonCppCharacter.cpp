@@ -49,11 +49,18 @@
 #include "Misc/FileHelper.h"
 #include "HAL/FileManager.h"
 #include "CoreGlobals.h"
+#include "HAL/ConsoleManager.h"
 #include "GameFramework/GameModeBase.h"
 
 
 namespace
 {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarHumanPredictionUC61(TEXT("Soccer.UC61.Enabled"),1,
+        TEXT("1: human open-play autopass uniform frame position prediction; 0: UC6 continuous planning."));
+    TAutoConsoleVariable<int32> CVarHumanAuditUC61(TEXT("Soccer.UC61.Audit"),1,
+        TEXT("1: detailed human plan/contact export diagnostics; 0: keep only UC6 diagnostics."));
+#endif
 
 	// Limit additional rolling touch speed by the remaining target distance.
 	// For dv/dt=-damping*v the asymptotic rolling travel is v/damping.
@@ -4655,6 +4662,18 @@ bool AThirdPersonCppCharacter::BuildTurnApproachInput343102(UAnimMontage* Montag
         In.Turn.ContactDistance=FMath::Min(In.Turn.ContactDistance,
             SoccerContactGeometryUC3::ContactLimit(ControlledBall,SoccerContactGeometryUC3::DefaultFootExtra));
     In.Target=PendingKickTarget;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    In.bHumanContactScopeUC61=bPlanTargetExitUC433 &&
+        PendingKickMode==ESoccerPendingKickMode::KickAndFollow && UseUC432TurnPlanning() &&
+        bUseHumanTurnContactNotify34 && UAnimNotify_SoccerTurnContact34::IsDeferredContactEnabledUC1() &&
+        IsLocallyControlled() && Cast<APlayerController>(GetController());
+    if (In.bHumanContactScopeUC61)
+    {
+        In.HumanFrameModelUC61=MakeHumanFrameModelUC61(GetWorld()->GetDeltaSeconds());
+        In.bHumanFrameContactUC61=CVarHumanPredictionUC61.GetValueOnGameThread()!=0 &&
+            In.HumanFrameModelUC61.IsValid();
+    }
+#endif
     if (bPlanTargetExitUC433 && UseUC433TurnExitPlanning() &&
         PendingKickMode==ESoccerPendingKickMode::KickAndFollow)
     {
@@ -4966,6 +4985,8 @@ bool AThirdPersonCppCharacter::UpdateTurnPreparation343102()
     const Shared::FStep PrepStep34310532=AutoPassPreparation34310532.Evaluate(In,Samples,Now,
         PrepTiming34310532,bUseDynamicTurnPreparation343103);
     const Prep::FResult& R=PrepStep34310532.Search;
+    TraceHumanSearchUC61(In,Samples,R,AutoPassPreparation34310532.GetId(),TEXT("REPLAN"),
+        TEXT("PREPARATION"),Remaining,&PrepStep34310532);
     if (In.ExitClearUC433)
     {
         const int32 ExitIndex=int32(Prep::EReject::SelfPathUC433);
@@ -5009,6 +5030,7 @@ bool AThirdPersonCppCharacter::UpdateTurnPreparation343102()
             FirstReversePredictedTurn34310538522=HumanTurnId34+1;
             FirstReversePredictedFoot34310538522=R.Immediate.WorstFoot;
         }
+        TraceHumanCommitUC61(In,Samples,R.Immediate,Montage,Marker,PlanId,true);
         CommitPreparedTurn343104(bStrong,Direction,Montage,Rate);
         return true;
     }
@@ -5091,6 +5113,10 @@ bool AThirdPersonCppCharacter::DiagnoseTurnApproach343101(UAnimMontage* Montage,
     const TCHAR* SnapshotFailure=TEXT("UNKNOWN");
     if (!BuildTurnApproachInput343102(Montage,Marker,AuthoredHit,Direction,In,&SnapshotFailure,bStrong))
     {
+        if (UseUC432TurnPlanning() && bLogHumanPositionUC6 && CVarHumanAuditUC61.GetValueOnGameThread()!=0)
+            SOCCER_TRACE_EVENT83(this,Id,INDEX_NONE,TEXT("HUMAN_UC61_SKIP"),
+                FString::Printf(TEXT("order=%u route=%s stage=SNAPSHOT reason=%s montage=%s strong=%d speed=%.6f"),
+                    ChainedAutoPassSequence3439,Route,SnapshotFailure,*GetNameSafe(Montage),bStrong?1:0,GetVelocity().Size2D()));
         if (bLogDynamicTurnPreparation343103) UE_LOG(LogTemp,Display,TEXT("[HumanPrep343103] SNAP id=%u why=%s"),Id,SnapshotFailure);
         if (bFirstReverse && bLogHumanStrictTurn343105385)
             UE_LOG(LogTemp,Display,TEXT("[HumanFirst34310538521] SNAP id=%u why=%s"),Id,SnapshotFailure);
@@ -5100,11 +5126,17 @@ bool AThirdPersonCppCharacter::DiagnoseTurnApproach343101(UAnimMontage* Montage,
     TArray<FSoccerBallTrajectorySample> Samples;
     if (!SoccerTurnApproachCapture343105::CaptureTrajectory(ControlledBall,.20f+AuthoredHit+In.Turn.Frame,Samples))
     {
+        if (In.bHumanContactScopeUC61 && bLogHumanPositionUC6 && CVarHumanAuditUC61.GetValueOnGameThread()!=0)
+            SOCCER_TRACE_EVENT83(this,Id,INDEX_NONE,TEXT("HUMAN_UC61_SKIP"),
+                FString::Printf(TEXT("order=%u route=%s stage=TRAJECTORY reason=PATH samples=%d horizonS=%.6f revision=%d"),
+                    ChainedAutoPassSequence3439,Route,Samples.Num(),.20f+AuthoredHit+In.Turn.Frame,
+                    IsValid(ControlledBall)?ControlledBall->GetTrajectoryRevision():-1));
         if (bFirstReverse && bLogHumanStrictTurn343105385)
             UE_LOG(LogTemp,Display,TEXT("[HumanFirst34310538521] PATH id=%u b=%.0f"),Id,ControlledBall->GetBallPhysicsVelocity().Size2D());
         if (bLogTurnApproach343101) UE_LOG(LogTemp,Display,TEXT("[HumanPrep343101] SKIP id=%u why=PATH"),Id); return false;
     }
     const Prep::FResult R=Prep::Search(In,Samples);
+    TraceHumanSearchUC61(In,Samples,R,Id,Route,TEXT("INITIAL"),0.f);
     if (In.ExitClearUC433)
     {
         const int32 ExitIndex=int32(Prep::EReject::SelfPathUC433);
@@ -5211,6 +5243,12 @@ bool AThirdPersonCppCharacter::DiagnoseTurnApproach343101(UAnimMontage* Montage,
             Initial34310532==Shared::EInitial::Commit?1:0,Initial34310532==Shared::EInitial::Prepare?1:0,R.BestMiss);
     }
     SOCCER_TRACE_EVENT83(this,Id,INDEX_NONE,TEXT("HUMAN_APPROACH_DECISION"),FString::Printf(TEXT("order=%u decision=%s"),ChainedAutoPassSequence3439,Initial34310532==Shared::EInitial::Commit?TEXT("COMMIT"):Initial34310532==Shared::EInitial::Prepare?TEXT("PREPARE"):TEXT("NONE")));
+    if (In.bHumanContactScopeUC61 && bLogHumanPositionUC6 && CVarHumanAuditUC61.GetValueOnGameThread()!=0)
+        SOCCER_TRACE_EVENT83(this,Id,INDEX_NONE,TEXT("HUMAN_UC61_SELECT"),
+            FString::Printf(TEXT("order=%u decision=%d route=%s mayArm=%d armFailure=%s firstReverse=%d finalReverse=%d strictHard=%d nowReady=%d preparedValid=%d executableValid=%d"),
+                ChainedAutoPassSequence3439,static_cast<int32>(Initial34310532),Route,bMayArm?1:0,ArmFailure?ArmFailure:TEXT("UNKNOWN"),
+                bFirstReverse?1:0,bUC12Final?1:0,bStrictHard34310538524?1:0,
+                Shared::IsReady(R.Immediate,In.Turn.ContactDistance)?1:0,R.Prepared.bValid?1:0,R.Executable.bValid?1:0));
     if (Initial34310532==Shared::EInitial::Commit)
     {
         SOCCER_TRACE_EVENT83(this,HumanTurnId34+1,INDEX_NONE,TEXT("HUMAN_APPROACH_COMMIT"),FString::Printf(TEXT("prepId=%u order=%u foot=%.6f side=%d rate=%.6f hitS=%.6f"),Id,ChainedAutoPassSequence3439,R.Immediate.WorstFoot,R.Immediate.Side,R.Immediate.Rate,R.Immediate.Hit));
@@ -5222,6 +5260,7 @@ bool AThirdPersonCppCharacter::DiagnoseTurnApproach343101(UAnimMontage* Montage,
             FirstReversePredictedTurn34310538522=HumanTurnId34+1;
             FirstReversePredictedFoot34310538522=R.Immediate.WorstFoot;
         }
+        TraceHumanCommitUC61(In,Samples,R.Immediate,Montage,Marker,Id,false);
         CommitPreparedTurn343104(bStrong,Direction,Montage,R.Immediate.Rate);
         return true;
     }
@@ -7225,6 +7264,15 @@ bool AThirdPersonCppCharacter::CheckHumanFootGeometry3433(const TCHAR* Route, bo
 	}
     if (bEnforce && (FCString::Strcmp(Route,TEXT("TURN_CONTACT385"))==0 || FCString::Strcmp(Route,TEXT("TURN_NORMAL_AUTO"))==0 || FCString::Strcmp(Route,TEXT("TURN_ROLL_COMMIT384"))==0))
         SOCCER_TRACE_EVENT83(this,HumanTurnId34,HumanTurnInstance34,TEXT("HUMAN_FOOT_GATE"),FString::Printf(TEXT("route=%s accepted=%d left=%.6f right=%.6f limit=%.6f phase=%d"),Route,bNear?1:0,L,R,Limit,bPhase?1:0));
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (bEnforce && bHumanTurnNotifyMode34 && bHumanTurnFromNotify34 && bLogHumanPositionUC6 &&
+        CVarHumanAuditUC61.GetValueOnGameThread()!=0 && SoccerTraceBridge83::Active() &&
+        (bUC3 || FCString::Strcmp(Route,TEXT("TURN_CONTACT385"))==0 ||
+            FCString::Strcmp(Route,TEXT("TURN_NORMAL_AUTO"))==0 || FCString::Strcmp(Route,TEXT("TURN_ROLL_COMMIT384"))==0))
+        SOCCER_TRACE_EVENT83(this,HumanTurnId34,HumanTurnInstance34,TEXT("HUMAN_UC61_GATE"),
+            FString::Printf(TEXT("route=%s accepted=%d left=%.6f right=%.6f limit=%.6f nearL=%d nearR=%d ageL=%d ageR=%d syncL=%d syncR=%d phase=%d"),
+                Route,bNear?1:0,L,R,Limit,bNearL?1:0,bNearR?1:0,AgeL,AgeR,SyncL,SyncR,bPhase?1:0));
+#endif
     if (bUC3)
     {
         SOCCER_TRACE_EVENT83(this,HumanTurnId34,HumanTurnInstance34,TEXT("UC3_FOOT"),FString::Printf(TEXT("route=%s accepted=%d left=%.6f right=%.6f limit=%.6f notify=%d target=%d"),Route,bNear?1:0,L,R,Limit,bHumanTurnFromNotify34?1:0,bActiveHumanTurnShouldKickToTarget343104?1:0));
@@ -8077,7 +8125,16 @@ bool AThirdPersonCppCharacter::IsHumanTurnContactAllowed341(const ASoccerBall* B
 {
     const bool bOriginal = IsBallWithinHumanDribbleTurnContact(Ball, Direction);
     if (!bHumanTurnPhysicsActive341) return bOriginal;
-    if (!IsBallWithinHumanFootPhysicalContact(Ball)) return false;
+    if (!IsBallWithinHumanFootPhysicalContact(Ball))
+    {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (bHumanTurnFromNotify34 && bLogHumanPositionUC6 && CVarHumanAuditUC61.GetValueOnGameThread()!=0)
+            SOCCER_TRACE_EVENT83(this,HumanTurnId34,HumanTurnInstance34,TEXT("HUMAN_UC61_DIRECTION_GATE"),
+                FString::Printf(TEXT("physical=0 directional=%d rescue=0 accepted=0 reach=%.6f"),
+                    bOriginal?1:0,IsValid(Ball)?FVector::Dist2D(GetActorLocation(),Ball->GetActorLocation()):-1.f));
+#endif
+        return false;
+    }
     // Preserve the normal radial/height bounds. A close sampled foot can
     // justify a directional exception, but never bypass the own-body preview.
     USkeletalMeshComponent* TurnContactMesh341 = GetMesh();
@@ -8100,6 +8157,13 @@ bool AThirdPersonCppCharacter::IsHumanTurnContactAllowed341(const ASoccerBall* B
     if (bLogHumanTurnContactNotify34)
         UE_LOG(LogTemp, Display, TEXT("[HumanTurn341] CONTACT id=%u dir=%d foot=%d near=%.1f"),
             HumanTurnId34, bOriginal ? 1 : 0, bFoot ? 1 : 0, Nearest);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (bHumanTurnFromNotify34 && bLogHumanPositionUC6 && CVarHumanAuditUC61.GetValueOnGameThread()!=0)
+        SOCCER_TRACE_EVENT83(this,HumanTurnId34,HumanTurnInstance34,TEXT("HUMAN_UC61_DIRECTION_GATE"),
+            FString::Printf(TEXT("physical=1 directional=%d rescue=%d accepted=%d nearestBone=%.6f rescueLimit=%.6f reach=%.6f"),
+                bOriginal?1:0,bFoot?1:0,bOriginal || bFoot?1:0,Nearest,
+                FMath::Clamp(HumanTurnFootRescueDistance341,0.f,40.f),FVector::Dist2D(GetActorLocation(),BallLocation)));
+#endif
     return bOriginal || bFoot;
 }
 
@@ -8111,9 +8175,258 @@ void AThirdPersonCppCharacter::MarkHumanTurnSucceeded341()
 }
 
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+SoccerTurnFramePredictionUC55::FModel AThirdPersonCppCharacter::MakeHumanFrameModelUC61(float Frame) const
+{
+    using namespace SoccerTurnFramePredictionUC55;
+    FModel Model;
+    const UCharacterMovementComponent* MoveUC61=GetCharacterMovement();
+    if (!MoveUC61 || !GetWorld() || !MoveUC61->IsMovingOnGround() || !SupportedFrame(Frame))
+        return Model;
+    const bool bFresh=HumanHistoryFrameUC6==GFrameCounter || HumanHistoryFrameUC6==GFrameCounter-1;
+    Model.FutureFrame=bFresh?HumanFrameHistoryUC6.Estimate(Frame):Frame;
+    if (bFresh && HumanFrameHistoryUC6.Count>=5)
+        Model.FirstFollowFrameUC551=EstimateFirstFollowUC551(Model.FutureFrame);
+    Model.Friction=FMath::Max(0.f,MoveUC61->bUseSeparateBrakingFriction?
+        MoveUC61->BrakingFriction:MoveUC61->GroundFriction)*FMath::Max(0.f,MoveUC61->BrakingFrictionFactor);
+    Model.Deceleration=MoveUC61->GetMaxBrakingDeceleration();
+    Model.SubStep=FMath::Clamp(MoveUC61->BrakingSubStepTime,1.f/75.f,1.f/20.f);
+    return Model;
+}
+
+void AThirdPersonCppCharacter::TraceHumanSearchUC61(const SoccerTurnApproachPlanner343101::FInput& In,
+    const TArray<FSoccerBallTrajectorySample>& Samples,const SoccerTurnApproachPlanner343101::FResult& Result,
+    uint32 PlanId,const TCHAR* Route,const TCHAR* Stage,float Remaining,
+    const SoccerAutoPassPreparation34310532::FStep* Step)
+{
+    namespace Prep=SoccerTurnApproachPlanner343101;
+    using E=Prep::EReject;
+    if (!In.bHumanContactScopeUC61 || !bLogHumanPositionUC6 || !SoccerTraceBridge83::Active() ||
+        CVarHumanAuditUC61.GetValueOnGameThread()==0) return;
+    const auto& M=In.HumanFrameModelUC61;
+    const bool bOtherValid=M.IsValid();
+    // Bounded comparison: only immediate candidates for the alternate law.
+    // The active search/replan is never repeated or replaced by the result.
+    Prep::FResult Other;
+    if (bOtherValid)
+    {
+        Prep::FInput Alternate=In;
+        Alternate.bHumanFrameContactUC61=!In.bHumanFrameContactUC61;
+        const FVector Incoming=In.Move.Velocity.GetSafeNormal2D();
+        Other=Prep::Search(Alternate,Samples,&Incoming,1.f,0.f);
+    }
+    const auto& Now=Result.Immediate;
+    const auto& Future=Result.Executable;
+    const auto& Prepared=Result.Prepared;
+    const auto Rejects=[](const TCHAR* Prefix,const int32* R)
+    {
+        const E Indices[]={E::Path,E::Speed,E::Family,E::Start,E::Body,E::Time,E::Height,E::Reach,E::Direction,E::Foot,E::SelfPathUC433,E::PoseUC51};
+        const TCHAR* Names[]={TEXT("Path"),TEXT("Speed"),TEXT("Family"),TEXT("Start"),TEXT("Body"),TEXT("Time"),
+            TEXT("Height"),TEXT("Reach"),TEXT("Direction"),TEXT("Foot"),TEXT("Exit"),TEXT("Pose")};
+        FString Out;
+        for (int32 I=0;I<UE_ARRAY_COUNT(Indices);++I)
+            Out+=FString::Printf(TEXT("%s%s=%d "),Prefix,Names[I],R[int32(Indices[I])]);
+        return Out;
+    };
+    SOCCER_TRACE_EVENT83(this,PlanId,INDEX_NONE,TEXT("HUMAN_UC61_SEARCH"),
+        FString::Printf(TEXT("order=%u stage=%s route=%s active=%d modelValid=%d strong=%d frameS=%.6f futureS=%.6f friction=%.6f decel=%.6f substepS=%.6f history=%d historyFresh=%d speed=%.6f ballSpeed=%.6f startDist=%.6f angle=%.6f right=%d fullWindow=%d minSpeed=%.6f maxExclusive=%.6f maxMovement=%.6f limit=%.6f reach=%.6f startReach=%.6f remainingS=%.6f samples=%d tested=%d near=%d preparedNear=%d bestMiss=%.6f now=%d nowReady=%d nowFoot=%.6f nowReach=%.6f nowRate=%.6f nowSide=%d nowHitS=%.6f nowScore=%.6f prepared=%d preparedFoot=%.6f preparedWaitS=%.6f preparedScore=%.6f executable=%d execFoot=%.6f execReach=%.6f execWaitS=%.6f execOffset=%.6f execFraction=%.6f execRate=%.6f execSide=%d execScore=%.6f otherValid=%d otherModel=%d otherTested=%d otherNow=%d otherReady=%d otherFoot=%.6f otherRate=%.6f otherSide=%d otherScore=%.6f otherMiss=%.6f"),
+            ChainedAutoPassSequence3439,Stage,Route,In.bHumanFrameContactUC61?1:0,M.IsValid()?1:0,In.Turn.bStrong?1:0,
+            In.Turn.Frame,M.FutureFrame,M.Friction,M.Deceleration,M.SubStep,HumanFrameHistoryUC6.Count,
+            (HumanHistoryFrameUC6==GFrameCounter || HumanHistoryFrameUC6==GFrameCounter-1)?1:0,In.Move.Velocity.Size2D(),
+            IsValid(ControlledBall)?ControlledBall->GetBallPhysicsVelocity().Size2D():-1.f,
+            IsValid(ControlledBall)?FVector::Dist2D(In.Move.Origin,ControlledBall->GetActorLocation()):-1.f,
+            In.ReferenceAngle,In.bReferenceRight?1:0,In.bFullContactWindow343105385?1:0,In.MinSpeed,In.MaxSpeedExclusive343104,
+            In.Move.MaxSpeed,In.Turn.ContactDistance,In.Reach,In.StartReach,Remaining,Samples.Num(),Result.Tested,Result.Near,
+            Result.PreparedNear,Result.BestMiss,Now.bValid?1:0,SoccerAutoPassPreparation34310532::IsReady(Now,In.Turn.ContactDistance)?1:0,Now.WorstFoot,
+            Now.WorstReach,Now.Rate,Now.Side,Now.Hit,Now.Score,Prepared.bValid?1:0,Prepared.WorstFoot,Prepared.Wait,Prepared.Score,
+            Future.bValid?1:0,Future.WorstFoot,Future.WorstReach,Future.Wait,Future.Offset,Future.Fraction,Future.Rate,Future.Side,Future.Score,
+            bOtherValid?1:0,!In.bHumanFrameContactUC61?1:0,Other.Tested,Other.Immediate.bValid?1:0,
+            SoccerAutoPassPreparation34310532::IsReady(Other.Immediate,In.Turn.ContactDistance)?1:0,Other.Immediate.WorstFoot,Other.Immediate.Rate,
+            Other.Immediate.Side,Other.Immediate.Score,Other.BestMiss));
+    const FVector BallLocation=IsValid(ControlledBall)?ControlledBall->GetActorLocation():FVector::ZeroVector;
+    const FVector BallVelocity=IsValid(ControlledBall)?ControlledBall->GetBallPhysicsVelocity():FVector::ZeroVector;
+    SOCCER_TRACE_EVENT83(this,PlanId,INDEX_NONE,TEXT("HUMAN_UC61_CONTEXT"),
+        FString::Printf(TEXT("order=%u stage=%s actor=%s velocity=%s acceleration=%s yaw=%.6f maxAccel=%.6f groundFriction=%.6f brakeFriction=%.6f brakeDecel=%.6f turnRate=%.6f minAnalog=%.6f capsuleRadius=%.6f capsuleHalfHeight=%.6f ballRadius=%.6f energy=%.6f ball=%s ballVelocity=%s revision=%d target=%s desired=%s authoredHitS=%.6f authoredDurationS=%.6f maxRate=%.6f syncBrake=%d quickS=%.6f quickDegrees=%.6f agility=%.6f"),
+            ChainedAutoPassSequence3439,Stage,*In.Move.Origin.ToString(),*In.Move.Velocity.ToString(),*In.Move.Acceleration.ToString(),
+            In.Move.Yaw,In.Move.MaxAcceleration,In.Move.Friction,In.Move.BrakeFriction,In.Move.Brake,In.Move.TurnRate,
+            In.Move.MinAnalogSpeed3437,In.Move.CapsuleRadius,In.Move.HalfHeight,In.Move.BallRadius,GetPlayerEnergyPercent(),
+            *BallLocation.ToString(),*BallVelocity.ToString(),IsValid(ControlledBall)?ControlledBall->GetTrajectoryRevision():-1,
+            *In.Target.ToString(),*In.Turn.Direction.ToString(),In.Turn.AuthoredHit,In.Turn.AuthoredDuration,In.Turn.MaxRate,
+            In.Turn.bSyncBrakeToContact3431053852?1:0,In.Turn.QuickTime,In.Turn.QuickDegrees,In.Turn.Agility));
+    SOCCER_TRACE_EVENT83(this,PlanId,INDEX_NONE,TEXT("HUMAN_UC61_REJECTS"),
+        FString::Printf(TEXT("order=%u stage=%s %s%s%s"),
+            ChainedAutoPassSequence3439,Stage,*Rejects(TEXT("all"),Result.Rejected),
+            *Rejects(TEXT("now"),Result.ImmediateRejected),*Rejects(TEXT("other"),Other.ImmediateRejected)));
+    if (Step)
+    {
+        const auto& Chosen=Step->Chosen;
+        SOCCER_TRACE_EVENT83(this,PlanId,INDEX_NONE,TEXT("HUMAN_UC61_REPLAN"),
+            FString::Printf(TEXT("order=%u decision=%d reason=%s remainingS=%.6f changes=%d oldFoot=%.6f currentValid=%d searchedAlternative=%d switched=%d altCommands=%d altViable=%d altTested=%d altFoot=%.6f chosenValid=%d chosenFoot=%.6f chosenReach=%.6f chosenWaitS=%.6f chosenRate=%.6f chosenFraction=%.6f chosenOffset=%.6f chosenCommand=%s %s"),
+                ChainedAutoPassSequence3439,static_cast<int32>(Step->Decision),Step->Reason,Remaining,
+                AutoPassPreparation34310532.GetChanges(),Step->OldFoot,Step->bCurrentValid?1:0,Step->bSearchedAlternative?1:0,
+                Step->bSwitched?1:0,Step->Alternative.Commands,Step->Alternative.Viable,Step->Alternative.Tested,
+                Step->Alternative.Best.WorstFoot,Chosen.bValid?1:0,Chosen.WorstFoot,Chosen.WorstReach,Chosen.Wait,Chosen.Rate,
+                Chosen.Fraction,Chosen.Offset,*Chosen.Command.ToString(),*Rejects(TEXT("alt"),Step->Alternative.Rejected)));
+    }
+}
+
+void AThirdPersonCppCharacter::TraceHumanCommitUC61(const SoccerTurnApproachPlanner343101::FInput& In,
+    const TArray<FSoccerBallTrajectorySample>& Samples,const SoccerTurnApproachPlanner343101::FCandidate& Candidate,
+    UAnimMontage* Montage,float Marker,uint32 PlanId,bool bPrepared)
+{
+    namespace Prep=SoccerTurnApproachPlanner343101;
+    namespace Turn=SoccerTurnPlanner3422;
+    using namespace SoccerTurnFramePredictionUC55;
+    HumanCommitUC61=FHumanCommitUC61();
+    if (!In.bHumanContactScopeUC61 || !bLogHumanPositionUC6 || !SoccerTraceBridge83::Active() ||
+        CVarHumanAuditUC61.GetValueOnGameThread()==0 || !GetWorld() || !IsValid(ControlledBall) || !IsValid(Montage) ||
+        !Candidate.bValid || Candidate.Wait>KINDA_SMALL_NUMBER || Candidate.Side<0 || Candidate.Side>1) return;
+    FVector AtStart;
+    if (!Prep::SampleGround(Samples,0.f,AtStart)) return;
+    auto& H=HumanCommitUC61;
+    H.bValid=true; H.bActiveModel=In.bHumanFrameContactUC61; H.bFullWindow=In.bFullContactWindow343105385;
+    H.bPrepared=bPrepared; H.Turn=HumanTurnId34+1; H.PlanId=PlanId; H.Order=ChainedAutoPassSequence3439;
+    H.Frame=GFrameCounter; H.Time=GetWorld()->GetTimeSeconds(); H.Revision=ControlledBall->GetTrajectoryRevision();
+    H.Ball=ControlledBall; H.Montage=Montage; H.Marker=Marker; H.Side=Candidate.Side;
+    H.Limit=In.Turn.ContactDistance; H.WorstFoot=Candidate.WorstFoot; H.WorstReach=Candidate.WorstReach;
+    H.Target=In.Target; H.BallStart=AtStart; H.BallVelocity=ControlledBall->GetBallPhysicsVelocity();
+    H.Reach=In.Reach; H.MinHeight=In.MinHeight; H.MaxHeight=In.MaxHeight; H.Rear=In.RearTolerance; H.Lateral=In.Lateral;
+    H.Input=In.Turn; H.Input.Actor=FTransform(FRotator(0.f,In.Move.Yaw,0.f),In.Move.Origin,In.Turn.Actor.GetScale3D());
+    H.Input.Velocity=In.Move.Velocity; H.Input.Direction=(In.Target-AtStart).GetSafeNormal2D();
+    H.TurnCandidate.Rate=Candidate.Rate; H.TurnCandidate.Hit=H.Input.AuthoredHit/Candidate.Rate;
+    H.TurnCandidate.BrakeTime=SoccerTurnPhysics341::BrakeDuration(H.Input.Brake,H.TurnCandidate.Hit,H.Input.bSyncBrakeToContact3431053852);
+    H.TurnCandidate.BrakeReference3431053852=H.Input.bSyncBrakeToContact3431053852?
+        SoccerTurnPhysics341::BrakeDuration(H.Input.Brake,H.TurnCandidate.Hit):0.f;
+    H.Model=In.HumanFrameModelUC61; H.Samples=Samples;
+    const auto& T=H.Input; const auto& C=H.TurnCandidate;
+    const float MarkerFrame=HumanMarkerFrameUC6(C.Hit,H.Model,false);
+    SOCCER_TRACE_EVENT83(this,H.Turn,INDEX_NONE,TEXT("HUMAN_UC61_COMMIT"),
+        FString::Printf(TEXT("planId=%u order=%u active=%d prepared=%d montage=%s strong=%d side=%d foot=%.6f reachObserved=%.6f limit=%.6f maxReach=%.6f minH=%.6f maxH=%.6f rear=%.6f lateral=%.6f speed=%.6f angle=%.6f startDist=%.6f rate=%.6f assetRate=%.6f hitS=%.6f authoredMarkerS=%.6f markerFrameS=%.6f windowFrameS=%.6f futureS=%.6f brakeS=%.6f refS=%.6f fullWindow=%d revision=%d origin=%s incoming=%s desired=%s ball=%s ballVelocity=%s target=%s"),
+            PlanId,H.Order,H.bActiveModel?1:0,bPrepared?1:0,*GetNameSafe(Montage),T.bStrong?1:0,H.Side,H.WorstFoot,H.WorstReach,
+            H.Limit,H.Reach,H.MinHeight,H.MaxHeight,H.Rear,H.Lateral,Candidate.Speed,Candidate.Angle,Candidate.StartDistance,
+            C.Rate,Montage->RateScale,C.Hit,Marker,MarkerFrame,T.Frame,H.Model.FutureFrame,C.BrakeTime,C.BrakeReference3431053852,
+            H.bFullWindow?1:0,H.Revision,*T.Actor.GetLocation().ToString(),*T.Velocity.ToString(),*T.Direction.ToString(),
+            *AtStart.ToString(),*H.BallVelocity.ToString(),*H.Target.ToString()));
+    // Five observational times, plus the independently forecast marker tick.
+    // The early two are NOT active gates unless the existing caller used the full window.
+    for (int32 K=-2; K<=3; ++K)
+    {
+        if (K==3 && MarkerFrame<=0.f) continue;
+        const float E=K==3?MarkerFrame:FMath::Max(0.f,C.Hit+T.Frame*.5f*K);
+        FVector PredBall=FVector::ZeroVector;
+        const bool bBall=Prep::SampleGround(H.Samples,E,PredBall);
+        const FVector Continuous=Turn::PredictPlayer(T,C,E);
+        const FVector PredPlayer=H.Model.IsValid()?T.Actor.GetLocation()+T.Velocity.GetSafeNormal2D()*
+            HumanDistanceUC6(T.Velocity.Size2D(),E,C.BrakeTime,T.bStrong,C.BrakeReference3431053852,H.Model,false):Continuous;
+        const float Yaw=Turn::PredictYaw(T,C,E);
+        const FTransform NewPose(FRotator(0.f,Yaw,0.f),PredPlayer,T.Actor.GetScale3D());
+        const FTransform OldPose(FRotator(0.f,Yaw,0.f),Continuous,T.Actor.GetScale3D());
+        float NewFeet[2]={-1.f,-1.f}, OldFeet[2]={-1.f,-1.f};
+        if (bBall) for (int32 S=0;S<2;++S)
+        {
+            NewFeet[S]=Turn::SegmentDistance(PredBall,NewPose.TransformPosition(T.Feet[2*S]),NewPose.TransformPosition(T.Feet[2*S+1]));
+            OldFeet[S]=Turn::SegmentDistance(PredBall,OldPose.TransformPosition(T.Feet[2*S]),OldPose.TransformPosition(T.Feet[2*S+1]));
+        }
+        const FVector Rel=bBall?PredBall-PredPlayer:FVector::ZeroVector;
+        SOCCER_TRACE_EVENT83(this,H.Turn,INDEX_NONE,TEXT("HUMAN_UC61_WINDOW"),
+            FString::Printf(TEXT("planId=%u sample=%d tested=%d elapsedS=%.6f ballValid=%d uniformValid=%d left=%.6f right=%.6f oldLeft=%.6f oldRight=%.6f reach=%.6f forward=%.6f lateral=%.6f yaw=%.6f playerDelta=%.6f player=%s oldPlayer=%s ball=%s"),
+                PlanId,K,K!=3 && (H.bFullWindow || K>=0)?1:0,E,bBall?1:0,H.Model.IsValid()?1:0,
+                NewFeet[0],NewFeet[1],OldFeet[0],OldFeet[1],bBall?Rel.Size2D():-1.f,
+                bBall?FVector::DotProduct(Rel,T.Direction):0.f,bBall?FVector::DotProduct(Rel,FVector::CrossProduct(FVector::UpVector,T.Direction)):0.f,
+                Yaw,FVector::Dist2D(PredPlayer,Continuous),*PredPlayer.ToString(),*Continuous.ToString(),*PredBall.ToString()));
+    }
+}
+
+void AThirdPersonCppCharacter::TraceHumanCommitCancelUC61(const TCHAR* Reason)
+{
+    auto& H=HumanCommitUC61;
+    if (!H.bValid || H.Turn!=HumanTurnId34) return;
+    H.bValid=false;
+    if (!bLogHumanPositionUC6 || CVarHumanAuditUC61.GetValueOnGameThread()==0) return;
+    SOCCER_TRACE_EVENT83(this,H.Turn,HumanTurnInstance34,TEXT("HUMAN_UC61_END"),
+        FString::Printf(TEXT("planId=%u order=%u reason=%s"),H.PlanId,H.Order,Reason));
+}
+
+void AThirdPersonCppCharacter::TraceHumanContactUC61()
+{
+    namespace Prep=SoccerTurnApproachPlanner343101;
+    namespace Turn=SoccerTurnPlanner3422;
+    using namespace SoccerTurnFramePredictionUC55;
+    auto& H=HumanCommitUC61;
+    if (!H.bValid || H.Turn!=HumanTurnId34) return;
+    H.bValid=false;
+    if (!bLogHumanPositionUC6 || !SoccerTraceBridge83::Active() || CVarHumanAuditUC61.GetValueOnGameThread()==0 ||
+        !GetWorld() || !H.Ball.IsValid() || H.Ball.Get()!=ControlledBall ||
+        H.Montage.Get()!=HumanTurnMontage34.Get()) return;
+    // Do not attach a plan to a later launch after an unobserved failed start.
+    if (FMath::Abs(H.Time-HumanTurnStartTime34)>.002f)
+    {
+        SOCCER_TRACE_EVENT83(this,H.Turn,HumanTurnInstance34,TEXT("HUMAN_UC61_END"),
+            FString::Printf(TEXT("planId=%u order=%u reason=STALE_COMMIT"),H.PlanId,H.Order));
+        return;
+    }
+    const float E=FMath::Max(0.f,GetWorld()->GetTimeSeconds()-HumanTurnStartTime34);
+    const auto& T=H.Input; const auto& C=H.TurnCandidate;
+    const bool bUniform=H.Model.IsValid();
+    const FVector Actual=GetActorLocation(), BallNow=ControlledBall->GetActorLocation();
+    const FVector Continuous=Turn::PredictPlayer(T,C,E);
+    const FVector Uniform=bUniform?T.Actor.GetLocation()+T.Velocity.GetSafeNormal2D()*
+        HumanDistanceUC6(T.Velocity.Size2D(),E,C.BrakeTime,T.bStrong,C.BrakeReference3431053852,H.Model,false):Continuous;
+    const FVector Selected=H.bActiveModel && bUniform?Uniform:Continuous;
+    FVector PredBall=FVector::ZeroVector;
+    const bool bPredBall=Prep::SampleGround(H.Samples,E,PredBall);
+    const float MarkerFrame=HumanMarkerFrameUC6(C.Hit,H.Model,false);
+    const FVector Nominal=bUniform?T.Actor.GetLocation()+T.Velocity.GetSafeNormal2D()*
+        HumanDistanceUC6(T.Velocity.Size2D(),MarkerFrame,C.BrakeTime,T.bStrong,C.BrakeReference3431053852,H.Model,false):Continuous;
+    const float Yaw=Turn::PredictYaw(T,C,E);
+    UAnimInstance* AnimUC61=HumanTurnAnim34.Get();
+    UAnimMontage* MontageUC61=HumanTurnMontage34.Get();
+    const float PoseS=AnimUC61 && MontageUC61?AnimUC61->Montage_GetPosition(MontageUC61):-1.f;
+    const FAnimMontageInstance* InstanceUC61=AnimUC61 && MontageUC61?AnimUC61->GetActiveInstanceForMontage(MontageUC61):nullptr;
+    const UCharacterMovementComponent* MoveUC61=GetCharacterMovement();
+    const FVector Rel=BallNow-Actual;
+    const FVector Incoming=T.Velocity.GetSafeNormal2D();
+    SOCCER_TRACE_EVENT83(this,H.Turn,HumanTurnInstance34,TEXT("HUMAN_UC61_CONTACT"),
+        FString::Printf(TEXT("planId=%u order=%u active=%d uniformValid=%d prepared=%d side=%d chosenFoot=%.6f elapsedS=%.6f lateS=%.6f poseS=%.6f posePastMarkerS=%.6f weight=%.6f hitForecastS=%.6f timingErrorS=%.6f continuousError=%.6f uniformError=%.6f selectedError=%.6f markerFrameError=%.6f ballPredValid=%d ballError=%.6f yawError=%.6f yawActual=%.6f yawPred=%.6f alongError=%.6f lateralError=%.6f reachActual=%.6f forwardActual=%.6f lateralActual=%.6f ballHeight=%.6f revStart=%d revNow=%d player=%s predictedPlayer=%s ball=%s predictedBall=%s ballVelocity=%s playerVelocity=%s accel=%s"),
+            H.PlanId,H.Order,H.bActiveModel?1:0,bUniform?1:0,H.bPrepared?1:0,H.Side,H.WorstFoot,E,E-C.Hit,PoseS,
+            PoseS>=0.f?PoseS-H.Marker:-1.f,InstanceUC61?InstanceUC61->GetWeight():-1.f,MarkerFrame,
+            bUniform?E-MarkerFrame:0.f,FVector::Dist2D(Actual,Continuous),bUniform?FVector::Dist2D(Actual,Uniform):-1.f,
+            FVector::Dist2D(Actual,Selected),bUniform?FVector::Dist2D(Actual,Nominal):-1.f,bPredBall?1:0,
+            bPredBall?FVector::Dist(PredBall,BallNow):-1.f,FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw,GetActorRotation().Yaw)),
+            GetActorRotation().Yaw,Yaw,FVector::DotProduct(Actual-Selected,Incoming),
+            FVector::DotProduct(Actual-Selected,FVector::CrossProduct(FVector::UpVector,Incoming)),Rel.Size2D(),
+            FVector::DotProduct(Rel,T.Direction),FVector::DotProduct(Rel,FVector::CrossProduct(FVector::UpVector,T.Direction)),
+            Rel.Z+(GetCapsuleComponent()?GetCapsuleComponent()->GetScaledCapsuleHalfHeight():0.f),H.Revision,ControlledBall->GetTrajectoryRevision(),
+            *Actual.ToString(),*Selected.ToString(),*BallNow.ToString(),*PredBall.ToString(),*ControlledBall->GetBallPhysicsVelocity().ToString(),
+            *GetVelocity().ToString(),*(MoveUC61?MoveUC61->GetCurrentAcceleration():FVector::ZeroVector).ToString()));
+    // Independent substitution audit: expected marker at forecast transform/ball,
+    // marker at actual transform/ball, authored late pose at actual transform/ball,
+    // and cached live foot segments used by UC3. No pose evaluation is forced.
+    const FTransform ActualPose=GetActorTransform();
+    const FTransform ExpectedPose(FRotator(0.f,Yaw,0.f),Selected,T.Actor.GetScale3D());
+    float PredMarker[2]={-1.f,-1.f}, RealMarker[2]={-1.f,-1.f}, AuthoredLate[2]={-1.f,-1.f};
+    FVector LateFeet[4];
+    const bool bLate=PoseS>=0.f && SoccerTurnGeometry3421::SampleContactLocal(this,GetMesh(),MontageUC61,PoseS,LateFeet);
+    for (int32 S=0;S<2;++S)
+    {
+        if (bPredBall) PredMarker[S]=Turn::SegmentDistance(PredBall,ExpectedPose.TransformPosition(T.Feet[2*S]),ExpectedPose.TransformPosition(T.Feet[2*S+1]));
+        RealMarker[S]=Turn::SegmentDistance(BallNow,ActualPose.TransformPosition(T.Feet[2*S]),ActualPose.TransformPosition(T.Feet[2*S+1]));
+        if (bLate) AuthoredLate[S]=Turn::SegmentDistance(BallNow,ActualPose.TransformPosition(LateFeet[2*S]),ActualPose.TransformPosition(LateFeet[2*S+1]));
+    }
+    float LiveL=-1.f, LiveR=-1.f, GateL=-1.f, GateR=-1.f;
+    SoccerContactGeometryUC3::ReadLiveDistances(GetMesh(),ControlledBall,LiveL,LiveR);
+    if (IsValid(LocomotionContact34223))
+        LocomotionContact34223->ReadLiveFootDistances3433(ControlledBall,GateL,GateR);
+    SOCCER_TRACE_EVENT83(this,H.Turn,HumanTurnInstance34,TEXT("HUMAN_UC61_FEET"),
+        FString::Printf(TEXT("planId=%u order=%u side=%d predMarkerL=%.6f predMarkerR=%.6f actualMarkerL=%.6f actualMarkerR=%.6f lateValid=%d authoredLateL=%.6f authoredLateR=%.6f liveL=%.6f liveR=%.6f gateL=%.6f gateR=%.6f planLimit=%.6f gateLimit=%.6f uc3Limit=%.6f"),
+            H.PlanId,H.Order,H.Side,PredMarker[0],PredMarker[1],RealMarker[0],RealMarker[1],bLate?1:0,AuthoredLate[0],AuthoredLate[1],
+            LiveL,LiveR,GateL,GateR,H.Limit,SoccerContactGeometryUC3::ContactLimit(ControlledBall,HumanFootSegmentTolerance3433),
+            SoccerContactGeometryUC3::ContactLimit(ControlledBall,SoccerContactGeometryUC3::DefaultFootExtra)));
+}
+
 void AThirdPersonCppCharacter::UpdateHumanHistoryUC6(float DeltaTime)
 {
-    if (!bLogHumanPositionUC6 || !SoccerTraceBridge83::Active() ||
+    if ((CVarHumanPredictionUC61.GetValueOnGameThread()==0 &&
+         !(bLogHumanPositionUC6 && SoccerTraceBridge83::Active())) ||
         !IsLocallyControlled() || !Cast<APlayerController>(GetController())) return;
     if (HumanHistoryFrameUC6==GFrameCounter) return;
     if (HumanHistoryFrameUC6!=GFrameCounter-1)
@@ -8157,19 +8470,27 @@ void AThirdPersonCppCharacter::ArmHumanPositionUC6()
     Trial.ArmPose=AnimUC6->Montage_GetPosition(MontageUC6);
     if (!FMath::IsFinite(Trial.Rate) || Trial.Rate<=0.f || !FMath::IsFinite(Trial.ArmPose)) return;
     const bool bFresh=HumanHistoryFrameUC6==GFrameCounter || HumanHistoryFrameUC6==GFrameCounter-1;
-    Trial.Model.FutureFrame=bFresh?HumanFrameHistoryUC6.Estimate(Frame):Frame;
-    if (bFresh && HumanFrameHistoryUC6.Count>=5)
-        Trial.Model.FirstFollowFrameUC551=EstimateFirstFollowUC551(Trial.Model.FutureFrame);
-    Trial.Model.Friction=FMath::Max(0.f,MoveUC6->bUseSeparateBrakingFriction?
-        MoveUC6->BrakingFriction:MoveUC6->GroundFriction)*FMath::Max(0.f,MoveUC6->BrakingFrictionFactor);
-    Trial.Model.Deceleration=MoveUC6->GetMaxBrakingDeceleration();
-    Trial.Model.SubStep=FMath::Clamp(MoveUC6->BrakingSubStepTime,1.f/75.f,1.f/20.f);
+    Trial.Model=MakeHumanFrameModelUC61(Frame);
     if (!Trial.Model.IsValid()) return;
     Trial.NominalDistance=HumanDistanceUC6(Trial.Initial,Hit,Trial.Brake,Trial.bStrong,Trial.Reference,Trial.Model,true);
     Trial.MarkerFrame=HumanMarkerFrameUC6(Hit,Trial.Model,true);
     Trial.bActive=true;
     HumanPositionUC6=Trial;
     const auto& H=HumanPositionUC6;
+    const auto& Plan=HumanCommitUC61;
+    if (CVarHumanAuditUC61.GetValueOnGameThread()!=0 && Plan.bValid && Plan.Turn==H.Turn &&
+        Plan.Ball.Get()==ControlledBall && Plan.Montage.Get()==HumanTurnMontage34.Get())
+    {
+        SOCCER_TRACE_EVENT83(this,H.Turn,H.Instance,TEXT("HUMAN_UC61_ARM_CHECK"),
+            FString::Printf(TEXT("planId=%u order=%u active=%d sameFrame=%d timeDeltaS=%.6f positionDelta=%.6f initialSpeedDelta=%.6f initialDirDot=%.6f yawDelta=%.6f hitDeltaS=%.6f ballDelta=%.6f ballVelDelta=%.6f futureDeltaS=%.6f frictionDelta=%.6f decelDelta=%.6f revisionPlan=%d revisionArm=%d"),
+                Plan.PlanId,Plan.Order,Plan.bActiveModel?1:0,Plan.Frame==GFrameCounter?1:0,HumanTurnStartTime34-Plan.Time,
+                FVector::Dist2D(H.Origin,Plan.Input.Actor.GetLocation()),H.Initial-Plan.Input.Velocity.Size2D(),
+                FVector::DotProduct(H.Incoming,Plan.Input.Velocity.GetSafeNormal2D()),
+                FMath::Abs(FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw,Plan.Input.Actor.Rotator().Yaw)),
+                H.Hit-Plan.TurnCandidate.Hit,FVector::Dist(ControlledBall->GetActorLocation(),Plan.BallStart),
+                FVector::Dist(ControlledBall->GetBallPhysicsVelocity(),Plan.BallVelocity),H.Model.FutureFrame-Plan.Model.FutureFrame,
+                H.Model.Friction-Plan.Model.Friction,H.Model.Deceleration-Plan.Model.Deceleration,Plan.Revision,ControlledBall->GetTrajectoryRevision()));
+    }
     SOCCER_TRACE_EVENT83(this,H.Turn,H.Instance,TEXT("HUMAN_UC6_ARM"),
         FString::Printf(TEXT("strong=%d mode=%d plannerCommit=%d chain=%u origin=%s incoming=%s speed=%.6f hitS=%.6f brakeS=%.6f refS=%.6f rate=%.6f armPoseS=%.6f frameS=%.6f futureS=%.6f firstS=%.6f history=%d friction=%.6f decel=%.6f substepS=%.6f continuousCm=%.6f nominalCm=%.6f markerFrameS=%.6f markerFrameCm=%.6f"),
             H.bStrong?1:0,static_cast<int32>(ActiveHumanTurnKickMode343104),
@@ -8212,15 +8533,44 @@ void AThirdPersonCppCharacter::ObserveHumanPositionUC6()
     const FVector Actual=GetActorLocation();
     const UCharacterMovementComponent* MoveUC6=GetCharacterMovement();
     const bool bGround=MoveUC6 && MoveUC6->IsMovingOnGround();
-    if (H.LastFrame+1!=GFrameCounter || !SupportedFrame(Dt) || !bGround ||
-        FMath::Abs((Elapsed-H.LastElapsed)-Dt)>.002f || Actual.ContainsNaN())
+    const bool bGap=H.LastFrame+1!=GFrameCounter;
+    const bool bBadDelta=!SupportedFrame(Dt);
+    const bool bClock=FMath::Abs((Elapsed-H.LastElapsed)-Dt)>.002f;
+    if (bGap || bBadDelta || !bGround || bClock || Actual.ContainsNaN())
+    {
+        if (H.bReplayValid && CVarHumanAuditUC61.GetValueOnGameThread()!=0)
+            SOCCER_TRACE_EVENT83(this,H.Turn,H.Instance,TEXT("HUMAN_UC61_REPLAY_INVALID"),
+                FString::Printf(TEXT("gap=%d badDelta=%d ground=%d clock=%d nan=%d dtS=%.6f elapsedS=%.6f lastElapsedS=%.6f"),
+                    bGap?1:0,bBadDelta?1:0,bGround?1:0,bClock?1:0,Actual.ContainsNaN()?1:0,Dt,Elapsed,H.LastElapsed));
         H.bReplayValid=false;
+    }
     if (H.bReplayValid)
     {
         const float Cmd=H.LastCommand;
         H.Replay+=BrakedSpeed(Cmd,Dt,H.Model)*Dt;
         const float Along=FVector::DotProduct(Actual-H.Origin,H.Incoming);
         const auto Step=H.Progress.Observe(H.Replay,Along);
+        if (CVarHumanAuditUC61.GetValueOnGameThread()!=0 && H.Progress.Samples<=64)
+        {
+            UAnimInstance* AnimUC61=HumanTurnAnim34.Get();
+            UAnimMontage* MontageUC61=HumanTurnMontage34.Get();
+            const FAnimMontageInstance* InstanceUC61=AnimUC61 && MontageUC61?AnimUC61->GetActiveInstanceForMontage(MontageUC61):nullptr;
+            const FVector ActualDelta=Actual-H.Origin;
+            const FVector BallLocation=IsValid(ControlledBall)?ControlledBall->GetActorLocation():FVector::ZeroVector;
+            const FVector BallVelocity=IsValid(ControlledBall)?ControlledBall->GetBallPhysicsVelocity():FVector::ZeroVector;
+            const float Uniform=HumanDistanceUC6(H.Initial,Elapsed,H.Brake,H.bStrong,H.Reference,H.Model,false);
+            SOCCER_TRACE_EVENT83(this,H.Turn,H.Instance,TEXT("HUMAN_UC61_STEP"),
+                FString::Printf(TEXT("sample=%d dtS=%.6f elapsedS=%.6f cmdPrev=%.6f actualStep=%.6f expectedStep=%.6f along=%.6f lateral=%.6f uniformCm=%.6f replayCm=%.6f deficit=%.6f limited=%d poseS=%.6f weight=%.6f yaw=%.6f reach=%.6f revision=%d actor=%s velocity=%s accel=%s ball=%s ballVelocity=%s"),
+                    H.Progress.Samples,Dt,Elapsed,Cmd,Step.Actual,Step.Expected,Along,
+                    FVector::DotProduct(ActualDelta,FVector::CrossProduct(FVector::UpVector,H.Incoming)),Uniform,H.Replay,
+                    Step.CumulativeDeficit,Step.bLimited?1:0,
+                    AnimUC61 && MontageUC61?AnimUC61->Montage_GetPosition(MontageUC61):-1.f,
+                    InstanceUC61?InstanceUC61->GetWeight():-1.f,GetActorRotation().Yaw,
+                    IsValid(ControlledBall)?FVector::Dist2D(Actual,BallLocation):-1.f,
+                    IsValid(ControlledBall)?ControlledBall->GetTrajectoryRevision():-1,
+                    *Actual.ToString(),*GetVelocity().ToString(),*MoveUC6->GetCurrentAcceleration().ToString(),
+                    *BallLocation.ToString(),*BallVelocity.ToString()));
+        }
         if (H.LastFrame==H.ArmFrame)
         {
             H.FirstObserved=Dt;
@@ -8369,6 +8719,9 @@ void AThirdPersonCppCharacter::ResetHumanTurnContact34()
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     FinishHumanPositionUC6(TEXT("RESET"),false);
+    // A commit snapshot for the NEXT turn survives ArmHumanTurnContact34's reset.
+    if (HumanCommitUC61.bValid && HumanCommitUC61.Turn==HumanTurnId34)
+        TraceHumanCommitCancelUC61(TEXT("RESET"));
 #endif
     UC432EarlyRecoveryTurn=0;
     SoccerTurnMovement34310534::RestoreRotation(*this,bUC4RotationOwned,
@@ -8449,6 +8802,7 @@ void AThirdPersonCppCharacter::CancelHumanTurnContact34(const TCHAR* Reason)
     if (bHandled) return;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     FinishHumanPositionUC6(Reason,false);
+    TraceHumanCommitCancelUC61(Reason);
 #endif
     bHandled = true;
     bMissed = true;
@@ -8521,6 +8875,7 @@ bool AThirdPersonCppCharacter::GuardHumanTurnImpact34(bool bStrong)
     GetWorldTimerManager().ClearTimer(bStrong ? StrongRunDribbleTurnImpactTimerHandle : NormalRunDribbleTurnImpactTimerHandle);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     FinishHumanPositionUC6(TEXT("NATIVE_NOTIFY"),true);
+    TraceHumanContactUC61();
 #endif
     // Close before any contact validation/impulse: no kick is part of this prediction window.
     ControlledBall->EndTurnBallTrace34221(this, HumanTurnId34, TEXT("IMPACT"));
