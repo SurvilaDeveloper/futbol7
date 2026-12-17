@@ -2451,7 +2451,8 @@ void ASoccerCharacterBase::UpdateTackleContactTracking(
                 Ball->ApplyTackleContactAtLocation(
                     EarliestBallContactLocation,
                     OutgoingBallVelocity,
-                    TackleBallAngularVelocityRetention
+                    TackleBallAngularVelocityRetention,
+                    this
                 );
 
                 FVector DebugDirection = OutgoingBallVelocity;
@@ -10031,7 +10032,8 @@ bool ASoccerCharacterBase::TryResolveAerialContact(
         Ball->ApplyAerialContactAtLocation(
             Candidate.ContactLocation,
             OutgoingVelocity,
-            AerialContactAngularVelocityRetention
+            AerialContactAngularVelocityRetention,
+            this
         );
     }
 

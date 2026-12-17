@@ -8,9 +8,11 @@
 #include "SoccerInterceptionTypes.h"
 #include "SoccerKickDiag1.h"
 #include "SoccerRollingPrediction343105382.h"
+#include "SoccerBallAuditUC64.h"
 #include "SoccerBall.generated.h"
 
 class UStaticMeshComponent;
+class UPrimitiveComponent;
 class ASoccerCharacterBase;
 class ASoccerMatchManager;
 class USoundBase;
@@ -96,6 +98,12 @@ public:
         float StartTime, float ExpectedHit, const TArray<FSoccerBallTrajectorySample>& Baseline);
     void EndTurnBallTrace34221(const AActor* Owner, uint32 Id, const TCHAR* Reason);
 
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    bool CanAuditBallUC64() const;
+    void RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicker,const TCHAR* IntentUC64,
+        const TCHAR* RouteUC64,const TCHAR* MethodUC64,float RequestedUC64,const FVector& Before,
+        const FVector& Origin,int32 RevisionBefore,uint32 SerialBefore);
+#endif
     FHumanKickSnapshot34222 CaptureHumanKick34222() const;
     void RecordHumanKick34222(const FHumanKickSnapshot34222& Snapshot,
         float RequestedSpeed, bool bLaunchCalled, const TCHAR* Method);
@@ -251,7 +259,8 @@ public:
      */
     void ApplyAerialContactVelocity(
         const FVector& NewVelocity,
-        float AngularVelocityRetention = 0.35f
+        float AngularVelocityRetention = 0.35f,
+        const ASoccerCharacterBase* ContactPlayerUC64 = nullptr
     );
 
     /*
@@ -263,7 +272,8 @@ public:
     void ApplyAerialContactAtLocation(
         const FVector& ContactBallLocation,
         const FVector& NewVelocity,
-        float AngularVelocityRetention = 0.35f
+        float AngularVelocityRetention = 0.35f,
+        const ASoccerCharacterBase* ContactPlayerUC64 = nullptr
     );
 
     /*
@@ -275,7 +285,8 @@ public:
     void ApplyTackleContactAtLocation(
         const FVector& ContactBallLocation,
         const FVector& NewVelocity,
-        float AngularVelocityRetention = 0.55f
+        float AngularVelocityRetention = 0.55f,
+        const ASoccerCharacterBase* ContactPlayerUC64 = nullptr
     );
 
     void StopBallKeepingPhysics();
@@ -322,6 +333,48 @@ protected:
 
 private:
     friend struct FSoccerBallPostPhysicsTick24;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    struct FBallObservationUC64
+    {
+        bool bValid=false;
+        uint64 Frame=0;
+        float Time=0.f;
+        int32 Revision=0;
+        FVector Position=FVector::ZeroVector, Velocity=FVector::ZeroVector;
+        FString Basis=TEXT("NONE");
+    };
+    struct FBallWindowUC64
+    {
+        SoccerBallAuditUC64::FWindow Timeline;
+        TWeakObjectPtr<ASoccerCharacterBase> Kicker;
+        FString KickerPath=TEXT("None"), Intent=TEXT("UNKNOWN"), Route=TEXT("UNKNOWN"), Method=TEXT("None");
+        FVector Origin=FVector::ZeroVector, LaunchVelocity=FVector::ZeroVector;
+        uint64 Frame=0;
+        uint32 Serial=0;
+        int32 Revision=0;
+        FString LastImpact=TEXT("None"), LastImpactKind=TEXT("NONE");
+        bool bKickerKnown=false;
+    };
+    FBallObservationUC64 ObservationUC64;
+    FBallWindowUC64 WindowUC64;
+    SoccerBallAuditUC64::FHitBudget HitBudgetUC64;
+    uint32 LaunchSequenceUC64=0;
+    TWeakObjectPtr<ASoccerCharacterBase> TransportUC64;
+    ASoccerCharacterBase* GetBallAuditTransportUC64(const AActor* Preferred=nullptr);
+    FString BallAuditContextUC64(const ASoccerCharacterBase* Transport,const FVector& PositionUC64) const;
+    void ObserveBallUC64(const TCHAR* Basis);
+    void SampleBallUC64(const TCHAR* Basis);
+    void EndBallAuditUC64(const TCHAR* Reason,const FVector& PositionUC64,const FVector& VelocityUC64,int32 RevisionUC64);
+    void InterruptBallAuditUC64(const TCHAR* Reason);
+    void TraceBallImpactUC64(const TCHAR* Source,const AActor* OtherActorUC64,const UPrimitiveComponent* OtherCompUC64,
+        bool bGround,bool bMeaningful,bool bExactIncoming,const FVector& Incoming,const FVector& Outgoing,
+        const FVector& Contact,const FVector& Normal,const FVector& Impulse,bool bImpulseProvided,
+        int32 RevisionBefore,bool bBeforeValid,const FBallObservationUC64& Previous,
+        float Fraction,bool bPenetrating,const FVector& SweepStart,const FVector& SweepEnd,
+        float SweepRadius,bool bRelativeSweep,const FVector& CapsuleDelta,const FVector& EngineResolved);
+    void TraceBallActionUC64(const TCHAR* Action,const ASoccerCharacterBase* ContactPlayerUC64,
+        const FVector& Before,const FVector& PreviousPosition,int32 RevisionBefore);
+#endif
 
     // Set before playing a match; the tick is registered once at BeginPlay.
     UPROPERTY(EditAnywhere, Category = "Ball|Character Body Contact|KickDiag2.4")

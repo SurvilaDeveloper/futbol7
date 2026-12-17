@@ -57,6 +57,9 @@ public:
         FVector HitNormalUC63,FVector NormalImpulseUC63,const FHitResult& HitUC63) override;
     virtual void MoveBlockedBy(const FHitResult& ImpactUC63) override;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    FString DescribeBallAuditUC64(const ASoccerBall* ObservedBallUC64) const;
+#endif
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
     // Observer of the match manager's existing body contest decision.
     void TraceHumanBodyContestUC63(const ASoccerCharacterBase* OtherPlayer,bool bHumanDisplaced,bool bPushResolved,
         float OwnDrive,float OtherDrive,float NetTowardOther,bool bRearPressure,bool bRearSurprise,

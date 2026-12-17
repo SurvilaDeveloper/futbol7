@@ -8690,6 +8690,18 @@ namespace
     }
 }
 
+FString AThirdPersonCppCharacter::DescribeBallAuditUC64(const ASoccerBall* ObservedBallUC64) const
+{
+    // Only a snapshot: the existing claim, order and recovery state are untouched.
+    const bool bTurnUC64=bHumanTurnPhysicsActive341 && HumanTurnId34!=0;
+    return FString::Printf(TEXT("humanOrder=%u humanState=%d claim=%d controlledBall=%d follow=%d followTarget=%s pendingMode=%d pendingTarget=%s turnActive=%d turnId=%u turnInstance=%d turnContact=%d turnTarget=%s retryQueued=%d retryUntil=%.6f reception=%d logicalControl=%d"),
+        ChainedAutoPassSequence3439,static_cast<int32>(SoccerControlState),HasActiveHumanBallClaim()?1:0,ControlledBall==ObservedBallUC64?1:0,
+        bIsAutoPassFollowActive?1:0,*AutoPassTargetLocation.ToString(),static_cast<int32>(PendingKickMode),*PendingKickTarget.ToString(),
+        bTurnUC64?1:0,bTurnUC64?HumanTurnId34:0u,bTurnUC64?HumanTurnInstance34:INDEX_NONE,
+        bTurnUC64 && bHumanTurnContactSucceeded341?1:0,*ActiveHumanTurnKickTarget343104.ToString(),
+        bAutoPassRetryQueued34392?1:0,AutoPassRetryUntil34392,bIsControlledReceptionCarrying?1:0,HasHumanLogicalBallControl()?1:0);
+}
+
 bool AThirdPersonCppCharacter::CanAuditHumanCollisionUC63() const
 {
     return SoccerTraceBridge83::Active() && CVarHumanCollisionAuditUC63.GetValueOnGameThread()!=0 &&

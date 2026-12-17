@@ -13554,7 +13554,8 @@ void ASoccerAIController::ApplyGoalkeeperPhysicalRebound(
 	SoccerBall->SetPossessed(false);
 	SoccerBall->ApplyAerialContactVelocity(
 		ReboundVelocity,
-		FMath::Clamp(AngularVelocityRetention, 0.0f, 1.0f)
+		FMath::Clamp(AngularVelocityRetention, 0.0f, 1.0f),
+        Cast<ASoccerAICharacter>(GetPawn())
 	);
 	(FSoccerKickDiagScope1(Cast<ASoccerAICharacter>(GetPawn()), ESoccerKickIntentDiag1::Deflect),
         SoccerBall->Kick(
