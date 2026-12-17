@@ -3686,6 +3686,62 @@ bool ASoccerBall::CalculateTargetKickLaunch(
     return true;
 }
 
+SoccerPassExitUC66::FExit ASoccerBall::PreviewPassExitUC66(const ASoccerAICharacter* Bot,
+    const FVector& Target,float Speed,float MinTime,float MaxTime,
+    SoccerPassExitUC66::FPlan* PlanUC661,float RemainingUC661) const
+{
+    if (PlanUC661) *PlanUC661=SoccerPassExitUC66::FPlan();
+    if (!IsValid(Bot)||!BallMesh||!GetWorld()||!bEnablePassiveCharacterBodyContact||
+        !Bot->GetActorEnableCollision()||Bot->IsAIKickMontageActive()||Bot->IsTackleActive()||
+        Bot->IsAerialActionQueuedOrPlaying()||Bot->IsGoalkeeperActionActive()||
+        Bot->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper||Target.ContainsNaN()||
+        !FMath::IsFinite(Speed)||Speed<=0.f||MinTime<0.f||MaxTime<MinTime) return {};
+    const UCapsuleComponent* Cap=Bot->GetCapsuleComponent();
+    if (!IsValid(Cap)||Cap->GetCollisionEnabled()==ECollisionEnabled::NoCollision) return {};
+    FVector Launch,A,B;
+    float Time=0.f,Base=0.f;
+    bool bShort=false;
+    if (!CalculateTargetKickLaunch(Target,Speed,MinTime,MaxTime,false,Launch,Time,Base,bShort)) return {};
+    GetCapsuleAxisSegment(Cap,A,B);
+    const auto Convert=[](const FVector& P){return SoccerSelfContactAuditUC65::V(P.X,P.Y,P.Z);};
+    SoccerSelfContactAuditUC65::FInput I;
+    I.Ball=Convert(GetActorLocation()); I.Velocity=Convert(Launch);
+    I.AxisA=Convert(A); I.AxisB=Convert(B); I.PlayerVelocity=Convert(Bot->GetVelocity());
+    const float R=GetBallRadiusCm();
+    I.Radius=Cap->GetScaledCapsuleRadius()+FMath::Max(1.f,R*FMath::Clamp(PassiveCharacterBodyBallRadiusScale,.5f,1.25f));
+    I.GroundZ=CachedPredictionGroundZ+R;
+    I.bGroundKnown=bHasCachedPredictionGround&&FMath::IsFinite(I.GroundZ)&&I.GroundZ<=I.Ball.Z+3.f;
+    if (!I.bGroundKnown) I.GroundZ=0.f;
+    I.Gravity=GetWorld()->GetGravityZ();
+    I.GroundDrag=GroundLinearDamping; I.AirDrag=AirLinearDamping;
+    I.GroundDistance=FMath::Max(0.f,GroundCheckDistance-R);
+    I.GroundVerticalSpeed=GroundTrajectoryMaxVerticalSpeed; I.GroundBounce=PredictionGroundBounceVelocityRetention;
+    I.MinSpeed=PassiveCharacterBodyMinimumBallSpeed; I.MinApproach=PassiveCharacterBodyMinimumApproachSpeed;
+    const auto ResultUC661=SoccerPassExitUC66::Evaluate(I);
+    const UCharacterMovementComponent* MotionUC661=Bot->GetCharacterMovement();
+    if (PlanUC661&&MotionUC661&&ResultUC661.bValid&&
+        (!ResultUC661.bClear||!Bot->IsReadyForOpenPlayPass52(this)))
+    {
+        I.Velocity=Convert(GetBallPhysicsVelocity());
+        const auto LaunchAtUC661=[&](const SoccerSelfContactAuditUC65::V& PointUC661,
+            SoccerSelfContactAuditUC65::V& OutUC661)
+        {
+            const FVector StartUC661(PointUC661.X,PointUC661.Y,PointUC661.Z);
+            FVector KickUC661;
+            float TravelUC661=0.f,BaseUC661=0.f;
+            bool bLowUC661=false;
+            if (!CalculateTargetKickLaunch(Target,Speed,MinTime,MaxTime,false,KickUC661,
+                TravelUC661,BaseUC661,bLowUC661,&StartUC661)) return false;
+            OutUC661=Convert(KickUC661);
+            return true;
+        };
+        *PlanUC661=SoccerPassExitUC66::Plan(I,Convert(Bot->GetActorLocation()),Convert(Target),
+            MotionUC661->GetMaxAcceleration(),MotionUC661->GetMaxSpeed(),MotionUC661->GroundFriction,
+            Bot->GetAIKickPhysicalContactRadius52()-4.f,RemainingUC661,ResultUC661.Shift,LaunchAtUC661);
+    }
+    return ResultUC661;
+}
+
 bool ASoccerBall::EstimateTargetKickTravelTime(
     const FVector& TargetLocation, float HorizontalSpeed, float MinTravelTime,
     float MaxTravelTime, bool bAirTarget, float& OutTravelTime) const

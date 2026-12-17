@@ -10,6 +10,7 @@
 #include "SoccerRollingPrediction343105382.h"
 #include "SoccerBallAuditUC64.h"
 #include "SoccerSelfContactAuditUC65.h"
+#include "SoccerPassExitUC66.h"
 #include "SoccerBall.generated.h"
 
 class UStaticMeshComponent;
@@ -182,6 +183,9 @@ public:
 
     // Read-only prediction of the same nominal launch used by KickToTarget / KickToAirTarget.
     // Does not release possession, touch physics, play audio or change the live trajectory cache.
+    SoccerPassExitUC66::FExit PreviewPassExitUC66(const ASoccerAICharacter* Bot,
+        const FVector& Target,float Speed,float MinTime,float MaxTime,
+        SoccerPassExitUC66::FPlan* PlanUC661=nullptr,float RemainingUC661=.28f) const;
     bool EstimateTargetKickTravelTime(const FVector& TargetLocation, float HorizontalSpeed,
         float MinTravelTime, float MaxTravelTime, bool bAirTarget, float& OutTravelTime) const;
     bool BuildPredictedTargetKickTrajectory(const FVector& TargetLocation, float HorizontalSpeed,

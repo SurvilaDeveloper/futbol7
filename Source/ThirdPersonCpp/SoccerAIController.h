@@ -325,6 +325,28 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
+    struct FPassPrepUC66
+    {
+        TWeakObjectPtr<ASoccerAICharacter> Bot;
+        TWeakObjectPtr<ASoccerBall> Ball;
+        TWeakObjectPtr<ASoccerCharacterBase> Receiver;
+        FVector Target=FVector::ZeroVector,Waypoint=FVector::ZeroVector,StartBall=FVector::ZeroVector;
+        FVector ReceiverStart=FVector::ZeroVector;
+        float Speed=0.f,MinTime=0.f,MaxTime=0.f,Start=0.f;
+        uint32 Sequence=0,Serial=0;
+        bool bActive=false,bPoke=false;
+        const TCHAR* RouteUC661=TEXT("UNKNOWN");
+        FVector ForecastUC661=FVector::ZeroVector;
+        float HorizonUC661=0.f;
+    };
+    FPassPrepUC66 PassPrepUC66;
+    bool BeginPassPrepUC66(ASoccerAICharacter* Bot,ASoccerCharacterBase* Receiver,
+        const FVector& Target,float Speed,float MinTime,float MaxTime,const TCHAR* RouteUC661,bool bPoke=false);
+    bool UpdatePassPrepUC66(ASoccerAICharacter* Bot);
+    void TracePassDispatchUC661(ASoccerAICharacter* Bot,ASoccerCharacterBase* Receiver,
+        const FVector& Target,const TCHAR* RouteUC661,bool bRetryUC661=false) const;
+    void TracePassPrepUC66(const TCHAR* Phase) const;
+
     friend class FSoccerFreeKickRestart;
 
     // Restart331: session-local watchdog, owned by this controller (no globals).

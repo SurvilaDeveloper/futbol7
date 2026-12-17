@@ -30,7 +30,7 @@ namespace SoccerTraceExport82
 {
 namespace Detail82
 {
-    constexpr int32 MaxRows = 60000;
+    constexpr int32 MaxRows = 120000;
     constexpr int32 MaxSeconds = 360;
     IConsoleObject* StartCommand = nullptr;
     IConsoleObject* StopCommand = nullptr;
@@ -396,7 +396,7 @@ namespace Detail82
         if(!bRecording||!IsInGameThread()||Args.Num()!=5)return;
         ACharacter* Player=FindObject<ACharacter>(nullptr,*Args[0]);
         if(!IsValid(Player)||Player->GetWorld()!=TraceWorld.Get()||!Selected(Player))return;
-        if(EventRows>=20000){++EventDropped;return;}
+        if(EventRows>=40000){++EventDropped;return;}
         USkeletalMeshComponent* Mesh=Player->GetMesh();UAnimInstance* Anim=IsValid(Mesh)?Mesh->GetAnimInstance():nullptr;
         TArray<FString> F;
         F.Add(Int(++EventRows));F.Add(Int(GFrameCounter));F.Add(Num(FPlatformTime::Seconds()-Started));F.Add(Num(Player->GetWorld()->GetTimeSeconds()));

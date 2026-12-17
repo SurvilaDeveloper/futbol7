@@ -1,6 +1,8 @@
 //SoccerAIController.cpp
 
 #include "SoccerAIController.h"
+#include "SoccerTraceBridge83.h"
+#include "HAL/ConsoleManager.h"
 #include "Rondo/SoccerRondoGameMode.h"
 
 #include "SoccerAICharacter.h"
@@ -35,6 +37,8 @@
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarPassExitUC66(TEXT("Soccer.UC66.Enabled"),1,
+        TEXT("1: bounded bot direct pass preparation for imminent self-contact. 0: UC6.5 gameplay."));
 	template <typename TWorldContext>
 	void SetGoalkeeperPersistentLineIfEnabled(
 		bool bEnabled,
@@ -234,6 +238,35 @@ void ASoccerAIController::Tick(float DeltaTime)
 
 	ASoccerAICharacter* SoccerCharacter =
 		Cast<ASoccerAICharacter>(GetPawn());
+
+    if (PassPrepUC66.bActive)
+    {
+        const auto& Q=PassPrepUC66;
+        const bool bInterrupted=!IsValid(SoccerCharacter)||Q.Bot.Get()!=SoccerCharacter||
+            !Q.Ball.IsValid()||!Q.Receiver.IsValid()||!IsValid(MatchManager)||!GetWorld()||
+            CVarPassExitUC66.GetValueOnGameThread()==0||bAerialDebugIsolationEnabled||
+            MatchManager->GetMatchPlayState()!=ESoccerMatchPlayState::Playing||
+            !MatchManager->IsMatchPeriodGameplayActive()||MatchManager->IsHalfTimeFieldTransitionActive()||
+            MatchManager->IsCharacterInVisualSubstitution(SoccerCharacter)||
+            SoccerCharacter->IsTackleActive()||SoccerCharacter->IsTackleFallReactionActive()||
+            SoccerCharacter->IsTackleEvasionActive()||SoccerCharacter->IsAerialActionQueuedOrPlaying()||
+            SoccerCharacter->IsAIKickMontageActive()||Q.Serial!=Q.Ball->GetTargetKickLaunchSerial()||
+            (!Q.bPoke&&!SoccerCharacter->IsAIPossessingBall())||
+            (IsValid(MatchManager->GetPossessingCharacter())&&MatchManager->GetPossessingCharacter()!=SoccerCharacter)||
+            (Q.bPoke&&IsValid(MatchManager->GetLastTouchCharacter())&&MatchManager->GetLastTouchCharacter()!=SoccerCharacter);
+        if (bInterrupted||GetWorld()->GetTimeSeconds()-Q.Start>(Q.bPoke?1.20f:.28f))
+        {
+            const TCHAR* EndUC661=!bInterrupted?TEXT("TIMEOUT"):
+                !Q.Ball.IsValid()||!Q.Receiver.IsValid()?TEXT("INVALID_REFERENCE"):
+                Q.Serial!=Q.Ball->GetTargetKickLaunchSerial()?TEXT("NEW_LAUNCH"):
+                IsValid(SoccerCharacter)&&SoccerCharacter->IsAIKickMontageActive()?TEXT("MONTAGE_OVERRIDE"):
+                IsValid(SoccerCharacter)&&!Q.bPoke&&!SoccerCharacter->IsAIPossessingBall()?TEXT("LOST_CONTROL"):
+                IsValid(MatchManager)&&IsValid(MatchManager->GetPossessingCharacter())&&
+                    MatchManager->GetPossessingCharacter()!=SoccerCharacter?TEXT("OTHER_OWNER"):TEXT("PRIORITY");
+            TracePassPrepUC66(EndUC661);
+            PassPrepUC66.bActive=false;
+        }
+    }
 
 	if (SoccerCharacter == nullptr)
 	{
@@ -1218,6 +1251,16 @@ void ASoccerAIController::Tick(float DeltaTime)
             }
             if (DriveTurnPreparation31(SoccerCharacter, true)) return;
         }
+        if (PassPrepUC66.bActive)
+        {
+            if (MatchManager->TryExecuteActiveHumanPassRequest(SoccerCharacter))
+            {
+                TracePassPrepUC66(TEXT("HUMAN_REQUEST"));
+                PassPrepUC66.bActive=false;
+                return;
+            }
+            if (UpdatePassPrepUC66(SoccerCharacter)) return;
+        }
         if (UpdateAutoPassPreparation22(SoccerCharacter)) return;
 
 		ClearPredictiveBallChaseMovement(SoccerCharacter);
@@ -1789,6 +1832,214 @@ bool ASoccerAIController::TryRegisterAIKickTouchForRules(
 	);
 
 	return true;
+}
+
+void ASoccerAIController::TracePassDispatchUC661(ASoccerAICharacter* Bot,ASoccerCharacterBase* Receiver,
+    const FVector& Target,const TCHAR* RouteUC661,bool bRetryUC661) const
+{
+#if WITH_EDITOR
+    if (!IsValid(Bot)||!GetWorld()||!IsValid(MatchManager)) return;
+    const ASoccerBall* LiveUC661=MatchManager->GetSoccerBall();
+    const auto& PreviousUC661=PassPrepUC66;
+    const float AgeUC661=GetWorld()->GetTimeSeconds()-PreviousUC661.Start;
+    const bool bRecentUC661=PreviousUC661.Bot.Get()==Bot&&PreviousUC661.Ball.Get()==LiveUC661&&
+        AgeUC661>=0.f&&AgeUC661<=1.20f;
+    SOCCER_TRACE_EVENT83(Bot,0,INDEX_NONE,TEXT("AI_UC661_DISPATCH"),
+        FString::Printf(TEXT("route=%s retry=%d bot=%s receiver=%s target=%s serialBefore=%u sequence=%u recentPrep=%d prepAgeS=%.6f prepSerial=%u poke=%d sameReceiver=%d lastTouch=%s owner=%s"),
+            RouteUC661,bRetryUC661?1:0,*Bot->GetName(),*GetNameSafe(Receiver),*Target.ToString(),
+            IsValid(LiveUC661)?LiveUC661->GetTargetKickLaunchSerial():0u,Bot->GetAIPossessionSequence(),
+            bRecentUC661?1:0,bRecentUC661?AgeUC661:-1.f,bRecentUC661?PreviousUC661.Serial:0u,
+            bRecentUC661&&PreviousUC661.bPoke?1:0,bRecentUC661&&PreviousUC661.Receiver.Get()==Receiver?1:0,
+            *GetNameSafe(MatchManager->GetLastTouchCharacter()),*GetNameSafe(MatchManager->GetPossessingCharacter())));
+#else
+    (void)Bot;(void)Receiver;(void)Target;(void)RouteUC661;(void)bRetryUC661;
+#endif
+}
+
+void ASoccerAIController::TracePassPrepUC66(const TCHAR* Phase) const
+{
+#if WITH_EDITOR
+    const auto& P=PassPrepUC66;
+    if (!P.Bot.IsValid()||!GetWorld()) return;
+    SOCCER_TRACE_EVENT83(P.Bot.Get(),0,INDEX_NONE,TEXT("AI_UC66_PASS"),
+        FString::Printf(TEXT("phase=%s route=%s horizonS=%.5f predictedBall=%s bot=%s receiver=%s poke=%d sequence=%u serial=%u serialNow=%u elapsedS=%.6f target=%s waypoint=%s startBall=%s player=%s ball=%s speed=%.3f"),
+            Phase,P.RouteUC661,P.HorizonUC661,*P.ForecastUC661.ToString(),*GetNameSafe(P.Bot.Get()),*GetNameSafe(P.Receiver.Get()),P.bPoke?1:0,P.Sequence,P.Serial,
+            P.Ball.IsValid()?P.Ball->GetTargetKickLaunchSerial():0u,GetWorld()->GetTimeSeconds()-P.Start,
+            *P.Target.ToString(),*P.Waypoint.ToString(),*P.StartBall.ToString(),*P.Bot->GetActorLocation().ToString(),
+            *(P.Ball.IsValid()?P.Ball->GetActorLocation():FVector::ZeroVector).ToString(),P.Speed));
+#else
+    (void)Phase;
+#endif
+}
+
+bool ASoccerAIController::BeginPassPrepUC66(ASoccerAICharacter* Bot,ASoccerCharacterBase* Receiver,
+    const FVector& Target,float Speed,float MinTime,float MaxTime,const TCHAR* RouteUC661,bool bPoke)
+{
+    SoccerPassExitUC66::FExit Exit;
+    SoccerPassExitUC66::FPlan PlanUC661;
+    const auto DecisionUC661=[&](const TCHAR* WhyUC661,bool bSelected=false)
+    {
+#if WITH_EDITOR
+        if (IsValid(Bot))
+        {
+            const ASoccerBall* LiveUC661=IsValid(MatchManager)?MatchManager->GetSoccerBall():nullptr;
+            SOCCER_TRACE_EVENT83(Bot,0,INDEX_NONE,TEXT("AI_UC661_DECISION"),
+                FString::Printf(TEXT("route=%s reason=%s selected=%d bot=%s receiver=%s serialBefore=%u sequence=%u target=%s speed=%.3f valid=%d risk=%d movingOnly=%d fixedGap=%.5f movingGap=%.5f hitS=%.6f shift=%.2f horizonS=%.5f predictedPlayer=%s predictedBall=%s predictedGap=%.4f"),
+                    RouteUC661,WhyUC661,bSelected?1:0,*Bot->GetName(),*GetNameSafe(Receiver),
+                    IsValid(LiveUC661)?LiveUC661->GetTargetKickLaunchSerial():0u,Bot->GetAIPossessionSequence(),
+                    *Target.ToString(),Speed,Exit.bValid?1:0,Exit.bRisk?1:0,Exit.bMovingOnly?1:0,Exit.FixedGap,
+                    Exit.MovingGap,Exit.HitTime,Exit.Shift,PlanUC661.Time,
+                    *FVector(PlanUC661.Player.X,PlanUC661.Player.Y,PlanUC661.Player.Z).ToString(),
+                    *FVector(PlanUC661.Ball.X,PlanUC661.Ball.Y,PlanUC661.Ball.Z).ToString(),PlanUC661.Gap));
+        }
+#else
+        (void)WhyUC661;
+#endif
+        return bSelected;
+    };
+    if (CVarPassExitUC66.GetValueOnGameThread()==0||!IsValid(Bot)||!IsValid(Receiver)||
+        Receiver==Bot||Receiver->GetTeam()!=Bot->GetTeam()||!GetWorld()||!IsValid(MatchManager)||
+        MatchManager->GetMatchPlayState()!=ESoccerMatchPlayState::Playing||
+        !MatchManager->IsMatchPeriodGameplayActive()||MatchManager->IsHalfTimeFieldTransitionActive()||
+        MatchManager->IsBallProtectedFromCharacter(Bot)||Bot->IsTurnPreparation31Active()||
+        Bot->OwnsAIProgressiveTurnMovement34310531()||Bot->IsAIKickMontageActive()||
+        Bot->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper||Target.IsNearlyZero()) return DecisionUC661(TEXT("STATE_OR_DISABLED"));
+    ASoccerBall* Ball=MatchManager->GetSoccerBall();
+    if (!IsValid(Ball)) return DecisionUC661(TEXT("NO_BALL"));
+    if (!bPoke)
+    {
+        if (!Bot->IsReadyForOpenPlayPass52(Ball)) return DecisionUC661(TEXT("CONTACT"));
+        if (PassPrepUC66.bActive||
+            (PassPrepUC66.Bot.Get()==Bot&&PassPrepUC66.Sequence==Bot->GetAIPossessionSequence())) return DecisionUC661(TEXT("ALREADY_TRIED"));
+        float Delay=0.f,Nominal=Speed;
+        Bot->EstimateOpenPlayKickPreparation(Target,Speed,Delay,Nominal);
+        if (Delay>0.f) return DecisionUC661(TEXT("MONTAGE"));
+    }
+    Exit=Ball->PreviewPassExitUC66(Bot,Target,Speed,MinTime,MaxTime,bPoke?nullptr:&PlanUC661);
+    if (!Exit.bValid) return DecisionUC661(TEXT("INVALID_PREVIEW"));
+    if (!Exit.bRisk) return DecisionUC661(TEXT("BELOW_THRESHOLD"));
+    if (Exit.Shift==0.f&&(bPoke||PlanUC661.Time<=0.f)) return DecisionUC661(TEXT("NO_ALTERNATIVE"));
+    const FVector B=Ball->GetActorLocation(), P=Bot->GetActorLocation();
+    const FVector Dir=(Target-B).GetSafeNormal2D(),Side(-Dir.Y,Dir.X,0.f);
+    const bool bForecastUC661=!bPoke&&PlanUC661.Time>0.f;
+    FVector Goal=bForecastUC661?FVector(PlanUC661.Player.X,PlanUC661.Player.Y,P.Z):P+Side*Exit.Shift;
+    if (bPoke)
+    {
+        // Separate the ball to the opposite side of the proposed player shift.
+        // Keep an outward component, so the poke cannot aim through the carrier.
+        const FVector Out=(B-P).GetSafeNormal2D();
+        Goal=B+(Out-Side*FMath::Sign(Exit.Shift)).GetSafeNormal2D()*140.f;
+    }
+    const ASoccerField* Pitch=MatchManager->GetSoccerField();
+    const FVector Inside=IsValid(Pitch)?Pitch->ClampWorldLocationInsidePitch(Goal,35.f):
+        SoccerFieldDimensions::ClampLocationInsidePitch(Goal,35.f);
+    if (FVector::Dist2D(Inside,Goal)>2.f||Goal.ContainsNaN()) return DecisionUC661(TEXT("PITCH"));
+    if (bPoke)
+    {
+        if (FVector::Dist2D(B,Goal)<100.f) return DecisionUC661(TEXT("POKE_RANGE"));
+    }
+    else if (!bForecastUC661&&FVector::Dist2D(B,Goal)>Bot->GetAIKickPhysicalContactRadius52()-5.f) return DecisionUC661(TEXT("REACH"));
+    FPassPrepUC66& Q=PassPrepUC66;
+    Q=FPassPrepUC66();
+    Q.RouteUC661=RouteUC661;
+    Q.HorizonUC661=PlanUC661.Time;
+    Q.ForecastUC661=FVector(PlanUC661.Ball.X,PlanUC661.Ball.Y,PlanUC661.Ball.Z);
+    Q.ReceiverStart=Receiver->GetActorLocation();
+    Q.Bot=Bot; Q.Ball=Ball; Q.Receiver=Receiver; Q.StartBall=B; Q.Target=Target; Q.Waypoint=Goal;
+    Q.Speed=Speed; Q.MinTime=MinTime; Q.MaxTime=MaxTime; Q.Start=GetWorld()->GetTimeSeconds();
+    Q.Sequence=Bot->GetAIPossessionSequence()+(bPoke?1u:0u); Q.Serial=Ball->GetTargetKickLaunchSerial();
+    Q.bPoke=bPoke; Q.bActive=!bPoke;
+    SOCCER_TRACE_EVENT83(Bot,0,INDEX_NONE,TEXT("AI_UC66_RISK"),
+        FString::Printf(TEXT("bot=%s receiver=%s poke=%d fixedGap=%.4f movingGap=%.4f hitS=%.6f shiftCm=%.2f target=%s"),
+            *Bot->GetName(),*Receiver->GetName(),bPoke?1:0,Exit.FixedGap,Exit.MovingGap,Exit.HitTime,Exit.Shift,*Target.ToString()));
+    if (!bPoke)
+    {
+        TracePassPrepUC66(TEXT("STEP"));
+        StopMovement();
+        Bot->AddMovementInput(bForecastUC661?FVector(PlanUC661.Direction.X,PlanUC661.Direction.Y,0.f):
+            (Goal-P).GetSafeNormal2D(),1.f);
+    }
+    return DecisionUC661(bPoke?TEXT("POKE_CANDIDATE"):bForecastUC661?TEXT("PREDICTED_STEP"):TEXT("LATERAL_FALLBACK"),true);
+}
+
+bool ASoccerAIController::UpdatePassPrepUC66(ASoccerAICharacter* Bot)
+{
+    auto& Q=PassPrepUC66;
+    if (!Q.bActive) return false;
+    const auto Abort=[this](const TCHAR* Why)
+    {
+        TracePassPrepUC66(Why);
+        PassPrepUC66.bActive=false;
+        return false;
+    };
+    ASoccerBall* Ball=Q.Ball.Get();
+    ASoccerCharacterBase* Receiver=Q.Receiver.Get();
+    if (!IsValid(Bot)||Bot!=Q.Bot.Get()||!GetWorld()||!IsValid(MatchManager)||!IsValid(Ball)||
+        !IsValid(Receiver)||CVarPassExitUC66.GetValueOnGameThread()==0||
+        Ball!=MatchManager->GetSoccerBall()||Bot->GetControlledAIBall()!=Ball||
+        !Bot->IsAIPossessingBall()||Bot->GetAIPossessionSequence()!=Q.Sequence||
+        Q.Serial!=Ball->GetTargetKickLaunchSerial()||Bot->IsAIKickMontageActive()||
+        Bot->IsTurnPreparation31Active()||Bot->OwnsAIProgressiveTurnMovement34310531()||
+        MatchManager->GetMatchPlayState()!=ESoccerMatchPlayState::Playing||
+        MatchManager->IsBallProtectedFromCharacter(Bot)||(Cast<ASoccerAICharacter>(Receiver)&&MatchManager->IsCharacterInVisualSubstitution(Cast<ASoccerAICharacter>(Receiver)))||
+        (IsValid(MatchManager->GetPossessingCharacter())&&MatchManager->GetPossessingCharacter()!=Bot))
+        return Abort(TEXT("INVALIDATED"));
+    const float Age=GetWorld()->GetTimeSeconds()-Q.Start;
+    if (Age<0.f||Age>(Q.bPoke?1.20f:.28f)) return Abort(TEXT("TIMEOUT"));
+    if (FVector::Dist2D(Receiver->GetActorLocation(),Q.ReceiverStart)>200.f)
+        return Abort(TEXT("RECEIVER_MOVED"));
+    if (Receiver->GetTeam()!=Bot->GetTeam()||Receiver==Bot) return Abort(TEXT("RECEIVER_INVALID"));
+    const bool bContactUC661=Bot->IsReadyForOpenPlayPass52(Ball);
+    if (bContactUC661&&!MatchManager->CanAIExecuteOpenPlayPass(Bot,Receiver,Q.Target,Q.Speed))
+        return Abort(TEXT("RULES"));
+    const FVector CurrentUC661=Bot->GetActorLocation();
+    const FVector BallUC661=Ball->GetActorLocation();
+    const float RangeUC661=FVector::Dist2D(CurrentUC661,BallUC661);
+    if (!bContactUC661&&(Q.bPoke||RangeUC661>Bot->GetAIKickPhysicalContactRadius52()+12.f))
+        return Abort(TEXT("OUT_OF_REACH"));
+    SoccerPassExitUC66::FPlan PlanUC661;
+    const auto Exit=Ball->PreviewPassExitUC66(Bot,Q.Target,Q.Speed,Q.MinTime,Q.MaxTime,
+        Q.bPoke?nullptr:&PlanUC661,.28f-Age);
+    if (!Exit.bValid) return Abort(TEXT("INVALID_PREVIEW"));
+    // Absolute travel since launch cannot invalidate an otherwise legal live contact.
+    if (!Exit.bClear||!bContactUC661)
+    {
+        if (Q.bPoke) return Abort(TEXT("STILL_BLOCKED"));
+        if (PlanUC661.Time>0.f)
+        {
+            const FVector CandidateUC661(PlanUC661.Player.X,PlanUC661.Player.Y,CurrentUC661.Z);
+            const ASoccerField* PitchUC661=MatchManager->GetSoccerField();
+            const FVector InsideUC661=IsValid(PitchUC661)?PitchUC661->ClampWorldLocationInsidePitch(CandidateUC661,35.f):
+                SoccerFieldDimensions::ClampLocationInsidePitch(CandidateUC661,35.f);
+            if (FVector::Dist2D(CandidateUC661,InsideUC661)>2.f) return Abort(TEXT("PITCH"));
+            Q.Waypoint=CandidateUC661;
+            Q.ForecastUC661=FVector(PlanUC661.Ball.X,PlanUC661.Ball.Y,PlanUC661.Ball.Z);
+            Q.HorizonUC661=PlanUC661.Time;
+            TracePassPrepUC66(TEXT("REPLAN"));
+            Bot->AddMovementInput(FVector(PlanUC661.Direction.X,PlanUC661.Direction.Y,0.f),1.f);
+            return true;
+        }
+        if (!bContactUC661) return Abort(TEXT("CONTACT"));
+        if (FVector::Dist2D(Q.StartBall,BallUC661)>55.f) return Abort(TEXT("NO_REACHABLE_PLAN"));
+        const FVector Delta=Q.Waypoint-CurrentUC661;
+        if (Delta.Size2D()<=5.f) return Abort(TEXT("STILL_BLOCKED"));
+        Bot->AddMovementInput(Delta.GetSafeNormal2D(),1.f);
+        return true;
+    }
+    Q.bActive=false;
+    if (!TryRegisterAIKickTouchForRules(Bot))
+    { TracePassPrepUC66(TEXT("RULES_REJECT"));return true; }
+    ClearCurrentRecoveryIntent();
+    TracePassPrepUC66(TEXT("RETRY"));
+    TracePassDispatchUC661(Bot,Receiver,Q.Target,Q.RouteUC661,true);
+    (FSoccerKickDiagScope1(Bot,ESoccerKickIntentDiag1::Pass),
+        Bot->KickAIBallToTarget(Q.Target,Q.Speed,Q.MinTime,Q.MaxTime));
+    const bool bLaunched=Ball->GetTargetKickLaunchSerial()!=Q.Serial;
+    if (bLaunched||Bot->IsAIKickMontageActive())
+        MatchManager->RegisterOpenPlayPassIntent(Bot,Receiver,Q.Target);
+    if (Bot->IsAIKickMontageActive()) StopMovement();
+    TracePassPrepUC66((bLaunched||Ball->GetTargetKickLaunchSerial()!=Q.Serial)?TEXT("LAUNCHED"):Bot->IsAIKickMontageActive()?TEXT("MONTAGE"):TEXT("NO_LAUNCH"));
+    return true;
 }
 
 bool ASoccerAIController::CheckAutoPassPreparation22(ASoccerAICharacter* SoccerCharacter,
@@ -18317,11 +18568,14 @@ bool ASoccerAIController::TryPassToTeammateIfReady(
 		return true;
 	}
 
+    if (BeginPassPrepUC66(SoccerCharacter,Teammate,PassTargetLocation,AISimplePassHorizontalSpeed,
+        AISimplePassMinTravelTime,AISimplePassMaxTravelTime,TEXT("SIMPLE"))) return true;
 	if (!TryRegisterAIKickTouchForRules(SoccerCharacter))
 	{
 		return true;
 	}
 
+	TracePassDispatchUC661(SoccerCharacter,Teammate,PassTargetLocation,TEXT("SIMPLE"));
 	(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
             SoccerCharacter->KickAIBallToTarget(
 		PassTargetLocation,
@@ -20173,6 +20427,9 @@ bool ASoccerAIController::TryExecutePendingMainActionAfterPreparation(
         CheckAutoPassPreparation22(SoccerCharacter, TargetLocation, AIAutoPassHorizontalSpeed,
             AIAutoPassMinTravelTime, AIAutoPassMaxTravelTime, bPreparing22)) return bPreparing22;
 
+    if (ActionToExecute==ESoccerAIPendingMainAction::PassToTeammate&&
+        BeginPassPrepUC66(SoccerCharacter,PassReceiverToUse,TargetLocation,AISimplePassHorizontalSpeed,
+            AISimplePassMinTravelTime,AISimplePassMaxTravelTime,TEXT("PREPARED"))) return true;
 	if (!TryRegisterAIKickTouchForRules(SoccerCharacter))
 	{
 		StopMovement();
@@ -20224,6 +20481,7 @@ bool ASoccerAIController::TryExecutePendingMainActionAfterPreparation(
 		return true;
 
 	case ESoccerAIPendingMainAction::PassToTeammate:
+		TracePassDispatchUC661(SoccerCharacter,PassReceiverToUse,TargetLocation,TEXT("PREPARED"));
 		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
             SoccerCharacter->KickAIBallToTarget(
 			TargetLocation,
@@ -25680,12 +25938,16 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntent(
 			return true;
 		}
 
+        if (BeginPassPrepUC66(SoccerCharacter,CharacterToUse,TargetLocation,RecoveryPassSpeedToUse,
+            SmartAttackPassMinTravelTime,SmartAttackPassMaxTravelTime,TEXT("RECOVERY"))) return true;
+
 		if (!TryRegisterAIKickTouchForRules(SoccerCharacter))
 		{
 			StopMovement();
 			return true;
 		}
 
+		TracePassDispatchUC661(SoccerCharacter,CharacterToUse,TargetLocation,TEXT("RECOVERY"));
 		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
             SoccerCharacter->KickAIBallToTarget(
 			TargetLocation,
@@ -25932,8 +26194,29 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntentAtDefensiveContact(
 		return false;
 	}
 
-    float PreparedAutoPassSpeed22 = AIAutoPassHorizontalSpeed;
-    if (ActionToExecute == ESoccerAIPendingMainAction::AutoPass &&
+    // A contested ball cannot be held while the defender takes a step.
+    // Validate an outward preparation touch before any steal/rules side effect.
+    bool bPokeUC66=false;
+    float PokeSpeedUC66=0.f;
+    if (ActionToExecute==ESoccerAIPendingMainAction::PassToTeammate&&
+        BeginPassPrepUC66(SoccerCharacter,TargetCharacter,TargetLocation,RecoveryPassSpeedToUse,
+            SmartAttackPassMinTravelTime,SmartAttackPassMaxTravelTime,TEXT("DEFENSIVE"),true))
+    {
+        FVector PokeTargetUC66=PassPrepUC66.Waypoint;
+        PokeSpeedUC66=650.f;
+        if (SoccerCharacter->PrepareDefensiveAutoPass22(SoccerBall,PokeTargetUC66,
+            PokeSpeedUC66,AIAutoPassMinTravelTime,AIAutoPassMaxTravelTime))
+        {
+            PassPrepUC66.Waypoint=PokeTargetUC66;
+            TargetLocation=PokeTargetUC66;
+            ActionToExecute=ESoccerAIPendingMainAction::AutoPass;
+            bDefensiveEscapeDiag1=true;
+            bPokeUC66=true;
+        }
+        else TracePassPrepUC66(TEXT("POKE_UNAVAILABLE"));
+    }
+    float PreparedAutoPassSpeed22 = bPokeUC66?PokeSpeedUC66:AIAutoPassHorizontalSpeed;
+    if (!bPokeUC66 && ActionToExecute == ESoccerAIPendingMainAction::AutoPass &&
         !SoccerCharacter->PrepareDefensiveAutoPass22(SoccerBall, TargetLocation,
             PreparedAutoPassSpeed22, AIAutoPassMinTravelTime, AIAutoPassMaxTravelTime))
     {
@@ -25943,6 +26226,7 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntentAtDefensiveContact(
 
 	if (!MatchManager->BeginIntentionalLooseBallTouch(SoccerCharacter))
 	{
+        if (bPokeUC66) TracePassPrepUC66(TEXT("STEAL_REJECTED"));
 		return false;
 	}
 
@@ -25973,6 +26257,7 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntentAtDefensiveContact(
 
 	case ESoccerAIPendingMainAction::PassToTeammate:
 		ContactType = TEXT("PASS");
+		TracePassDispatchUC661(SoccerCharacter,TargetCharacter,TargetLocation,TEXT("DEFENSIVE"));
 		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
             SoccerCharacter->ExecuteImmediateAIContactKick(
 			SoccerBall, TargetLocation, RecoveryPassSpeedToUse,
@@ -26005,6 +26290,13 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntentAtDefensiveContact(
 			SoccerBall, TargetLocation, PreparedAutoPassSpeed22,
 			AIAutoPassMinTravelTime, AIAutoPassMaxTravelTime, false, false, true, false, true
 		));
+        if (bPokeUC66)
+        {
+            const uint32 ActualSerialUC66=SoccerBall->GetTargetKickLaunchSerial();
+            PassPrepUC66.bActive=ActualSerialUC66!=PassPrepUC66.Serial;
+            PassPrepUC66.Serial=ActualSerialUC66;
+            TracePassPrepUC66(PassPrepUC66.bActive?TEXT("POKE"):TEXT("POKE_FAILED"));
+        }
 		SoccerCharacter->SetAIChasingBall(true);
 		break;
 
@@ -26803,6 +27095,14 @@ bool ASoccerAIController::TrySmartAttackPass(
     }
 	LastFailedSpatialAttackPassTime = -1000.0f;
 
+    if (bAerial)
+    {
+        SOCCER_TRACE_EVENT83(SoccerCharacter,0,INDEX_NONE,TEXT("AI_UC661_DECISION"),
+            FString::Printf(TEXT("route=SMART_AIR reason=AERIAL selected=0 bot=%s receiver=%s target=%s"),
+                *SoccerCharacter->GetName(),*GetNameSafe(Receiver),*PassTargetLocation.ToString()));
+    }
+    if (!bAerial&&BeginPassPrepUC66(SoccerCharacter,Receiver,PassTargetLocation,PassHorizontalSpeed,
+        SmartAttackPassMinTravelTime,SmartAttackPassMaxTravelTime,TEXT("SMART"))) return true;
 	if (!TryRegisterAIKickTouchForRules(SoccerCharacter))
 	{
 		return true;
@@ -26817,11 +27117,13 @@ bool ASoccerAIController::TrySmartAttackPass(
 	{
 		float AirSpeed = 0.0f, AirMinTime = 0.0f, AirMaxTime = 0.0f;
 		MatchManager->GetAttackPassAerialKickSettings(AirSpeed, AirMinTime, AirMaxTime);
+		TracePassDispatchUC661(SoccerCharacter,Receiver,PassTargetLocation,TEXT("SMART_AIR"));
 		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
             SoccerCharacter->KickAIBallToAirTarget(PassTargetLocation, AirSpeed, AirMinTime, AirMaxTime, false));
 	}
 	else
 	{
+		TracePassDispatchUC661(SoccerCharacter,Receiver,PassTargetLocation,TEXT("SMART"));
 		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Pass),
             SoccerCharacter->KickAIBallToTarget(PassTargetLocation, PassHorizontalSpeed,
 			SmartAttackPassMinTravelTime, SmartAttackPassMaxTravelTime));
