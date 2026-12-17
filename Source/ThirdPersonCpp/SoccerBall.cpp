@@ -36,6 +36,8 @@ namespace
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     TAutoConsoleVariable<int32> CVarBallAuditUC64(TEXT("Soccer.UC64.Audit"),1,
         TEXT("1: UC6.4 ball launch, collision and follow-up export; 0: diagnostic off. Never changes gameplay."));
+    TAutoConsoleVariable<int32> CVarSelfAuditUC65(TEXT("Soccer.UC65.Audit"),1,
+        TEXT("1: UC6.5 launch self-contact shadow model and outcome export; 0: off. Requires UC64 audit and active trace."));
 #endif
     class FScopedBallLaunchDiag1
     {
@@ -1895,10 +1897,211 @@ void ASoccerBall::ObserveBallUC64(const TCHAR* Basis)
     if (ObservationUC64.Position.ContainsNaN() || ObservationUC64.Velocity.ContainsNaN()) ObservationUC64.bValid=false;
 }
 
-void ASoccerBall::EndBallAuditUC64(const TCHAR* Reason,const FVector& PositionUC64,const FVector& VelocityUC64,int32 RevisionUC64)
+namespace
+{
+    SoccerSelfContactAuditUC65::V SelfVectorUC65(const FVector& Vec)
+    {
+        return SoccerSelfContactAuditUC65::V(Vec.X,Vec.Y,Vec.Z);
+    }
+    FVector WorldVectorUC65(const SoccerSelfContactAuditUC65::V& Vec)
+    {
+        return FVector(Vec.X,Vec.Y,Vec.Z);
+    }
+}
+
+void ASoccerBall::BeginSelfAuditUC65()
+{
+    auto& W=WindowUC64;
+    auto& S=W.SelfUC65;
+    if (!CanAuditBallUC64() || CVarSelfAuditUC65.GetValueOnGameThread()==0) return;
+    ASoccerCharacterBase* Transport=GetBallAuditTransportUC64(W.Kicker.Get());
+    if (!Transport) return;
+    const ASoccerCharacterBase* KickerUC65=W.Kicker.Get();
+    const UCapsuleComponent* Capsule=KickerUC65?KickerUC65->GetCapsuleComponent():nullptr;
+    if (!IsValid(Capsule) || !BallMesh || !BallMesh->IsSimulatingPhysics())
+    {
+        SOCCER_TRACE_EVENT83(Transport,0,INDEX_NONE,TEXT("BALL_UC65_PRED"),
+            FString::Printf(TEXT("valid=0 reason=NO_KICKER_CAPSULE_OR_PHYSICS %s"),*BallAuditContextUC64(Transport,W.Origin)));
+        return;
+    }
+
+    using namespace SoccerSelfContactAuditUC65;
+    auto& I=S.Input;
+    FVector AxisStart,AxisEnd;
+    GetCapsuleAxisSegment(Capsule,AxisStart,AxisEnd);
+    S.InitialCapsule=Capsule->GetComponentLocation();
+    I.Ball=SelfVectorUC65(W.Origin);
+    I.Velocity=SelfVectorUC65(W.LaunchVelocity);
+    I.AxisA=SelfVectorUC65(AxisStart);
+    I.AxisB=SelfVectorUC65(AxisEnd);
+    I.PlayerVelocity=SelfVectorUC65(KickerUC65->GetVelocity());
+    const float RadiusUC65=GetBallRadiusCm();
+    I.Radius=Capsule->GetScaledCapsuleRadius()+FMath::Max(1.f,RadiusUC65*
+        FMath::Clamp(PassiveCharacterBodyBallRadiusScale,.50f,1.25f));
+    I.GroundZ=CachedPredictionGroundZ+RadiusUC65;
+    // A cached plane below the release is a local approximation, not a new
+    // scene query. Reject a plane significantly above the actual ball.
+    I.bGroundKnown=bHasCachedPredictionGround && FMath::IsFinite(I.GroundZ) && I.GroundZ<=W.Origin.Z+3.f;
+    if (!I.bGroundKnown) I.GroundZ=0.f;
+    I.Gravity=BallMesh->IsGravityEnabled()?GetWorld()->GetGravityZ():0.f;
+    I.GroundDrag=GroundLinearDamping;
+    I.AirDrag=AirLinearDamping;
+    I.GroundDistance=FMath::Max(0.f,GroundCheckDistance-RadiusUC65);
+    I.GroundVerticalSpeed=GroundTrajectoryMaxVerticalSpeed;
+    I.GroundBounce=PredictionGroundBounceVelocityRetention;
+    I.MinSpeed=PassiveCharacterBodyMinimumBallSpeed;
+    I.MinApproach=PassiveCharacterBodyMinimumApproachSpeed;
+    S.Static=Predict(I,false);
+    S.Moving=Predict(I,true);
+    S.bTracked=S.Static.bValid && S.Moving.bValid;
+    if (!S.bTracked)
+    {
+        SOCCER_TRACE_EVENT83(Transport,0,INDEX_NONE,TEXT("BALL_UC65_PRED"),
+            FString::Printf(TEXT("valid=0 reason=INVALID_INPUT %s"),*BallAuditContextUC64(Transport,W.Origin)));
+        return;
+    }
+    S.ObservedClearance=S.Moving.InitialClearance;
+    const FAlternatives Alt=Alternatives(I,S.Moving);
+    const ASoccerAICharacter* AIUC65=Cast<ASoccerAICharacter>(KickerUC65);
+    const AThirdPersonCppCharacter* HumanUC65=Cast<AThirdPersonCppCharacter>(KickerUC65);
+    const FVector RadialUC65=W.Origin-S.InitialCapsule;
+    const float RadialDotUC65=FVector::DotProduct(RadialUC65.GetSafeNormal2D(),W.LaunchVelocity.GetSafeNormal2D());
+    SOCCER_TRACE_EVENT83(Transport,0,INDEX_NONE,TEXT("BALL_UC65_PRED"),
+        FString::Printf(TEXT("valid=1 horizonS=%.3f launchDtS=%.6f ballPos=%s launchVel=%s capsule=%s axisA=%s axisB=%s capsuleVel=%s radius=%.6f ballRadius=%.6f expandedRadius=%.6f radialDotXY=%.6f groundKnown=%d groundCenterZ=%.6f gravity=%.6f groundDrag=%.6f airDrag=%.6f groundDistance=%.6f groundVertical=%.6f groundBounce=%.6f minSpeed=%.6f minApproach=%.6f passiveEnabled=%d capsuleEnabled=%d lastSelfCooldown=%d tackle=%d aerial=%d aiKick=%d aiGK=%d humanDefer=%d relativeAI=%d initialOverlap=%d initialClearance=%.6f staticGeom=%d staticEligible=%d staticGeomS=%.6f staticHitS=%.6f staticMinCm=%.6f staticApproach=%.6f staticSpeed=%.6f movingGeom=%d movingEligible=%d movingGeomS=%.6f movingHitS=%.6f movingMinCm=%.6f movingApproach=%.6f movingSpeed=%.6f endBall=%s alternatives=%d angleFound=%d angleDeg=%.6f angleClearanceCm=%.6f shiftFound=%d shiftCm=%.6f shiftClearanceCm=%.6f %s"),
+            Horizon(),GetWorld()->GetDeltaSeconds(),*W.Origin.ToString(),*W.LaunchVelocity.ToString(),
+            *S.InitialCapsule.ToString(),*AxisStart.ToString(),*AxisEnd.ToString(),*WorldVectorUC65(I.PlayerVelocity).ToString(),
+            Capsule->GetScaledCapsuleRadius(),RadiusUC65,I.Radius,RadialDotUC65,I.bGroundKnown?1:0,I.GroundZ,I.Gravity,I.GroundDrag,I.AirDrag,
+            I.GroundDistance,I.GroundVerticalSpeed,I.GroundBounce,I.MinSpeed,I.MinApproach,bEnablePassiveCharacterBodyContact?1:0,
+            Capsule->GetCollisionEnabled()!=ECollisionEnabled::NoCollision?1:0,
+            KickerUC65==LastPassiveCharacterBodyContact && GetWorld()->GetTimeSeconds()-LastPassiveCharacterBodyContactWorldTime<
+                FMath::Max(0.f,PassiveCharacterBodySamePlayerCooldown)?1:0,
+            KickerUC65->IsTackleActive()?1:0,KickerUC65->IsAerialActionQueuedOrPlaying()?1:0,
+            AIUC65&&AIUC65->IsAIKickMontageActive()?1:0,AIUC65&&AIUC65->IsGoalkeeperActionActive()?1:0,
+            HumanUC65&&HumanUC65->ShouldDeferPassiveBallBodyContact6AO2(this)?1:0,
+            AIUC65&&bUseKickDiag2RelativeSweep?1:0,S.Moving.bInitialOverlap?1:0,S.Moving.InitialClearance,
+            S.Static.bGeometry?1:0,S.Static.bEligible?1:0,S.Static.GeometryTime,S.Static.HitTime,S.Static.MinClearance,S.Static.Approach,S.Static.HitSpeed,
+            S.Moving.bGeometry?1:0,S.Moving.bEligible?1:0,S.Moving.GeometryTime,S.Moving.HitTime,S.Moving.MinClearance,S.Moving.Approach,S.Moving.HitSpeed,
+            *WorldVectorUC65(S.Moving.EndBall).ToString(),Alt.bEvaluated?1:0,Alt.bAngleFound?1:0,Alt.AngleDeg,Alt.AngleClearance,
+            Alt.bShiftFound?1:0,Alt.ShiftCm,Alt.ShiftClearance,*BallAuditContextUC64(Transport,W.Origin)));
+}
+
+void ASoccerBall::FinishSelfAuditUC65(const TCHAR* Status,const TCHAR* Reason)
+{
+    auto& W=WindowUC64;
+    auto& S=W.SelfUC65;
+    if (!S.bTracked || S.bResolved) return;
+    S.bResolved=true;
+    if (!CanAuditBallUC64() || CVarSelfAuditUC65.GetValueOnGameThread()==0)
+    { S.bTracked=false; return; }
+    if (ASoccerCharacterBase* Transport=GetBallAuditTransportUC64(W.Kicker.Get()))
+    {
+        SOCCER_TRACE_EVENT83(Transport,0,INDEX_NONE,TEXT("BALL_UC65_RESULT"),
+            FString::Printf(TEXT("status=%s reason=%s selfHit=%d selfS=%.6f selfFrame=%llu sameFrame=%d hitSource=%s hitExact=%d beforeValid=%d beforeSpeedXY=%.6f afterSpeedXY=%.6f outgoingDot=%.6f firstOther=%s staticEligible=%d movingEligible=%d staticGeom=%d movingGeom=%d samples=%d maxGapS=%.6f observedUntilS=%.6f frameDtS=%.6f sampledMinClearanceCm=%.6f sampleValid=%d sampleS=%.6f sampleBall=%s sampleCapsule=%s ballErrorCm=%.6f capsuleErrorCm=%.6f %s"),
+                Status,Reason,S.bSelfHit?1:0,S.SelfTime,static_cast<unsigned long long>(S.SelfFrame),
+                S.bSelfHit&&S.SelfFrame==W.Frame?1:0,*S.HitSource,S.bHitExact?1:0,S.bBeforeValid?1:0,S.BeforeSpeed,S.AfterSpeed,S.SelfDot,*S.Other,
+                S.Static.bEligible?1:0,S.Moving.bEligible?1:0,S.Static.bGeometry?1:0,S.Moving.bGeometry?1:0,
+                S.SampleCount,S.MaxGap,S.LastObserved,GetWorld()->GetDeltaSeconds(),S.ObservedClearance,S.bSampleValid?1:0,S.SampleTime,
+                *S.SampleBall.ToString(),*S.SampleCapsule.ToString(),S.BallError,S.PlayerError,
+                *BallAuditContextUC64(Transport,GetActorLocation())));
+    }
+}
+
+void ASoccerBall::SampleSelfAuditUC65()
+{
+    auto& W=WindowUC64;
+    auto& S=W.SelfUC65;
+    if (!S.bTracked || S.bResolved) return;
+    if (CVarSelfAuditUC65.GetValueOnGameThread()==0) { S.bTracked=false; return; }
+    const ASoccerCharacterBase* KickerUC65=W.Kicker.Get();
+    const UCapsuleComponent* Capsule=KickerUC65?KickerUC65->GetCapsuleComponent():nullptr;
+    if (!IsValid(Capsule)) { FinishSelfAuditUC65(TEXT("CENSORED"),TEXT("KICKER_GONE"));return; }
+    const float T=GetWorld()->GetTimeSeconds()-W.Timeline.Start;
+    if (!FMath::IsFinite(T)||T<0.f) { FinishSelfAuditUC65(TEXT("CENSORED"),TEXT("CLOCK_RESET"));return; }
+    if (T<=S.LastObserved) return; // no invented sub-frame observations
+    S.MaxGap=FMath::Max(S.MaxGap,T-S.LastObserved);
+    S.LastObserved=T;
+    ++S.SampleCount;
+    using namespace SoccerSelfContactAuditUC65;
+    if (T<=Horizon())
+    {
+        FInput Actual=S.Input;
+        FVector AxisStart,AxisEnd;
+        GetCapsuleAxisSegment(Capsule,AxisStart,AxisEnd);
+        Actual.AxisA=SelfVectorUC65(AxisStart);
+        Actual.AxisB=SelfVectorUC65(AxisEnd);
+        Actual.Ball=SelfVectorUC65(GetActorLocation());
+        if (!Actual.Valid()) { FinishSelfAuditUC65(TEXT("CENSORED"),TEXT("INVALID_SAMPLE"));return; }
+        S.ObservedClearance=FMath::Min(S.ObservedClearance,Clearance(Actual,Actual.Ball));
+        if (!S.bSampleValid && T>=.04f)
+        {
+            S.bSampleValid=true;S.SampleTime=T;
+            S.SampleBall=GetActorLocation();S.SampleCapsule=Capsule->GetComponentLocation();
+            S.BallError=FVector::Dist(S.SampleBall,WorldVectorUC65(BallAt(S.Input,T)));
+            S.PlayerError=FVector::Dist(S.SampleCapsule,S.InitialCapsule+WorldVectorUC65(S.Input.PlayerVelocity)*T);
+        }
+    }
+    if (T>=Horizon())
+        FinishSelfAuditUC65(S.MaxGap>.10f?TEXT("CENSORED"):TEXT("NO_HIT"),
+            S.MaxGap>.10f?TEXT("FRAME_GAP"):TEXT("HORIZON_OBSERVED"));
+}
+
+void ASoccerBall::ImpactSelfAuditUC65(const TCHAR* Source,const AActor* OtherActorUC65,bool bGround,
+    bool bExactIncoming,bool bBeforeValid,const FVector& Incoming,const FVector& Outgoing)
+{
+    auto& W=WindowUC64;
+    auto& S=W.SelfUC65;
+    if (!S.bTracked || S.bResolved) return;
+    if (CVarSelfAuditUC65.GetValueOnGameThread()==0) { S.bTracked=false;return; }
+    const float T=GetWorld()->GetTimeSeconds()-W.Timeline.Start;
+    if (!FMath::IsFinite(T)||T<0.f) { FinishSelfAuditUC65(TEXT("CENSORED"),TEXT("CLOCK_RESET"));return; }
+    if (bGround && !Cast<ASoccerCharacterBase>(OtherActorUC65)) return; // ordinary ground contact is part of the approximate model
+    // An impact in the first frame past the horizon cannot be placed on
+    // either side of the boundary from world time alone.
+    const bool bWithin=T<=SoccerSelfContactAuditUC65::Horizon();
+    const bool bBoundary=!bWithin && S.LastObserved<SoccerSelfContactAuditUC65::Horizon() &&
+        T<=SoccerSelfContactAuditUC65::Horizon()+.10f;
+    if (!bWithin&&!bBoundary)
+    { FinishSelfAuditUC65(TEXT("CENSORED"),TEXT("FRAME_GAP_BEFORE_IMPACT"));return; }
+    if (W.Kicker.IsValid() && W.Kicker.Get()==OtherActorUC65)
+    {
+        S.bSelfHit=true;S.SelfTime=T;S.SelfFrame=GFrameCounter;S.HitSource=Source;S.bHitExact=bExactIncoming;S.bBeforeValid=bBeforeValid;
+        S.BeforeSpeed=bBeforeValid?Incoming.Size2D():-1.f;S.AfterSpeed=Outgoing.Size2D();
+        S.SelfDot=bBeforeValid?FVector::DotProduct(Incoming.GetSafeNormal2D(),Outgoing.GetSafeNormal2D()):-2.f;
+        FinishSelfAuditUC65(bBoundary?TEXT("BOUNDARY_HIT"):TEXT("HIT"),TEXT("SELF_CONTACT"));
+    }
+    else
+    {
+        S.Other=GetNameSafe(OtherActorUC65);
+        FinishSelfAuditUC65(TEXT("CENSORED"),TEXT("OTHER_IMPACT"));
+    }
+}
+
+void ASoccerBall::FollowSelfAuditUC65(const TCHAR* Reason,const FVector& PositionUC65,const FVector& VelocityUC65,
+    const ASoccerCharacterBase* NextKickerUC65)
+{
+    const auto& W=WindowUC64;
+    const auto& S=W.SelfUC65;
+    if (!S.bTracked || !S.bSelfHit || !CanAuditBallUC64() || CVarSelfAuditUC65.GetValueOnGameThread()==0) return;
+    if (!IsValid(NextKickerUC65)) NextKickerUC65=nullptr;
+    if (ASoccerCharacterBase* Transport=GetBallAuditTransportUC64(W.Kicker.Get()))
+    {
+        const auto* KickerUC65=W.Kicker.Get();
+        SOCCER_TRACE_EVENT83(Transport,0,INDEX_NONE,TEXT("BALL_UC65_FOLLOW"),
+            FString::Printf(TEXT("reason=%s selfS=%.6f sinceHitS=%.6f nextKnown=%d nextKicker=%s nextSame=%d nextTeam=%d ballPosBeforeNext=%s ballVelBeforeNext=%s kickerDistanceCm=%.6f %s"),
+                Reason,S.SelfTime,GetWorld()->GetTimeSeconds()-W.Timeline.Start-S.SelfTime,NextKickerUC65?1:0,
+                *GetNameSafe(NextKickerUC65),NextKickerUC65&&KickerUC65?(NextKickerUC65==KickerUC65?1:0):-1,
+                NextKickerUC65?static_cast<int32>(NextKickerUC65->GetTeam()):-1,*PositionUC65.ToString(),*VelocityUC65.ToString(),
+                KickerUC65?FVector::Dist2D(KickerUC65->GetActorLocation(),PositionUC65):-1.f,*BallAuditContextUC64(Transport,PositionUC65)));
+    }
+}
+
+void ASoccerBall::EndBallAuditUC64(const TCHAR* Reason,const FVector& PositionUC64,const FVector& VelocityUC64,int32 RevisionUC64,
+    const ASoccerCharacterBase* NextKickerUC65)
 {
     auto& W=WindowUC64;
     if (!W.Timeline.bActive) return;
+    FinishSelfAuditUC65(TEXT("CENSORED"),Reason);
+    FollowSelfAuditUC65(Reason,PositionUC64,VelocityUC64,NextKickerUC65);
     if (CanAuditBallUC64())
         if (ASoccerCharacterBase* Transport=GetBallAuditTransportUC64(W.Kicker.Get()))
         {
@@ -1926,7 +2129,7 @@ void ASoccerBall::RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicke
     if (!CanAuditBallUC64()) return;
     // For the previous trajectory, use the snapshot captured BEFORE the new
     // launch; not the new launch velocity already installed in the body.
-    EndBallAuditUC64(TEXT("NEXT_LAUNCH"),Origin,Before,RevisionBefore);
+    EndBallAuditUC64(TEXT("NEXT_LAUNCH"),Origin,Before,RevisionBefore,ExplicitKicker);
     auto& W=WindowUC64;
     if (++LaunchSequenceUC64==0) ++LaunchSequenceUC64;
     W.Timeline.Begin(LaunchSequenceUC64,GetWorld()->GetTimeSeconds());
@@ -1952,6 +2155,7 @@ void ASoccerBall::RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicke
                 SerialBefore,RevisionBefore,RequestedUC64,*Before.ToString(),*Origin.ToString(),*W.Origin.ToString(),
                 *W.LaunchVelocity.ToString(),W.LaunchVelocity.Size2D(),W.LaunchVelocity.Size(),*Context));
     }
+    BeginSelfAuditUC65();
     ObserveBallUC64(TEXT("LAUNCH"));
 }
 
@@ -1965,6 +2169,7 @@ void ASoccerBall::SampleBallUC64(const TCHAR* Basis)
         InterruptBallAuditUC64(TEXT("NO_PHYSICS"));
         return;
     }
+    SampleSelfAuditUC65();
     const float Elapsed=GetWorld()->GetTimeSeconds()-W.Timeline.Start;
     const float Due=W.Timeline.TakeSample(Elapsed);
     if (Due>=0.f)
@@ -1994,6 +2199,8 @@ void ASoccerBall::TraceBallImpactUC64(const TCHAR* Source,const AActor* OtherAct
     auto& W=WindowUC64;
     const float Now=GetWorld()->GetTimeSeconds();
     const bool bBody=bExactIncoming;
+    // Observe before the UC64 detail budget: a suppressed row cannot look like a miss.
+    ImpactSelfAuditUC65(Source,OtherActorUC64,bGround,bExactIncoming,bBeforeValid,Incoming,Outgoing);
     HitBudgetUC64.Advance(GFrameCounter);
     const uint32 Id=W.Timeline.bActive?W.Timeline.Id:0;
     const bool bReport=HitBudgetUC64.Allow(bGround,Id,Now);

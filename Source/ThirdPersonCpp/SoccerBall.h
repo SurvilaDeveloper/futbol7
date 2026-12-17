@@ -9,6 +9,7 @@
 #include "SoccerKickDiag1.h"
 #include "SoccerRollingPrediction343105382.h"
 #include "SoccerBallAuditUC64.h"
+#include "SoccerSelfContactAuditUC65.h"
 #include "SoccerBall.generated.h"
 
 class UStaticMeshComponent;
@@ -343,9 +344,25 @@ private:
         FVector Position=FVector::ZeroVector, Velocity=FVector::ZeroVector;
         FString Basis=TEXT("NONE");
     };
+    struct FSelfWindowUC65
+    {
+        bool bTracked=false,bResolved=false,bSampleValid=false,bSelfHit=false;
+        SoccerSelfContactAuditUC65::FInput Input;
+        SoccerSelfContactAuditUC65::FPrediction Static,Moving;
+        float LastObserved=0.f,MaxGap=0.f,SampleTime=-1.f,BallError=-1.f,PlayerError=-1.f;
+        float SelfTime=-1.f,BeforeSpeed=-1.f,AfterSpeed=-1.f,SelfDot=-2.f;
+        float ObservedClearance=0.f;
+        int32 SampleCount=0;
+        FVector SampleBall=FVector::ZeroVector,SampleCapsule=FVector::ZeroVector;
+        FVector InitialCapsule=FVector::ZeroVector;
+        FString HitSource=TEXT("NONE"),Other=TEXT("None");
+        uint64 SelfFrame=0;
+        bool bHitExact=false,bBeforeValid=false;
+    };
     struct FBallWindowUC64
     {
         SoccerBallAuditUC64::FWindow Timeline;
+        FSelfWindowUC65 SelfUC65;
         TWeakObjectPtr<ASoccerCharacterBase> Kicker;
         FString KickerPath=TEXT("None"), Intent=TEXT("UNKNOWN"), Route=TEXT("UNKNOWN"), Method=TEXT("None");
         FVector Origin=FVector::ZeroVector, LaunchVelocity=FVector::ZeroVector;
@@ -362,9 +379,17 @@ private:
     TWeakObjectPtr<ASoccerCharacterBase> TransportUC64;
     ASoccerCharacterBase* GetBallAuditTransportUC64(const AActor* Preferred=nullptr);
     FString BallAuditContextUC64(const ASoccerCharacterBase* Transport,const FVector& PositionUC64) const;
+    void BeginSelfAuditUC65();
+    void SampleSelfAuditUC65();
+    void FinishSelfAuditUC65(const TCHAR* Status,const TCHAR* Reason);
+    void ImpactSelfAuditUC65(const TCHAR* Source,const AActor* OtherActorUC65,bool bGround,
+        bool bExactIncoming,bool bBeforeValid,const FVector& Incoming,const FVector& Outgoing);
+    void FollowSelfAuditUC65(const TCHAR* Reason,const FVector& PositionUC65,const FVector& VelocityUC65,
+        const ASoccerCharacterBase* NextKickerUC65);
     void ObserveBallUC64(const TCHAR* Basis);
     void SampleBallUC64(const TCHAR* Basis);
-    void EndBallAuditUC64(const TCHAR* Reason,const FVector& PositionUC64,const FVector& VelocityUC64,int32 RevisionUC64);
+    void EndBallAuditUC64(const TCHAR* Reason,const FVector& PositionUC64,const FVector& VelocityUC64,int32 RevisionUC64,
+        const ASoccerCharacterBase* NextKickerUC65=nullptr);
     void InterruptBallAuditUC64(const TCHAR* Reason);
     void TraceBallImpactUC64(const TCHAR* Source,const AActor* OtherActorUC64,const UPrimitiveComponent* OtherCompUC64,
         bool bGround,bool bMeaningful,bool bExactIncoming,const FVector& Incoming,const FVector& Outgoing,
