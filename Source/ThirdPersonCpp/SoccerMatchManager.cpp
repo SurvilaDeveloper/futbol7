@@ -3230,8 +3230,27 @@ void ASoccerMatchManager::UpdateGroundBodyContests(float DeltaTime)
 				FirstCharacter->GetPlayerProfileStrengthBodyResistanceMultiplier();
 			const float NetDriveTowardSecond = EffectOnSecond - EffectOnFirst;
 
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+            // Observation only: report which actual pair reached this contest
+            // decision, even if the net drive lies in the existing dead zone.
+            const auto TraceHumanContestUC63=[&](const ASoccerCharacterBase* DisplacedUC63,
+                const FVector& DirectionUC63,float SpeedUC63,float PersistentUC63,float AlphaUC63)
+            {
+                if (auto* HumanUC63=Cast<AThirdPersonCppCharacter>(FirstCharacter))
+                    HumanUC63->TraceHumanBodyContestUC63(SecondCharacter,DisplacedUC63==FirstCharacter,DisplacedUC63!=nullptr,
+                        FirstDrive,SecondDrive,NetDriveTowardSecond,bFirstReceivesRearPressure,bFirstWasSurprisedByRearPressure,
+                        DirectionUC63,SpeedUC63,PersistentUC63,AlphaUC63);
+                if (auto* HumanUC63=Cast<AThirdPersonCppCharacter>(SecondCharacter))
+                    HumanUC63->TraceHumanBodyContestUC63(FirstCharacter,DisplacedUC63==SecondCharacter,DisplacedUC63!=nullptr,
+                        SecondDrive,FirstDrive,-NetDriveTowardSecond,bSecondReceivesRearPressure,bSecondWasSurprisedByRearPressure,
+                        DirectionUC63,SpeedUC63,PersistentUC63,AlphaUC63);
+            };
+#endif
 			if (FMath::Abs(NetDriveTowardSecond) <= SafeNetDeadZone)
 			{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+                TraceHumanContestUC63(nullptr,FVector::ZeroVector,0.f,0.f,0.f);
+#endif
 				continue;
 			}
 
@@ -3324,6 +3343,9 @@ void ASoccerMatchManager::UpdateGroundBodyContests(float DeltaTime)
 				SafePersistentPushHoldTime,
 				SafeOpposingVelocitySuppression
 			);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+            TraceHumanContestUC63(DisplacedCharacter,DisplacementDirection,SpeedChange,PersistentTranslationSpeed,PushAlpha);
+#endif
 
 			if (bDrawGroundBodyContestDebug)
 			{

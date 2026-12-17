@@ -8,6 +8,7 @@
 #include "SoccerAutoPassPreparation34310532.h"
 #include "SoccerAutoPassDestination34310535.h"
 #include "SoccerTurnFramePredictionUC55.h"
+#include "SoccerHumanCollisionAuditUC63.h"
 #include "ThirdPersonCppCharacter.generated.h"
 
 class ASoccerBall;
@@ -18,6 +19,7 @@ class UAnimInstance;
 class USkeletalMeshComponent;
 class AActor;
 class UStaticMeshComponent;
+class UPrimitiveComponent;
 
 class ASoccerAICharacter;
 class ASoccerMatchManager;
@@ -50,6 +52,16 @@ public:
 	void BindRondoBall(ASoccerBall* NewBall);
 
 	virtual void Tick(float DeltaTime) override;
+    virtual void NotifyHit(UPrimitiveComponent* SelfCompUC63,AActor* OtherActorUC63,
+        UPrimitiveComponent* OtherCompUC63,bool bSelfMovedUC63,FVector HitLocationUC63,
+        FVector HitNormalUC63,FVector NormalImpulseUC63,const FHitResult& HitUC63) override;
+    virtual void MoveBlockedBy(const FHitResult& ImpactUC63) override;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    // Observer of the match manager's existing body contest decision.
+    void TraceHumanBodyContestUC63(const ASoccerCharacterBase* OtherPlayer,bool bHumanDisplaced,bool bPushResolved,
+        float OwnDrive,float OtherDrive,float NetTowardOther,bool bRearPressure,bool bRearSurprise,
+        const FVector& PushDirection,float RequestedSpeedChange,float RequestedPersistence,float PushAlpha);
+#endif
 
     // Same native branching point already installed in the bot turn montages.
     void HandleHumanTurnContactNotify34(USkeletalMeshComponent* NotifyMesh,
@@ -1379,8 +1391,28 @@ private:
         float FirstObserved=0.f, NominalDistance=0.f, MarkerFrame=0.f;
         SoccerTurnFramePredictionUC55::FModel Model;
         SoccerTurnFramePredictionUC55::FProgressUC551 Progress;
+        // UC6.3: per-turn observation only, discarded with this replay.
+        bool bCollisionAuditUC63=false;
+        SoccerHumanCollisionAuditUC63::FTurnEvidence CollisionUC63;
+        int64 LastCollisionFrameUC63=INDEX_NONE;
+        FString LastCollisionActorUC63=TEXT("None"), LastCollisionComponentUC63=TEXT("None"), LastCollisionSourceUC63=TEXT("None");
+        FString ArmQueryActorUC63=TEXT("None"), ArmQueryComponentUC63=TEXT("None");
+        int64 LastContestFrameUC63=INDEX_NONE;
+        FString LastContestActorUC63=TEXT("None");
     };
     FHumanPositionUC6 HumanPositionUC6;
+    SoccerHumanCollisionAuditUC63::FFrameBudget CollisionBudgetUC63;
+    bool CanAuditHumanCollisionUC63() const;
+    void UpdateHumanCollisionFrameUC63();
+    void RecordHumanCollisionUC63(bool bMoveBlocked,UPrimitiveComponent* SelfCompUC63,
+        AActor* OtherActorUC63,UPrimitiveComponent* OtherCompUC63,bool bSelfMovedUC63,
+        const FVector& HitLocationUC63,const FVector& HitNormalUC63,const FVector& ImpulseUC63,
+        const FHitResult& HitUC63);
+    void TraceHumanCollisionSweepUC63(bool bArm,const FVector& ActorStart,const FVector& ActorEnd);
+    void TraceHumanCollisionStepUC63(const SoccerTurnFramePredictionUC55::FProgressStepUC551& Step,
+        float Elapsed,float Dt,const FVector& Actual,float Along);
+    void TraceHumanCollisionSummaryUC63(const TCHAR* Reason,bool bContact,float Elapsed,
+        float UniformError,float ReplayError);
     // Separate causal snapshot of the selected immediate candidate (also
     // at the end of a preparation), not the observational UC3422 search.
     struct FHumanCommitUC61

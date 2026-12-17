@@ -14,6 +14,8 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "CollisionQueryParams.h"
 #include "SoccerBall.h"
 #include "SoccerContactGeometryUC3.h"
 #include "SoccerField.h"
@@ -65,6 +67,8 @@ namespace
         TEXT("1: authored contact-window feet for human Running autopasses with UC61; 0: UC61 static marker feet."));
     TAutoConsoleVariable<int32> CVarHumanAuditUC62(TEXT("Soccer.UC62.Audit"),1,
         TEXT("1: UC62 pose comparison and ball horizon diagnostics during UC61 audit; 0: disable additional diagnostics."));
+    TAutoConsoleVariable<int32> CVarHumanCollisionAuditUC63(TEXT("Soccer.UC63.Audit"),1,
+        TEXT("1: export human native hits, movement blocks and diagnostic capsule sweeps; 0: off. Never affects gameplay."));
 #endif
 
 	// Limit additional rolling touch speed by the remaining target distance.
@@ -837,12 +841,36 @@ bool AThirdPersonCppCharacter::GetHumanJumpHeaderHUDStatus(
 	return true;
 }
 
+void AThirdPersonCppCharacter::NotifyHit(UPrimitiveComponent* SelfCompUC63,AActor* OtherActorUC63,
+    UPrimitiveComponent* OtherCompUC63,bool bSelfMovedUC63,FVector HitLocationUC63,
+    FVector HitNormalUC63,FVector NormalImpulseUC63,const FHitResult& HitUC63)
+{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    RecordHumanCollisionUC63(false,SelfCompUC63,OtherActorUC63,OtherCompUC63,bSelfMovedUC63,
+        HitLocationUC63,HitNormalUC63,NormalImpulseUC63,HitUC63);
+#endif
+    Super::NotifyHit(SelfCompUC63,OtherActorUC63,OtherCompUC63,bSelfMovedUC63,
+        HitLocationUC63,HitNormalUC63,NormalImpulseUC63,HitUC63);
+}
+
+void AThirdPersonCppCharacter::MoveBlockedBy(const FHitResult& ImpactUC63)
+{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    // The CMC impact callback does not identify the self component or
+    // provide a normal impulse. Keep those values explicitly unknown.
+    RecordHumanCollisionUC63(true,nullptr,ImpactUC63.GetActor(),ImpactUC63.GetComponent(),true,
+        ImpactUC63.ImpactPoint,ImpactUC63.Normal,FVector::ZeroVector,ImpactUC63);
+#endif
+    Super::MoveBlockedBy(ImpactUC63);
+}
+
 void AThirdPersonCppCharacter::Tick(float DeltaTime)
 {
     UC12DriveCap=-1.f;
 	Super::Tick(DeltaTime);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     UpdateHumanHistoryUC6(DeltaTime);
+    UpdateHumanCollisionFrameUC63();
     ReportPostNotifyPose34310538524();
 #endif
     if (LocomotionContact34223 && LocomotionContact34223->bLogLocomotionContact34223)
@@ -8637,6 +8665,270 @@ void AThirdPersonCppCharacter::UpdateHumanHistoryUC6(float DeltaTime)
     HumanFrameHistoryUC6.Add(GetWorld()?GetWorld()->GetDeltaSeconds():DeltaTime);
 }
 
+namespace
+{
+    // Preserve exact object/component identity (including generated BP instance name).
+    FString HumanCollisionOtherUC63(const AThirdPersonCppCharacter* Human,const AActor* OtherActorUC63,
+        const UPrimitiveComponent* OtherCompUC63)
+    {
+        const ASoccerCharacterBase* PlayerUC63=Cast<ASoccerCharacterBase>(OtherActorUC63);
+        const TCHAR* Kind=Cast<ASoccerAICharacter>(OtherActorUC63)?TEXT("BOT"):
+            (Cast<AThirdPersonCppCharacter>(OtherActorUC63)?TEXT("HUMAN"):
+            (PlayerUC63?TEXT("SOCCER_PLAYER"):(Cast<ASoccerBall>(OtherActorUC63)?TEXT("BALL"):
+            (Cast<APawn>(OtherActorUC63)?TEXT("PAWN"):(OtherActorUC63?TEXT("WORLD_OR_OTHER"):TEXT("UNKNOWN"))))));
+        const FVector OtherPos=OtherActorUC63?OtherActorUC63->GetActorLocation():FVector::ZeroVector;
+        const FVector OtherVel=OtherActorUC63?OtherActorUC63->GetVelocity():FVector::ZeroVector;
+        return FString::Printf(TEXT("otherKind=%s otherActor=%s otherClass=%s otherPath=%s otherComp=%s otherCompClass=%s otherTeam=%d sameTeam=%d otherChannel=%d otherProfile=%s otherCollision=%d otherPos=%s otherVel=%s"),
+            Kind,*GetNameSafe(OtherActorUC63),*GetNameSafe(OtherActorUC63?OtherActorUC63->GetClass():nullptr),
+            *(OtherActorUC63?OtherActorUC63->GetPathName():FString(TEXT("None"))),
+            *GetNameSafe(OtherCompUC63),*GetNameSafe(OtherCompUC63?OtherCompUC63->GetClass():nullptr),
+            PlayerUC63?static_cast<int32>(PlayerUC63->GetTeam()):-1,PlayerUC63?(PlayerUC63->GetTeam()==Human->GetTeam()?1:0):-1,
+            OtherCompUC63?static_cast<int32>(OtherCompUC63->GetCollisionObjectType()):-1,
+            *(OtherCompUC63?OtherCompUC63->GetCollisionProfileName().ToString():FString(TEXT("None"))),
+            OtherCompUC63?static_cast<int32>(OtherCompUC63->GetCollisionEnabled()):-1,
+            *OtherPos.ToString(),*OtherVel.ToString());
+    }
+}
+
+bool AThirdPersonCppCharacter::CanAuditHumanCollisionUC63() const
+{
+    return SoccerTraceBridge83::Active() && CVarHumanCollisionAuditUC63.GetValueOnGameThread()!=0 &&
+        IsLocallyControlled() && Cast<APlayerController>(GetController()) && GetWorld();
+}
+
+void AThirdPersonCppCharacter::UpdateHumanCollisionFrameUC63()
+{
+    if (!CanAuditHumanCollisionUC63())
+    {
+        if (CollisionBudgetUC63.Frame!=static_cast<uint64>(-1))
+            CollisionBudgetUC63=SoccerHumanCollisionAuditUC63::FFrameBudget();
+        return;
+    }
+    if (CollisionBudgetUC63.Frame!=GFrameCounter && CollisionBudgetUC63.Suppressed>0)
+    {
+        // This is an aggregate for the preceding frame, NOT a new impact.
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC63_HIT_OVERFLOW"),
+            FString::Printf(TEXT("hitFrame=%llu notify=%d moveBlocked=%d emitted=%d suppressed=%d"),
+                static_cast<unsigned long long>(CollisionBudgetUC63.Frame),
+                CollisionBudgetUC63.Notify,CollisionBudgetUC63.MoveBlocked,CollisionBudgetUC63.Emitted,CollisionBudgetUC63.Suppressed));
+    }
+    CollisionBudgetUC63.Begin(GFrameCounter);
+}
+
+void AThirdPersonCppCharacter::RecordHumanCollisionUC63(bool bMoveBlocked,UPrimitiveComponent* SelfCompUC63,
+    AActor* OtherActorUC63,UPrimitiveComponent* OtherCompUC63,bool bSelfMovedUC63,
+    const FVector& HitLocationUC63,const FVector& HitNormalUC63,const FVector& ImpulseUC63,const FHitResult& HitUC63)
+{
+    if (!CanAuditHumanCollisionUC63()) return;
+    UpdateHumanCollisionFrameUC63();
+    if (!IsValid(SelfCompUC63)) SelfCompUC63=nullptr;
+    if (!IsValid(OtherCompUC63)) OtherCompUC63=HitUC63.GetComponent();
+    if (!IsValid(OtherCompUC63)) OtherCompUC63=nullptr;
+    if (!IsValid(OtherActorUC63)) OtherActorUC63=HitUC63.GetActor();
+    if (!IsValid(OtherActorUC63) && OtherCompUC63) OtherActorUC63=OtherCompUC63->GetOwner();
+    if (!IsValid(OtherActorUC63)) OtherActorUC63=nullptr;
+    auto& H=HumanPositionUC6;
+    const bool bTurn=bHumanTurnPhysicsActive341 && HumanTurnId34!=0;
+    const bool bReplay=H.bActive && H.bCollisionAuditUC63 && H.Turn==HumanTurnId34 && H.Instance==HumanTurnInstance34;
+    const bool bCapsule=SelfCompUC63 && SelfCompUC63==GetCapsuleComponent();
+    const TCHAR* Source=bMoveBlocked?TEXT("MOVE_BLOCKED"):TEXT("NOTIFY_HIT");
+    const bool bReport=CollisionBudgetUC63.Record(bMoveBlocked,bTurn);
+    if (bReplay)
+    {
+        H.CollisionUC63.Native.Add(bMoveBlocked,HitUC63.bBlockingHit,HitUC63.bStartPenetrating,bCapsule,!bReport);
+        H.LastCollisionFrameUC63=static_cast<int64>(GFrameCounter);
+        H.LastCollisionActorUC63=GetNameSafe(OtherActorUC63);
+        H.LastCollisionComponentUC63=GetNameSafe(OtherCompUC63);
+        H.LastCollisionSourceUC63=Source;
+    }
+    const uint32 TurnUC63=bTurn?HumanTurnId34:0;
+    const int32 InstanceUC63=bTurn?HumanTurnInstance34:INDEX_NONE;
+    if (!bReport)
+    {
+        if (CollisionBudgetUC63.Suppressed==1)
+            SOCCER_TRACE_EVENT83(this,TurnUC63,InstanceUC63,TEXT("HUMAN_UC63_HIT_LIMIT"),
+                FString::Printf(TEXT("hitFrame=%llu emitted=%d firstSuppressedSource=%s firstSuppressedActor=%s"),
+                    static_cast<unsigned long long>(GFrameCounter),CollisionBudgetUC63.Emitted,Source,*GetNameSafe(OtherActorUC63)));
+        return;
+    }
+    const UCharacterMovementComponent* MovementUC63=GetCharacterMovement();
+    const float Elapsed=bTurn?FMath::Max(0.f,GetWorld()->GetTimeSeconds()-HumanTurnStartTime34):-1.f;
+    const ASoccerBall* BallUC63=IsValid(ControlledBall)?ControlledBall:nullptr;
+    if (!BallUC63)
+    {
+        if (auto* RondoUC63=ASoccerRondoGameMode::Find(this)) BallUC63=RondoUC63->GetBall();
+        else if (IsValid(MatchManager)) BallUC63=MatchManager->GetSoccerBall();
+    }
+    if (!IsValid(BallUC63)) BallUC63=nullptr;
+    const FVector ActorPos=GetActorLocation();
+    const FVector BallPos=BallUC63?BallUC63->GetActorLocation():FVector::ZeroVector;
+    const FVector BallVel=BallUC63?BallUC63->GetBallPhysicsVelocity():FVector::ZeroVector;
+    const FString Other=HumanCollisionOtherUC63(this,OtherActorUC63,OtherCompUC63);
+    SOCCER_TRACE_EVENT83(this,TurnUC63,InstanceUC63,TEXT("HUMAN_UC63_HIT"),
+        FString::Printf(TEXT("source=%s hitFrame=%llu frameIndex=%d stage=%s order=%u state=%d turnMode=%d pendingMode=%d elapsedS=%.6f contactSucceeded=%d selfMoved=%d blocking=%d penetrating=%d capsule=%d selfComp=%s selfChannel=%d selfProfile=%s responseToOther=%d responseToSelf=%d movementMode=%d customMode=%d rootMotion=%d tackleFall=%d actor=%s velocity=%s accel=%s hitLocation=%s impactPoint=%s hitNormal=%s impactNormal=%s sweepStart=%s sweepEnd=%s hitFraction=%.6f hitDistanceCm=%.6f penetrationCm=%.6f bone=%s item=%d impulseProvided=%d impulse=%s normalAlong=%.6f ballKnown=%d controlled=%d reach=%.6f revision=%d ball=%s ballVelocity=%s %s"),
+            Source,static_cast<unsigned long long>(GFrameCounter),CollisionBudgetUC63.Notify+CollisionBudgetUC63.MoveBlocked,
+            bReplay?TEXT("PRECONTACT_REPLAY"):(bTurn?TEXT("TURN_OTHER"):TEXT("NON_TURN")),
+            ChainedAutoPassSequence3439,static_cast<int32>(SoccerControlState),static_cast<int32>(ActiveHumanTurnKickMode343104),
+            static_cast<int32>(PendingKickMode),Elapsed,bTurn && bHumanTurnContactSucceeded341?1:0,bSelfMovedUC63?1:0,
+            HitUC63.bBlockingHit?1:0,HitUC63.bStartPenetrating?1:0,SelfCompUC63?(bCapsule?1:0):-1,
+            *GetNameSafe(SelfCompUC63),SelfCompUC63?static_cast<int32>(SelfCompUC63->GetCollisionObjectType()):-1,
+            *(SelfCompUC63?SelfCompUC63->GetCollisionProfileName().ToString():FString(TEXT("None"))),
+            SelfCompUC63 && OtherCompUC63?static_cast<int32>(SelfCompUC63->GetCollisionResponseToChannel(OtherCompUC63->GetCollisionObjectType())):-1,
+            SelfCompUC63 && OtherCompUC63?static_cast<int32>(OtherCompUC63->GetCollisionResponseToChannel(SelfCompUC63->GetCollisionObjectType())):-1,
+            MovementUC63?static_cast<int32>(MovementUC63->MovementMode):-1,MovementUC63?static_cast<int32>(MovementUC63->CustomMovementMode):-1,
+            MovementUC63 && MovementUC63->HasAnimRootMotion()?1:0,IsTackleFallReactionActive()?1:0,*ActorPos.ToString(),*GetVelocity().ToString(),
+            *(MovementUC63?MovementUC63->GetCurrentAcceleration().ToString():FVector::ZeroVector.ToString()),
+            *HitLocationUC63.ToString(),*HitUC63.ImpactPoint.ToString(),*HitNormalUC63.ToString(),*HitUC63.ImpactNormal.ToString(),
+            *HitUC63.TraceStart.ToString(),*HitUC63.TraceEnd.ToString(),HitUC63.Time,HitUC63.Distance,HitUC63.PenetrationDepth,
+            *HitUC63.BoneName.ToString(),HitUC63.Item,bMoveBlocked?0:1,*ImpulseUC63.ToString(),bReplay?FVector::DotProduct(H.Incoming,HitNormalUC63):0.f,
+            BallUC63?1:0,BallUC63 && BallUC63==ControlledBall?1:0,BallUC63?FVector::Dist2D(ActorPos,BallPos):-1.f,
+            BallUC63?BallUC63->GetTrajectoryRevision():-1,*BallPos.ToString(),*BallVel.ToString(),*Other));
+}
+
+void AThirdPersonCppCharacter::TraceHumanBodyContestUC63(const ASoccerCharacterBase* OtherPlayer,bool bHumanDisplaced,bool bPushResolved,
+    float OwnDrive,float OtherDrive,float NetTowardOther,bool bRearPressure,bool bRearSurprise,
+    const FVector& PushDirection,float RequestedSpeedChange,float RequestedPersistence,float PushAlpha)
+{
+    if (!CanAuditHumanCollisionUC63() || !IsValid(OtherPlayer)) return;
+    auto& H=HumanPositionUC6;
+    const bool bTurn=bHumanTurnPhysicsActive341 && HumanTurnId34!=0;
+    const bool bReplay=H.bActive && H.bCollisionAuditUC63 && H.Turn==HumanTurnId34 && H.Instance==HumanTurnInstance34;
+    if (bReplay)
+    {
+        ++H.CollisionUC63.BodyContests;
+        if (bHumanDisplaced && bPushResolved) ++H.CollisionUC63.ReceivedPushes;
+        H.LastContestFrameUC63=static_cast<int64>(GFrameCounter);
+        H.LastContestActorUC63=GetNameSafe(OtherPlayer);
+    }
+    const uint32 TurnUC63=bTurn?HumanTurnId34:0;
+    const int32 InstanceUC63=bTurn?HumanTurnInstance34:INDEX_NONE;
+    const ASoccerBall* BallUC63=IsValid(ControlledBall)?ControlledBall:(IsValid(MatchManager)?MatchManager->GetSoccerBall():nullptr);
+    if (!IsValid(BallUC63)) BallUC63=nullptr;
+    const FString Other=HumanCollisionOtherUC63(this,OtherPlayer,OtherPlayer->GetCapsuleComponent());
+    SOCCER_TRACE_EVENT83(this,TurnUC63,InstanceUC63,TEXT("HUMAN_UC63_BODY_CONTEST"),
+        FString::Printf(TEXT("contestFrame=%llu order=%u stage=%s elapsedS=%.6f displaced=%s ownDrive=%.6f otherDrive=%.6f netTowardOther=%.6f rearPressure=%d rearSurprise=%d brace=%d ownMovementAlpha=%.6f pushAlpha=%.6f requestedSpeedChange=%.6f requestedPersistence=%.6f pushDirection=%s separation=%.6f actor=%s velocity=%s reach=%.6f revision=%d %s"),
+            static_cast<unsigned long long>(GFrameCounter),ChainedAutoPassSequence3439,
+            bReplay?TEXT("PRECONTACT_REPLAY"):(bTurn?TEXT("TURN_OTHER"):TEXT("NON_TURN")),
+            bTurn?FMath::Max(0.f,GetWorld()->GetTimeSeconds()-HumanTurnStartTime34):-1.f,
+            bPushResolved?(bHumanDisplaced?TEXT("HUMAN"):TEXT("OTHER")):TEXT("NONE"),OwnDrive,OtherDrive,NetTowardOther,
+            bRearPressure?1:0,bRearSurprise?1:0,GetSoccerIsBracingPhysicalContact()?1:0,GetGroundBodyContestOwnMovementAlpha(),
+            PushAlpha,RequestedSpeedChange,RequestedPersistence,*PushDirection.ToString(),
+            FVector::Dist2D(GetActorLocation(),OtherPlayer->GetActorLocation()),*GetActorLocation().ToString(),*GetVelocity().ToString(),
+            BallUC63?FVector::Dist2D(GetActorLocation(),BallUC63->GetActorLocation()):-1.f,BallUC63?BallUC63->GetTrajectoryRevision():-1,*Other));
+}
+
+void AThirdPersonCppCharacter::TraceHumanCollisionSweepUC63(bool bArm,const FVector& ActorStart,const FVector& ActorEnd)
+{
+    if (!CanAuditHumanCollisionUC63()) return;
+    auto& H=HumanPositionUC6;
+    UCapsuleComponent* CapsuleUC63=GetCapsuleComponent();
+    UWorld* WorldUC63=GetWorld();
+    FHitResult HitUC63;
+    FVector Start=ActorStart,End=ActorEnd;
+    float Radius=0.f,HalfHeight=0.f;
+    bool bValid=false,bBlocked=false;
+    if (IsValid(CapsuleUC63) && GetActorEnableCollision() && WorldUC63 && !ActorStart.ContainsNaN() && !ActorEnd.ContainsNaN() &&
+        FVector::Dist2D(ActorStart,ActorEnd)>=.05f &&
+        (CapsuleUC63->GetCollisionEnabled()==ECollisionEnabled::QueryOnly ||
+         CapsuleUC63->GetCollisionEnabled()==ECollisionEnabled::QueryAndPhysics))
+    {
+        Radius=CapsuleUC63->GetScaledCapsuleRadius();
+        HalfHeight=CapsuleUC63->GetScaledCapsuleHalfHeight();
+        const FVector CapsuleOffset=CapsuleUC63->GetComponentLocation()-GetActorLocation();
+        Start+=CapsuleOffset;
+        End+=CapsuleOffset;
+        if (Radius>0.f && HalfHeight>=Radius && !Start.ContainsNaN() && !End.ContainsNaN())
+        {
+            FCollisionQueryParams Params(SCENE_QUERY_STAT(HumanUC63Capsule),false,this);
+            FCollisionResponseParams Responses;
+            CapsuleUC63->InitSweepCollisionParams(Params,Responses);
+            Params.AddIgnoredActor(this);
+            Params.bFindInitialOverlaps=true;
+            bValid=true;
+            // Current-world snapshot: no movement, hit dispatch, impulse or collision setting changes.
+            bBlocked=WorldUC63->SweepSingleByChannel(HitUC63,Start,End,CapsuleUC63->GetComponentQuat(),
+                CapsuleUC63->GetCollisionObjectType(),FCollisionShape::MakeCapsule(Radius,HalfHeight),Params,Responses);
+        }
+    }
+    const AActor* OtherActorUC63=HitUC63.GetActor();
+    const UPrimitiveComponent* OtherCompUC63=HitUC63.GetComponent();
+    if (!IsValid(OtherActorUC63)) OtherActorUC63=nullptr;
+    if (!IsValid(OtherCompUC63)) OtherCompUC63=nullptr;
+    if (bArm)
+    {
+        H.CollisionUC63.bArmQueryValid=bValid;
+        H.CollisionUC63.bArmQueryHit=bBlocked;
+        H.ArmQueryActorUC63=GetNameSafe(OtherActorUC63);
+        H.ArmQueryComponentUC63=GetNameSafe(OtherCompUC63);
+    }
+    else if (bValid)
+    {
+        ++H.CollisionUC63.StepQueries;
+        if (bBlocked) ++H.CollisionUC63.StepQueryHits;
+    }
+    const FString Other=HumanCollisionOtherUC63(this,OtherActorUC63,OtherCompUC63);
+    SOCCER_TRACE_EVENT83(this,H.Turn,H.Instance,TEXT("HUMAN_UC63_PATH"),
+        FString::Printf(TEXT("kind=%s snapshotFrame=%llu sample=%d order=%u valid=%d blocked=%d penetrating=%d floorLike=%d radius=%.6f halfHeight=%.6f pathCm=%.6f channel=%d start=%s end=%s hitLocation=%s impactPoint=%s normal=%s impactNormal=%s fraction=%.6f penetrationCm=%.6f normalAlong=%.6f %s"),
+            bArm?TEXT("ARM_SNAPSHOT"):TEXT("AFTER_STEP_SNAPSHOT"),static_cast<unsigned long long>(GFrameCounter),H.Progress.Samples,
+            ChainedAutoPassSequence3439,bValid?1:0,bBlocked?1:0,HitUC63.bStartPenetrating?1:0,
+            bBlocked && FMath::Abs(HitUC63.ImpactNormal.Z)>.7f?1:0,Radius,HalfHeight,FVector::Dist2D(Start,End),
+            IsValid(CapsuleUC63)?static_cast<int32>(CapsuleUC63->GetCollisionObjectType()):-1,
+            *Start.ToString(),*End.ToString(),*HitUC63.Location.ToString(),*HitUC63.ImpactPoint.ToString(),
+            *HitUC63.Normal.ToString(),*HitUC63.ImpactNormal.ToString(),HitUC63.Time,HitUC63.PenetrationDepth,
+            FVector::DotProduct(H.Incoming,HitUC63.Normal),*Other));
+}
+
+void AThirdPersonCppCharacter::TraceHumanCollisionStepUC63(const SoccerTurnFramePredictionUC55::FProgressStepUC551& Step,
+    float Elapsed,float Dt,const FVector& Actual,float Along)
+{
+    if (!CanAuditHumanCollisionUC63()) return;
+    auto& H=HumanPositionUC6;
+    const FVector LateralAxis=FVector::CrossProduct(FVector::UpVector,H.Incoming);
+    const float LateralStep=FVector::DotProduct(Actual-H.LastObserved,LateralAxis);
+    const auto Evidence=H.CollisionUC63.Observe(Step.Expected,Step.Actual,LateralStep,Step.bLimited);
+    if (!Evidence.bValid || (!Evidence.bAnomaly && !Evidence.HasNative() && Evidence.BodyContestDelta==0)) return;
+    const UCharacterMovementComponent* MovementUC63=GetCharacterMovement();
+    const UPrimitiveComponent* BaseUC63=GetMovementBase();
+    const ASoccerBall* BallUC63=IsValid(ControlledBall)?ControlledBall:nullptr;
+    const FVector BallPos=BallUC63?BallUC63->GetActorLocation():FVector::ZeroVector;
+    const FVector BallVel=BallUC63?BallUC63->GetBallPhysicsVelocity():FVector::ZeroVector;
+    SOCCER_TRACE_EVENT83(this,H.Turn,H.Instance,TEXT("HUMAN_UC63_STEP"),
+        FString::Printf(TEXT("sample=%d fromFrame=%llu toFrame=%llu order=%u elapsedS=%.6f dtS=%.6f cmdPrev=%.6f expectedStepCm=%.6f actualStepCm=%.6f longErrorCm=%.6f lateralStepCm=%.6f alongCm=%.6f replayCm=%.6f deficitCm=%.6f anomalous=%d limited=%d nativeNotify=%d nativeMoveBlocked=%d nativeBlocking=%d nativePenetrating=%d nativeCapsule=%d nativeSuppressed=%d bodyContests=%d lastContestFrame=%lld lastContestActor=%s brace=%d ownMovementAlpha=%.6f lastHitFrame=%lld lastHitActor=%s lastHitComp=%s lastHitSource=%s mode=%d customMode=%d rootMotion=%d tackleFall=%d movementBase=%s previousActor=%s actor=%s expectedEnd=%s velocity=%s acceleration=%s reach=%.6f revision=%d ball=%s ballVelocity=%s"),
+            H.Progress.Samples,static_cast<unsigned long long>(H.LastFrame),static_cast<unsigned long long>(GFrameCounter),
+            ChainedAutoPassSequence3439,Elapsed,Dt,H.LastCommand,Step.Expected,Step.Actual,Evidence.LongError,Evidence.LateralDelta,
+            Along,H.Replay,Step.CumulativeDeficit,Evidence.bAnomaly?1:0,Step.bLimited?1:0,Evidence.NotifyDelta,Evidence.MoveBlockedDelta,
+            Evidence.BlockingDelta,Evidence.PenetratingDelta,Evidence.CapsuleDelta,Evidence.SuppressedDelta,
+            Evidence.BodyContestDelta,static_cast<long long>(H.LastContestFrameUC63),*H.LastContestActorUC63,
+            GetSoccerIsBracingPhysicalContact()?1:0,GetGroundBodyContestOwnMovementAlpha(),
+            static_cast<long long>(H.LastCollisionFrameUC63),*H.LastCollisionActorUC63,*H.LastCollisionComponentUC63,*H.LastCollisionSourceUC63,
+            MovementUC63?static_cast<int32>(MovementUC63->MovementMode):-1,MovementUC63?static_cast<int32>(MovementUC63->CustomMovementMode):-1,
+            MovementUC63 && MovementUC63->HasAnimRootMotion()?1:0,IsTackleFallReactionActive()?1:0,*GetNameSafe(BaseUC63),
+            *H.LastObserved.ToString(),*Actual.ToString(),*(H.LastObserved+H.Incoming*Step.Expected).ToString(),
+            *GetVelocity().ToString(),*(MovementUC63?MovementUC63->GetCurrentAcceleration().ToString():FVector::ZeroVector.ToString()),
+            BallUC63?FVector::Dist2D(Actual,BallPos):-1.f,BallUC63?BallUC63->GetTrajectoryRevision():-1,*BallPos.ToString(),*BallVel.ToString()));
+    if (Evidence.bAnomaly && Step.Expected>=.05f)
+        TraceHumanCollisionSweepUC63(false,H.LastObserved,H.LastObserved+H.Incoming*Step.Expected);
+}
+
+void AThirdPersonCppCharacter::TraceHumanCollisionSummaryUC63(const TCHAR* Reason,bool bContact,float Elapsed,
+    float UniformError,float ReplayError)
+{
+    if (!CanAuditHumanCollisionUC63()) return;
+    const auto& H=HumanPositionUC6;
+    const auto& E=H.CollisionUC63;
+    const ASoccerBall* BallUC63=IsValid(ControlledBall)?ControlledBall:nullptr;
+    SOCCER_TRACE_EVENT83(this,H.Turn,H.Instance,TEXT("HUMAN_UC63_SUMMARY"),
+        FString::Printf(TEXT("reason=%s notifyObserved=%d order=%u elapsedS=%.6f uniformErrorCm=%.6f replayValid=%d replayErrorCm=%.6f samples=%d anomalous=%d maxAbsLongErrorCm=%.6f maxAbsLateralStepCm=%.6f nativeNotify=%d nativeMoveBlocked=%d nativeBlocking=%d nativePenetrating=%d nativeCapsule=%d nativeSuppressed=%d bodyContests=%d receivedPushes=%d lastContestFrame=%lld lastContestActor=%s lastHitFrame=%lld lastHitActor=%s lastHitComp=%s lastHitSource=%s armQueryValid=%d armQueryHit=%d armQueryActor=%s armQueryComp=%s afterStepQueries=%d afterStepHits=%d reach=%.6f revision=%d actor=%s ball=%s"),
+            Reason,bContact?1:0,ChainedAutoPassSequence3439,Elapsed,UniformError,H.bReplayValid?1:0,ReplayError,
+            H.Progress.Samples,E.Anomalies,E.MaxLongError,E.MaxLateralDelta,E.Native.Notify,E.Native.MoveBlocked,E.Native.Blocking,
+            E.Native.Penetrating,E.Native.Capsule,E.Native.Suppressed,E.BodyContests,E.ReceivedPushes,
+            static_cast<long long>(H.LastContestFrameUC63),*H.LastContestActorUC63,static_cast<long long>(H.LastCollisionFrameUC63),
+            *H.LastCollisionActorUC63,*H.LastCollisionComponentUC63,*H.LastCollisionSourceUC63,
+            E.bArmQueryValid?1:0,E.bArmQueryHit?1:0,*H.ArmQueryActorUC63,*H.ArmQueryComponentUC63,E.StepQueries,E.StepQueryHits,
+            BallUC63?FVector::Dist2D(GetActorLocation(),BallUC63->GetActorLocation()):-1.f,BallUC63?BallUC63->GetTrajectoryRevision():-1,
+            *GetActorLocation().ToString(),*(BallUC63?BallUC63->GetActorLocation().ToString():FVector::ZeroVector.ToString())));
+}
+
 void AThirdPersonCppCharacter::ArmHumanPositionUC6()
 {
     using namespace SoccerTurnFramePredictionUC55;
@@ -8677,6 +8969,7 @@ void AThirdPersonCppCharacter::ArmHumanPositionUC6()
     Trial.NominalDistance=HumanDistanceUC6(Trial.Initial,Hit,Trial.Brake,Trial.bStrong,Trial.Reference,Trial.Model,true);
     Trial.MarkerFrame=HumanMarkerFrameUC6(Hit,Trial.Model,true);
     Trial.bActive=true;
+    Trial.bCollisionAuditUC63=CanAuditHumanCollisionUC63();
     HumanPositionUC6=Trial;
     const auto& H=HumanPositionUC6;
     const auto& Plan=HumanCommitUC61;
@@ -8702,6 +8995,13 @@ void AThirdPersonCppCharacter::ArmHumanPositionUC6()
             H.Model.Friction,H.Model.Deceleration,H.Model.SubStep,
             SoccerTurnPhysics341::BrakeDistance(H.Initial,H.Hit,H.Brake,H.bStrong,H.Reference),H.NominalDistance,
             H.MarkerFrame,HumanDistanceUC6(H.Initial,H.MarkerFrame,H.Brake,H.bStrong,H.Reference,H.Model,true)));
+    if (H.bCollisionAuditUC63)
+    {
+        // Use the existing nominal contact-frame horizon. This is an obstacle
+        // snapshot, not a replacement for the actual movement or contact solver.
+        const float TravelUC63=HumanDistanceUC6(H.Initial,H.MarkerFrame,H.Brake,H.bStrong,H.Reference,H.Model,false);
+        TraceHumanCollisionSweepUC63(true,H.Origin,H.Origin+H.Incoming*TravelUC63);
+    }
 }
 
 void AThirdPersonCppCharacter::ObserveHumanPositionUC6()
@@ -8744,6 +9044,15 @@ void AThirdPersonCppCharacter::ObserveHumanPositionUC6()
             SOCCER_TRACE_EVENT83(this,H.Turn,H.Instance,TEXT("HUMAN_UC61_REPLAY_INVALID"),
                 FString::Printf(TEXT("gap=%d badDelta=%d ground=%d clock=%d nan=%d dtS=%.6f elapsedS=%.6f lastElapsedS=%.6f"),
                     bGap?1:0,bBadDelta?1:0,bGround?1:0,bClock?1:0,Actual.ContainsNaN()?1:0,Dt,Elapsed,H.LastElapsed));
+        if (H.bReplayValid && H.bCollisionAuditUC63 && CanAuditHumanCollisionUC63())
+        {
+            SOCCER_TRACE_EVENT83(this,H.Turn,H.Instance,TEXT("HUMAN_UC63_REPLAY_INVALID"),
+                FString::Printf(TEXT("order=%u gap=%d badDelta=%d ground=%d clock=%d nan=%d dtS=%.6f elapsedS=%.6f mode=%d customMode=%d rootMotion=%d notifyHits=%d moveBlocks=%d actor=%s velocity=%s"),
+                    ChainedAutoPassSequence3439,bGap?1:0,bBadDelta?1:0,bGround?1:0,bClock?1:0,Actual.ContainsNaN()?1:0,Dt,Elapsed,
+                    MoveUC6?static_cast<int32>(MoveUC6->MovementMode):-1,MoveUC6?static_cast<int32>(MoveUC6->CustomMovementMode):-1,
+                    MoveUC6 && MoveUC6->HasAnimRootMotion()?1:0,H.CollisionUC63.Native.Notify,H.CollisionUC63.Native.MoveBlocked,
+                    *Actual.ToString(),*GetVelocity().ToString()));
+        }
         H.bReplayValid=false;
     }
     if (H.bReplayValid)
@@ -8752,6 +9061,7 @@ void AThirdPersonCppCharacter::ObserveHumanPositionUC6()
         H.Replay+=BrakedSpeed(Cmd,Dt,H.Model)*Dt;
         const float Along=FVector::DotProduct(Actual-H.Origin,H.Incoming);
         const auto Step=H.Progress.Observe(H.Replay,Along);
+        if (H.bCollisionAuditUC63) TraceHumanCollisionStepUC63(Step,Elapsed,Dt,Actual,Along);
         if (CVarHumanAuditUC61.GetValueOnGameThread()!=0 && H.Progress.Samples<=64)
         {
             UAnimInstance* AnimUC61=HumanTurnAnim34.Get();
@@ -8819,6 +9129,8 @@ void AThirdPersonCppCharacter::FinishHumanPositionUC6(const TCHAR* Reason,bool b
             H.Replay,H.bReplayValid?Error(H.Replay):-1.f,H.bReplayValid?1:0,H.FirstObserved,
             H.Progress.Samples,H.Progress.Limited,H.Progress.MaxConsecutive,H.Progress.MaxCumulativeDeficit,
             H.bReplayValid && H.Progress.IsSuspect()?1:0,FVector::Dist2D(Actual,H.LastObserved)));
+    if (H.bCollisionAuditUC63)
+        TraceHumanCollisionSummaryUC63(Reason,bContact,Elapsed,Error(Uniform),H.bReplayValid?Error(H.Replay):-1.f);
 }
 #endif
 
