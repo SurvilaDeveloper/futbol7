@@ -138,6 +138,54 @@ namespace SoccerTurnFramePredictionUC55
         return Result;
     }
 
+    // UC6 (human shadow predictor): no launch interval. In the human trace
+    // the montage starts at the end of the arm frame; subsequent movement
+    // uses the previous command. Retain the synchronized brake reference
+    // used by the human's actual movement, not the AI brake profile.
+    inline float HumanIntervalSpeedUC6(float Initial,float CommandElapsed,float Duration,
+        bool bStrong,float Reference,float Seconds,const FModel& Model)
+    {
+        return BrakedSpeed(SoccerTurnPhysics341::BrakeSpeed(Initial,CommandElapsed,Duration,bStrong,Reference),
+            Seconds,Model);
+    }
+
+    inline float HumanFirstStepUC6(const FModel& Model,bool bVariable)
+    {
+        const float First=Model.FirstFollowFrameUC551;
+        return bVariable && SupportedFrame(First) && First>=Model.FutureFrame &&
+            First-Model.FutureFrame<=.00301f?First:Model.FutureFrame;
+    }
+
+    // Return the predicted first tick at/after the marker. The exact
+    // nominal marker horizon is also evaluated independently at arm.
+    inline float HumanMarkerFrameUC6(float Hit,const FModel& Model,bool bVariable)
+    {
+        if (!Model.IsValid() || !std::isfinite(Hit) || Hit<=0.f || Hit>2.f) return 0.f;
+        const float First=HumanFirstStepUC6(Model,bVariable);
+        if (Hit<=First) return First;
+        return First+std::ceil(std::max(0.f,(Hit-First)/Model.FutureFrame-1.e-5f))*Model.FutureFrame;
+    }
+
+    inline float HumanDistanceUC6(float Initial,float Elapsed,float Duration,bool bStrong,
+        float Reference,const FModel& Model,bool bVariable)
+    {
+        if (!Model.IsValid() || !std::isfinite(Initial) || !std::isfinite(Elapsed) ||
+            !std::isfinite(Duration) || !std::isfinite(Reference) ||
+            Initial<=0.f || Elapsed<=0.f || Duration<=0.f || Duration>2.f || Reference<0.f)
+            return 0.f;
+        const float First=HumanFirstStepUC6(Model,bVariable);
+        float Result=0.f;
+        for (int I=0; I<256; ++I)
+        {
+            const float Start=I==0?0.f:First+(I-1)*Model.FutureFrame;
+            const float Step=I==0?First:Model.FutureFrame;
+            if (Start>=Elapsed || Start>=Duration) break;
+            Result+=HumanIntervalSpeedUC6(Initial,Start,Duration,bStrong,Reference,Step,Model)*
+                std::min(Step,Elapsed-Start);
+        }
+        return Result;
+    }
+
     // UC5.5.1 observation only: compare actual signed travel along the launch
     // direction with the replay using ACTUAL deltas. A short first sample can
     // include launch + first following frame. Low travel is evidence of a

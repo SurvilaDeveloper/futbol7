@@ -7,6 +7,7 @@
 #include "SoccerTurnPlanner3422.h"
 #include "SoccerAutoPassPreparation34310532.h"
 #include "SoccerAutoPassDestination34310535.h"
+#include "SoccerTurnFramePredictionUC55.h"
 #include "ThirdPersonCppCharacter.generated.h"
 
 class ASoccerBall;
@@ -1359,6 +1360,32 @@ private:
         float HumanTurnFootRescueDistance341 = 30.f;
     UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|Human Physics 341")
         bool bSyncHumanTurnBrakeToContact3431053852 = true;
+    // UC6: exporter-only shadow model; never used to select or execute a turn.
+    UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|UC6 Diagnostics")
+        bool bLogHumanPositionUC6 = true;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    SoccerTurnFramePredictionUC55::FFrameHistory HumanFrameHistoryUC6;
+    uint64 HumanHistoryFrameUC6 = static_cast<uint64>(-1);
+    struct FHumanPositionUC6
+    {
+        bool bActive=false, bReplayValid=true, bStrong=false, bArmObserved=false;
+        uint32 Turn=0;
+        int32 Instance=INDEX_NONE;
+        uint64 ArmFrame=0, LastFrame=0;
+        FVector Origin=FVector::ZeroVector, Incoming=FVector::ZeroVector;
+        FVector LastObserved=FVector::ZeroVector;
+        float Initial=0.f, Hit=0.f, Brake=0.f, Reference=0.f, Rate=0.f;
+        float ArmPose=0.f, Replay=0.f, LastElapsed=0.f, LastCommand=0.f;
+        float FirstObserved=0.f, NominalDistance=0.f, MarkerFrame=0.f;
+        SoccerTurnFramePredictionUC55::FModel Model;
+        SoccerTurnFramePredictionUC55::FProgressUC551 Progress;
+    };
+    FHumanPositionUC6 HumanPositionUC6;
+    void UpdateHumanHistoryUC6(float DeltaTime);
+    void ArmHumanPositionUC6();
+    void ObserveHumanPositionUC6();
+    void FinishHumanPositionUC6(const TCHAR* Reason,bool bContact);
+#endif
     bool bHumanTurnResumeLogged3431053852 = false;
     bool bHumanTurnPhysicsActive341 = false;
     bool bUC4RotationOwned = false;
