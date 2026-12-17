@@ -1398,6 +1398,12 @@ private:
         SoccerTurnPlanner3422::FCandidate TurnCandidate;
         SoccerTurnFramePredictionUC55::FModel Model;
         TArray<FSoccerBallTrajectorySample> Samples;
+        // UC6.2 diagnostic extension, separate from the actual search prefix.
+        bool bPoseAuditUC62=false, bActivePoseUC62=false, bExtendedUC62=false;
+        float AssetRateUC62=1.f, HorizonUC62=0.f;
+        float ForecastPoseUC62=-1.f, ForecastTimeUC62=-1.f;
+        float ForecastStaticUC62=-1.f, ForecastDynamicUC62=-1.f;
+        TArray<FSoccerBallTrajectorySample> ExtendedSamplesUC62;
     };
     FHumanCommitUC61 HumanCommitUC61;
     SoccerTurnFramePredictionUC55::FModel MakeHumanFrameModelUC61(float Frame) const;
@@ -1405,7 +1411,7 @@ private:
         const TArray<FSoccerBallTrajectorySample>& Samples,
         const SoccerTurnApproachPlanner343101::FResult& Result,uint32 PlanId,
         const TCHAR* Route,const TCHAR* Stage,float Remaining,
-        const SoccerAutoPassPreparation34310532::FStep* Step=nullptr);
+        const SoccerAutoPassPreparation34310532::FStep* Step=nullptr,double LiveMsUC62=-1.0);
     void TraceHumanCommitUC61(const SoccerTurnApproachPlanner343101::FInput& In,
         const TArray<FSoccerBallTrajectorySample>& Samples,
         const SoccerTurnApproachPlanner343101::FCandidate& Candidate,

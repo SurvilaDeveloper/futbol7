@@ -221,6 +221,22 @@ namespace SoccerTurnApproachPlanner343101
                             LocalFeet=SampledPose.Feet;
                         }
                     }
+                    else if (In.bHumanDynamicPoseUC62 && In.bHumanFrameContactUC61 && In.HumanFrameModelUC61.IsValid())
+                    {
+                        // Same human clock and sample times as UC6.1. Only
+                        // substitute the source foot/toe geometry, not yaw,
+                        // motion, the ball trajectory or the contact limit.
+                        const float PoseOffsetUC62=(LocalTime-C.Hit)*Rate;
+                        if (FMath::Abs(PoseOffsetUC62)>1.e-5f)
+                        {
+                            if (!In.SampleHumanFeetUC62 || !In.SampleHumanFeetUC62(PoseOffsetUC62,SampledPose))
+                                { Why=EReject::PoseUC51; break; }
+                            for (const FVector& FootUC62 : SampledPose.Feet)
+                                if (FootUC62.ContainsNaN()) { Why=EReject::PoseUC51; break; }
+                            if (Why!=EReject::None) break;
+                            LocalFeet=SampledPose.Feet;
+                        }
+                    }
                     for (int32 Side=0; Side<2; ++Side)
                     {
                         const float D=Turn::SegmentDistance(Ball,Pose.TransformPosition(LocalFeet[2*Side]),Pose.TransformPosition(LocalFeet[2*Side+1]));

@@ -62,6 +62,11 @@ namespace SoccerTurnApproachPlanner343101
         bool bHumanFrameContactUC61 = false;
         bool bHumanContactScopeUC61 = false; // adapter diagnostic context only
         SoccerTurnFramePredictionUC55::FModel HumanFrameModelUC61;
+        // UC6.2: human authored foot pose at each existing contact sample.
+        // Separate opt-in from AI and position prediction. Offset is signed
+        // seconds from the marker at authored rate 1 (adapter applies RateScale).
+        bool bHumanDynamicPoseUC62 = false;
+        TFunction<bool(float,FContactPoseUC51&)> SampleHumanFeetUC62;
     };
     enum class EReject : uint8 { None, Path, Speed, Family, Start, Body, Time, Height, Reach, Direction, Foot, SelfPathUC433, PoseUC51, Count };
     struct FCandidate
