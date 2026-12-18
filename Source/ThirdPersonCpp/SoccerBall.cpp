@@ -35,6 +35,8 @@
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarFieldClearUC672(TEXT("Soccer.UC672.Enabled"),1,
+        TEXT("1: adaptive and emergency field clearance angles. 0: UC6.7.1 selector."));
     TAutoConsoleVariable<int32> CVarFieldClearUC671(TEXT("Soccer.UC671.Enabled"),1,
         TEXT("Rotate eligible field clearances away from imminent self-contact. 0: audit only."));
     TAutoConsoleVariable<int32> CVarClearUC67(TEXT("Soccer.UC67.Enabled"),1,
@@ -3904,13 +3906,16 @@ void ASoccerBall::AdjustFieldClearanceUC671(ASoccerAICharacter* BotUC671,FVector
     if (!IsValid(BotUC671)||BotUC671->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper) return;
     const FVector OriginalUC671=LaunchUC671;
     FChoice ChoiceUC671;
+    const bool bExtendedUC672=CVarFieldClearUC672.GetValueOnGameThread()!=0;
     const auto ReportUC671=[&](const TCHAR* ReasonUC671)
     {
         SOCCER_TRACE_EVENT83(BotUC671,0,INDEX_NONE,TEXT("BALL_UC671_EXIT"),
-            FString::Printf(TEXT("bot=%s serialBefore=%u reason=%s risk=%d fixedGap=%.4f movingGap=%.4f hitS=%.6f candidateDeg=%.2f gapCm=%.4f blocked=%d original=%s final=%s"),
+            FString::Printf(TEXT("bot=%s serialBefore=%u reason=%s risk=%d fixedGap=%.4f movingGap=%.4f hitS=%.6f candidateDeg=%.2f gapCm=%.4f blocked=%d original=%s final=%s extended=%d dynamicOnly=%d adaptive=%d emergency=%d initialCm=%.4f gap40Cm=%.4f forwardDot=%.5f awayDot=%.5f"),
                 *BotUC671->GetName(),TargetKickLaunchSerial,ReasonUC671,ChoiceUC671.bRisk?1:0,
                 ChoiceUC671.Fixed,ChoiceUC671.Moving,ChoiceUC671.Hit,ChoiceUC671.Angle,ChoiceUC671.Gap,
-                ChoiceUC671.Blocked,*OriginalUC671.ToString(),*LaunchUC671.ToString()));
+                ChoiceUC671.Blocked,*OriginalUC671.ToString(),*LaunchUC671.ToString(),
+                bExtendedUC672?1:0,ChoiceUC671.bDynamic?1:0,ChoiceUC671.bAdaptive?1:0,ChoiceUC671.bEmergency?1:0,
+                ChoiceUC671.Initial,ChoiceUC671.Gap40,ChoiceUC671.ForwardDot,ChoiceUC671.AwayDot));
         (void)ReasonUC671;
     };
     if (BotUC671->IsAIKickMontageActive()) { ReportUC671(TEXT("MONTAGE")); return; }
@@ -3966,7 +3971,7 @@ void ASoccerBall::AdjustFieldClearanceUC671(ASoccerAICharacter* BotUC671,FVector
             if (Obstructs(OtherInputUC671,VelocityUC671)) return false;
         return true;
     };
-    ChoiceUC671=Choose(InputUC671,AttackUC671,AwayUC671,LaneUC671);
+    ChoiceUC671=Choose(InputUC671,AttackUC671,AwayUC671,LaneUC671,bExtendedUC672);
     if (!ChoiceUC671.bRisk) { ReportUC671(TEXT("BELOW_THRESHOLD")); return; }
     if (ChoiceUC671.Angle==0.f) { ReportUC671(TEXT("NO_SAFE_EXIT")); return; }
     if (CVarFieldClearUC671.GetValueOnGameThread()==0) { ReportUC671(TEXT("AUDIT_ONLY")); return; }
