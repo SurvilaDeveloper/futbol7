@@ -37,6 +37,8 @@
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarDynamicEdgeUC662(TEXT("Soccer.UC662.Enabled"),1,
+        TEXT("1: require a reachable forecast for shallow static/deep moving bot pass risk. 0: UC6.6.1 behavior."));
     TAutoConsoleVariable<int32> CVarPassExitUC66(TEXT("Soccer.UC66.Enabled"),1,
         TEXT("1: bounded bot direct pass preparation for imminent self-contact. 0: UC6.5 gameplay."));
 	template <typename TWorldContext>
@@ -1839,7 +1841,11 @@ void ASoccerAIController::TracePassDispatchUC661(ASoccerAICharacter* Bot,ASoccer
 {
 #if WITH_EDITOR
     if (!IsValid(Bot)||!GetWorld()||!IsValid(MatchManager)) return;
-    const ASoccerBall* LiveUC661=MatchManager->GetSoccerBall();
+    ASoccerBall* LiveUC661=MatchManager->GetSoccerBall();
+#if WITH_EDITORONLY_DATA
+    if (IsValid(LiveUC661)&&LiveUC661->CanAuditBallUC64())
+        LiveUC661->ArmPassAuditUC662(Bot,Receiver,Target,RouteUC661,bRetryUC661);
+#endif
     const auto& PreviousUC661=PassPrepUC66;
     const float AgeUC661=GetWorld()->GetTimeSeconds()-PreviousUC661.Start;
     const bool bRecentUC661=PreviousUC661.Bot.Get()==Bot&&PreviousUC661.Ball.Get()==LiveUC661&&
@@ -1884,10 +1890,10 @@ bool ASoccerAIController::BeginPassPrepUC66(ASoccerAICharacter* Bot,ASoccerChara
         {
             const ASoccerBall* LiveUC661=IsValid(MatchManager)?MatchManager->GetSoccerBall():nullptr;
             SOCCER_TRACE_EVENT83(Bot,0,INDEX_NONE,TEXT("AI_UC661_DECISION"),
-                FString::Printf(TEXT("route=%s reason=%s selected=%d bot=%s receiver=%s serialBefore=%u sequence=%u target=%s speed=%.3f valid=%d risk=%d movingOnly=%d fixedGap=%.5f movingGap=%.5f hitS=%.6f shift=%.2f horizonS=%.5f predictedPlayer=%s predictedBall=%s predictedGap=%.4f"),
+                FString::Printf(TEXT("route=%s reason=%s selected=%d bot=%s receiver=%s serialBefore=%u sequence=%u target=%s speed=%.3f valid=%d risk=%d movingOnly=%d dynamicEdge=%d fixedGap=%.5f movingGap=%.5f hitS=%.6f shift=%.2f horizonS=%.5f predictedPlayer=%s predictedBall=%s predictedGap=%.4f"),
                     RouteUC661,WhyUC661,bSelected?1:0,*Bot->GetName(),*GetNameSafe(Receiver),
                     IsValid(LiveUC661)?LiveUC661->GetTargetKickLaunchSerial():0u,Bot->GetAIPossessionSequence(),
-                    *Target.ToString(),Speed,Exit.bValid?1:0,Exit.bRisk?1:0,Exit.bMovingOnly?1:0,Exit.FixedGap,
+                    *Target.ToString(),Speed,Exit.bValid?1:0,Exit.bRisk?1:0,Exit.bMovingOnly?1:0,Exit.bDynamicEdgeUC662?1:0,Exit.FixedGap,
                     Exit.MovingGap,Exit.HitTime,Exit.Shift,PlanUC661.Time,
                     *FVector(PlanUC661.Player.X,PlanUC661.Player.Y,PlanUC661.Player.Z).ToString(),
                     *FVector(PlanUC661.Ball.X,PlanUC661.Ball.Y,PlanUC661.Ball.Z).ToString(),PlanUC661.Gap));
@@ -1917,6 +1923,11 @@ bool ASoccerAIController::BeginPassPrepUC66(ASoccerAICharacter* Bot,ASoccerChara
     }
     Exit=Ball->PreviewPassExitUC66(Bot,Target,Speed,MinTime,MaxTime,bPoke?nullptr:&PlanUC661);
     if (!Exit.bValid) return DecisionUC661(TEXT("INVALID_PREVIEW"));
+    if (!Exit.bRisk&&Exit.bDynamicEdgeUC662&&!bPoke&&CVarDynamicEdgeUC662.GetValueOnGameThread()!=0)
+    {
+        if (PlanUC661.Time<=0.f) return DecisionUC661(TEXT("EDGE_NO_PLAN"));
+        Exit.bRisk=true;
+    }
     if (!Exit.bRisk) return DecisionUC661(TEXT("BELOW_THRESHOLD"));
     if (Exit.Shift==0.f&&(bPoke||PlanUC661.Time<=0.f)) return DecisionUC661(TEXT("NO_ALTERNATIVE"));
     const FVector B=Ball->GetActorLocation(), P=Bot->GetActorLocation();

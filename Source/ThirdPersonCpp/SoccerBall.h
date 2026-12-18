@@ -102,6 +102,8 @@ public:
 
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     bool CanAuditBallUC64() const;
+    void ArmPassAuditUC662(ASoccerAICharacter* PasserUC662,ASoccerCharacterBase* ReceiverUC662,
+        const FVector& TargetUC662,const TCHAR* RouteUC662,bool bRetryUC662);
     void RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicker,const TCHAR* IntentUC64,
         const TCHAR* RouteUC64,const TCHAR* MethodUC64,float RequestedUC64,const FVector& Before,
         const FVector& Origin,int32 RevisionBefore,uint32 SerialBefore);
@@ -339,6 +341,19 @@ protected:
 private:
     friend struct FSoccerBallPostPhysicsTick24;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    struct FPassAuditUC662
+    {
+        TWeakObjectPtr<ASoccerAICharacter> Passer;
+        TWeakObjectPtr<ASoccerCharacterBase> Receiver;
+        FVector Target=FVector::ZeroVector;
+        FString Route;
+        float Start=0.f;
+        uint32 Serial=0,Id=0;
+        uint64 Frame=0;
+        bool bRetry=false,bActive=false,bReleased=false,bTouch=false;
+    };
+    FPassAuditUC662 PendingPassUC662,LivePassUC662;
+    void SamplePassAuditUC662(bool bNextUC662,const ASoccerCharacterBase* NextUC662);
     struct FBallObservationUC64
     {
         bool bValid=false;

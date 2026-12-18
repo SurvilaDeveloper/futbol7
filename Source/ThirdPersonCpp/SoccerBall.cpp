@@ -1818,6 +1818,92 @@ namespace
     }
 }
 
+void ASoccerBall::ArmPassAuditUC662(ASoccerAICharacter* PasserUC662,ASoccerCharacterBase* ReceiverUC662,
+    const FVector& TargetUC662,const TCHAR* RouteUC662,bool bRetryUC662)
+{
+    auto& A=PendingPassUC662;
+    A=FPassAuditUC662();
+    if (!IsValid(PasserUC662)||!IsValid(ReceiverUC662)||!CanAuditBallUC64()) return;
+    A.Passer=PasserUC662;
+    A.Receiver=ReceiverUC662;
+    A.Route=RouteUC662;
+    A.Target=TargetUC662;
+    A.Start=GetWorld()->GetTimeSeconds();
+    A.Serial=GetTargetKickLaunchSerial();
+    A.bRetry=bRetryUC662;
+    A.bActive=true;
+}
+
+// Observe first actual control, independently of the short self-hit window.
+// An intervening launch or rule touch alone never credits a completed pass.
+void ASoccerBall::SamplePassAuditUC662(bool bNextUC662,const ASoccerCharacterBase* NextUC662)
+{
+    auto& A=LivePassUC662;
+    if (!A.bActive) return;
+    ASoccerAICharacter* FromUC662=A.Passer.Get();
+    ASoccerCharacterBase* ToUC662=A.Receiver.Get();
+    if (!CanAuditBallUC64()||!IsValid(FromUC662))
+    {
+        A=FPassAuditUC662();
+        return;
+    }
+    const float AgeUC662=GetWorld()->GetTimeSeconds()-A.Start;
+    const auto* M=IsValid(CachedMatchManager)&&CachedMatchManager->GetSoccerBall()==this?
+        CachedMatchManager:nullptr;
+    const ASoccerCharacterBase* HolderUC662=M?M->GetPossessingCharacter():nullptr;
+    const ASoccerCharacterBase* TouchUC662=M?M->GetLastTouchCharacter():nullptr;
+    const auto EmitUC662=[&](const TCHAR* ResultUC662)
+    {
+        SOCCER_TRACE_EVENT83(FromUC662,0,INDEX_NONE,TEXT("BALL_UC662_PASS"),
+            FString::Printf(TEXT("launchId=%u launchSerial=%u result=%s route=%s retry=%d elapsedS=%.6f bot=%s receiver=%s owner=%s lastTouch=%s nextKicker=%s nextTeam=%d botTeam=%d target=%s receiverPos=%s ball=%s"),
+                A.Id,A.Serial,ResultUC662,*A.Route,A.bRetry?1:0,AgeUC662,*FromUC662->GetName(),
+                *GetNameSafe(ToUC662),*GetNameSafe(HolderUC662),*GetNameSafe(TouchUC662),
+                *GetNameSafe(NextUC662),IsValid(NextUC662)?static_cast<int32>(NextUC662->GetTeam()):-1,
+                static_cast<int32>(FromUC662->GetTeam()),*A.Target.ToString(),
+                *(ToUC662?ToUC662->GetActorLocation():FVector::ZeroVector).ToString(),*GetActorLocation().ToString()));
+    };
+    if (!bNextUC662&&A.Frame==GFrameCounter)
+    {
+        A.bReleased=!FromUC662->IsAIPossessingBall()||FromUC662->GetControlledAIBall()!=this;
+        EmitUC662(TEXT("BEGIN"));
+        return;
+    }
+    const TCHAR* EndUC662=nullptr;
+    if (!IsValid(ToUC662)||AgeUC662<0.f) EndUC662=TEXT("INVALIDATED");
+    else if (AgeUC662>2.25f) EndUC662=TEXT("TIMEOUT");
+    else if (M&&(M->GetMatchPlayState()!=ESoccerMatchPlayState::Playing||
+        !M->IsMatchPeriodGameplayActive()||M->IsHalfTimeFieldTransitionActive())) EndUC662=TEXT("STOPPAGE");
+    else if (bNextUC662) EndUC662=TEXT("NEXT_LAUNCH");
+    else if (!M) EndUC662=TEXT("NO_MANAGER");
+    else
+    {
+        if (!A.bTouch&&IsValid(TouchUC662)&&TouchUC662!=FromUC662)
+        {
+            A.bTouch=true;
+            EmitUC662(TEXT("OTHER_RULE_TOUCH"));
+        }
+        bool bControlUC662=false;
+        if (IsValid(HolderUC662))
+        {
+            if (const auto* AIUC662=Cast<ASoccerAICharacter>(HolderUC662))
+                bControlUC662=AIUC662->IsAIPossessingBall()&&AIUC662->GetControlledAIBall()==this;
+            else if (const auto* HumanUC662=Cast<AThirdPersonCppCharacter>(HolderUC662))
+                bControlUC662=HumanUC662->HasHumanLogicalBallControl();
+            else bControlUC662=HolderUC662->GetSoccerIsPossessingBall();
+        }
+        if (!bControlUC662) A.bReleased=true;
+        else if (HolderUC662==ToUC662) EndUC662=TEXT("RECEIVED");
+        else if (HolderUC662!=FromUC662)
+            EndUC662=HolderUC662->GetTeam()==FromUC662->GetTeam()?TEXT("TEAMMATE"):TEXT("INTERCEPTED");
+        else if (A.bReleased) EndUC662=TEXT("REGAINED");
+    }
+    if (EndUC662)
+    {
+        EmitUC662(EndUC662);
+        A=FPassAuditUC662();
+    }
+}
+
 bool ASoccerBall::CanAuditBallUC64() const
 {
     return SoccerTraceBridge83::Active() && CVarBallAuditUC64.GetValueOnGameThread()!=0 && GetWorld();
@@ -2127,6 +2213,7 @@ void ASoccerBall::RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicke
     const FVector& Origin,int32 RevisionBefore,uint32 SerialBefore)
 {
     if (!CanAuditBallUC64()) return;
+    SamplePassAuditUC662(true,ExplicitKicker);
     // For the previous trajectory, use the snapshot captured BEFORE the new
     // launch; not the new launch velocity already installed in the body.
     EndBallAuditUC64(TEXT("NEXT_LAUNCH"),Origin,Before,RevisionBefore,ExplicitKicker);
@@ -2154,6 +2241,21 @@ void ASoccerBall::RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicke
             FString::Printf(TEXT("serialBefore=%u revisionBefore=%d input=%.6f before=%s originBefore=%s ballPos=%s after=%s speedXY=%.6f speed3D=%.6f %s"),
                 SerialBefore,RevisionBefore,RequestedUC64,*Before.ToString(),*Origin.ToString(),*W.Origin.ToString(),
                 *W.LaunchVelocity.ToString(),W.LaunchVelocity.Size2D(),W.LaunchVelocity.Size(),*Context));
+    }
+    if (PendingPassUC662.bActive)
+    {
+        const float WaitUC662=GetWorld()->GetTimeSeconds()-PendingPassUC662.Start;
+        if (W.bKickerKnown&&PendingPassUC662.Passer.Get()==ExplicitKicker&&W.Intent==TEXT("PASS")&&
+            PendingPassUC662.Serial==SerialBefore&&WaitUC662>=0.f&&WaitUC662<=1.5f)
+        {
+            LivePassUC662=PendingPassUC662;
+            LivePassUC662.Start=GetWorld()->GetTimeSeconds();
+            LivePassUC662.Frame=GFrameCounter;
+            LivePassUC662.Serial=W.Serial;
+            LivePassUC662.Id=W.Timeline.Id;
+            SamplePassAuditUC662(false,nullptr);
+        }
+        PendingPassUC662=FPassAuditUC662();
     }
     BeginSelfAuditUC65();
     ObserveBallUC64(TEXT("LAUNCH"));
@@ -2314,6 +2416,11 @@ void ASoccerBall::Tick(float DeltaTime)
     Super::Tick(DeltaTime);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     ObserveBallUC64(TEXT("PRIMARY_ENTRY"));
+    if (PendingPassUC662.bActive&&(!CanAuditBallUC64()||!PendingPassUC662.Passer.IsValid()||
+        !PendingPassUC662.Passer->IsAIKickMontageActive()||GetWorld()->GetTimeSeconds()-PendingPassUC662.Start>1.5f))
+        PendingPassUC662=FPassAuditUC662();
+    if (LivePassUC662.bActive&&LivePassUC662.Frame!=GFrameCounter)
+        SamplePassAuditUC662(false,nullptr);
 #endif
     KickDiag24LastPrimaryFrame = GFrameCounter;
     if (!bKickDiag24PostPhysicsActive)

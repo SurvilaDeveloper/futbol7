@@ -3,9 +3,16 @@
 
 namespace SoccerPassExitUC66
 {
+    // A shallow static intersection can hide deep intrusion during motion.
+    inline bool DynamicEdgeUC662(float StaticGap,float MovingGap,float HitS)
+    {
+        return StaticGap>-3.f && StaticGap<0.f && MovingGap<=-12.f &&
+            HitS>=0.f && HitS<=.030f;
+    }
+
     struct FExit
     {
-        bool bValid=false,bRisk=false,bClear=false,bMovingOnly=false;
+        bool bValid=false,bRisk=false,bClear=false,bMovingOnly=false,bDynamicEdgeUC662=false;
         float FixedGap=0.f,MovingGap=0.f,HitTime=-1.f,Shift=0.f;
     };
     inline FExit Evaluate(const SoccerSelfContactAuditUC65::FInput& I,bool bSearch=true)
@@ -26,6 +33,9 @@ namespace SoccerPassExitUC66
             Moving.HitTime<=.030f&&Fixed.MinClearance>=0.f&&Fixed.MinClearance<=.75f&&
             Moving.MinClearance<=-6.f;
         E.bRisk=E.bRisk||E.bMovingOnly;
+        // Separate candidate flag preserves existing lateral fallback and poke rules.
+        E.bDynamicEdgeUC662=E.bValid&&!Fixed.bInitialOverlap&&Moving.bEligible&&
+            DynamicEdgeUC662(E.FixedGap,E.MovingGap,E.HitTime);
         if (!E.bRisk||!bSearch) return E;
         const float Speed=std::sqrt(I.Velocity.X*I.Velocity.X+I.Velocity.Y*I.Velocity.Y);
         if (Speed<1.f) return E;
