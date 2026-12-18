@@ -42,6 +42,8 @@ namespace
     TAutoConsoleVariable<int32> CVarClearUC67(TEXT("Soccer.UC67.Enabled"),1,
         TEXT("Skip repeated keeper foot clearances while the same ball is already exiting."));
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarReachUC681(TEXT("Soccer.UC681.Audit"),1,
+        TEXT("Sample post-launch foot poses against the no-kick trajectory during UC68 traces."));
     TAutoConsoleVariable<int32> CVarShotAuditUC68(TEXT("Soccer.UC68.Audit"),1,
         TEXT("Shot diagnostics in editor. Requires active trace and UC64 audit."));
     TAutoConsoleVariable<int32> CVarBallAuditUC64(TEXT("Soccer.UC64.Audit"),1,
@@ -93,6 +95,14 @@ namespace
                     PlayerVelocity = Kicker->GetVelocity();
                 }
             }
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+            if (bAuditCaptureUC64 && CVarShotAuditUC68.GetValueOnGameThread() && CVarReachUC681.GetValueOnGameThread() &&
+                (UC13Human.IsValid()?FCString::Strcmp(UC13Intent,TEXT("SHOT"))==0:
+                    (Kicker.IsValid() && Intent==ESoccerKickIntentDiag1::Shot)))
+            {
+                if (!Ball.BuildDiagnosticTrajectory34224(.62f,.02f,NoKick681)) NoKick681.Reset();
+            }
+#endif
         }
         ~FScopedBallLaunchDiag1()
         {
@@ -111,6 +121,13 @@ namespace
             }
 #endif
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+            if (!bLaunchCalled && bAuditCaptureUC64)
+            {
+                if (UC13Human.IsValid() && FCString::Strcmp(UC13Intent,TEXT("SHOT"))==0)
+                    Ball.CancelShotUC681(UC13Human.Get(),TEXT("LAUNCH_NOT_APPLIED"));
+                else if (Kicker.IsValid() && Intent==ESoccerKickIntentDiag1::Shot)
+                    Ball.CancelShotUC681(Kicker.Get(),TEXT("LAUNCH_NOT_APPLIED"));
+            }
             if (bLaunchCalled && bAuditCaptureUC64)
             {
                 const ASoccerCharacterBase* ExplicitUC64=UC13Human.IsValid()?
@@ -118,7 +135,7 @@ namespace
                 Ball.RecordBallLaunchUC64(ExplicitUC64,
                     UC13Human.IsValid()?UC13Intent:(Kicker.IsValid()?SoccerKickIntentNameDiag1(Intent):TEXT("UNKNOWN")),
                     UC13Human.IsValid()?UC13Route:(Kicker.IsValid()?TEXT("AI_SCOPE"):TEXT("UNSCOPED")),
-                    Method,Requested,AuditBeforeUC64,AuditOriginUC64,AuditRevisionUC64,AuditSerialUC64,Exec68,Calc68,Flight68);
+                    Method,Requested,AuditBeforeUC64,AuditOriginUC64,AuditRevisionUC64,AuditSerialUC64,Exec68,Calc68,Flight68,NoKick681);
             }
 #endif
         }
@@ -147,6 +164,7 @@ namespace
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
         FVector Exec68=FVector::ZeroVector, Calc68=FVector::ZeroVector;
         float Flight68=-1.f;
+        TArray<FSoccerBallTrajectorySample> NoKick681;
         bool bAuditCaptureUC64=false;
         FVector AuditBeforeUC64=FVector::ZeroVector, AuditOriginUC64=FVector::ZeroVector;
         int32 AuditRevisionUC64=0;
@@ -2020,6 +2038,7 @@ void ASoccerBall::TickShotsUC68()
 {
     if (!CanAuditBallUC64() || !CVarShotAuditUC68.GetValueOnGameThread())
     {
+        if (ReachUC681.Id) ReachUC681=FWindowUC681();
         HistoryUC68.Reset();
         OrdersUC68.Reset();
         FollowUC68.Reset();
@@ -2470,7 +2489,7 @@ void ASoccerBall::InterruptBallAuditUC64(const TCHAR* Reason)
 
 void ASoccerBall::RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicker,const TCHAR* IntentUC64,
     const TCHAR* RouteUC64,const TCHAR* MethodUC64,float RequestedUC64,const FVector& Before,
-    const FVector& Origin,int32 RevisionBefore,uint32 SerialBefore,const FVector& ExecTargetUC68,const FVector& CalculatedUC68,float FlightUC68)
+    const FVector& Origin,int32 RevisionBefore,uint32 SerialBefore,const FVector& ExecTargetUC68,const FVector& CalculatedUC68,float FlightUC68,const TArray<FSoccerBallTrajectorySample>& NoKick681)
 {
     if (!CanAuditBallUC64()) return;
     SamplePassAuditUC662(true,ExplicitKicker);
@@ -2502,10 +2521,14 @@ void ASoccerBall::RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicke
                 SerialBefore,RevisionBefore,RequestedUC64,*Before.ToString(),*Origin.ToString(),*W.Origin.ToString(),
                 *W.LaunchVelocity.ToString(),W.LaunchVelocity.Size2D(),W.LaunchVelocity.Size(),*Context));
     }
+    if (ReachUC681.Id) EndReachUC681(TEXT("NEXT_LAUNCH"));
     if (CVarShotAuditUC68.GetValueOnGameThread()!=0)
     {
         if (W.Intent==TEXT("SHOT") && W.Kicker.IsValid())
+        {
             ShotLaunchUC68(ExecTargetUC68,CalculatedUC68,FlightUC68,RequestedUC64);
+            if (CVarReachUC681.GetValueOnGameThread()) BeginReachUC681(Before,Origin,NoKick681);
+        }
         CloseOrdersUC68(true);
     }
     if (W.Intent==TEXT("CLEAR")&&W.Kicker.IsValid())
@@ -2685,6 +2708,7 @@ void ASoccerBall::TickPassiveContactPostPhysics24(float DeltaTime)
     SampleRollingCalibration343105381(TEXT("POST"));
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     SampleBallUC64(TEXT("POST_PHYSICS"));
+    SampleReachUC681(TEXT("POST"));
 #endif
 }
 
@@ -2697,6 +2721,7 @@ void ASoccerBall::Tick(float DeltaTime)
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     ObserveBallUC64(TEXT("PRIMARY_ENTRY"));
     TickShotsUC68();
+    if (!bKickDiag24PostPhysicsActive) SampleReachUC681(TEXT("PRIMARY"));
     if (PendingPassUC662.bActive&&(!CanAuditBallUC64()||!PendingPassUC662.Passer.IsValid()||
         !PendingPassUC662.Passer->IsAIKickMontageActive()||GetWorld()->GetTimeSeconds()-PendingPassUC662.Start>1.5f))
         PendingPassUC662=FPassAuditUC662();
@@ -5525,6 +5550,145 @@ namespace
     }
 }
 
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+// The trajectory is captured before the kick. The skeleton is only read, never advanced.
+void ASoccerBall::CancelShotUC681(const ASoccerCharacterBase* Shooter681,const TCHAR* Why681)
+{
+    if (!OrdersUC68.Num() || !IsValid(Shooter681) || !CanAuditBallUC64() ||
+        !CVarShotAuditUC68.GetValueOnGameThread() || !CVarReachUC681.GetValueOnGameThread()) return;
+    for (int32 I681=OrdersUC68.Num()-1;I681>=0;--I681)
+    {
+        const auto& O681=OrdersUC68[I681];
+        if (O681.Shooter.Get()!=Shooter681) continue;
+        if (ASoccerCharacterBase* T681=GetBallAuditTransportUC64(Shooter681))
+        {
+            SOCCER_TRACE_EVENT83(T681,0,INDEX_NONE,TEXT("BALL_UC681_CANCEL"),
+                FString::Printf(TEXT("orderId=%u shooter=%s path=%s reason=%s elapsedS=%.6f distanceXY=%.3f player=%s ball=%s ballVel=%s"),
+                O681.Id,*Shooter681->GetName(),*O681.Path,Why681?Why681:TEXT("UNKNOWN"),
+                GetWorld()->GetTimeSeconds()-O681.Start,FVector::Dist2D(Shooter681->GetActorLocation(),GetActorLocation()),
+                *Shooter681->GetActorLocation().ToString(),*GetActorLocation().ToString(),*GetBallPhysicsVelocity().ToString()));
+        }
+        OrdersUC68.RemoveAtSwap(I681,1,false);
+        break;
+    }
+}
+
+void ASoccerBall::BeginReachUC681(const FVector& Incoming681,const FVector& Origin681,
+    const TArray<FSoccerBallTrajectorySample>& Path681)
+{
+    ASoccerCharacterBase* K681=WindowUC64.Kicker.Get();
+    ASoccerCharacterBase* T681=GetBallAuditTransportUC64(K681);
+    if (!K681 || !T681) return;
+    auto& R681=ReachUC681;
+    R681.Id=WindowUC64.Timeline.Id;
+    R681.Start=GetWorld()->GetTimeSeconds();
+    R681.Shooter=K681;
+    R681.Origin=Origin681;
+    R681.Radius=GetBallRadiusCm();
+    R681.Path=Path681;
+    const TCHAR* Source681=TEXT("LIVE");
+    if (!R681.Path.Num())
+    {
+        Source681=TEXT("PREVIEW_ZERO_SPIN");
+        if (FVector::Dist(GetActorLocation(),Origin681)>0.5f ||
+            !BuildPredictedTrajectoryInternal(.62f,.02f,R681.Path,&Incoming681,false))
+        {
+            R681.Path.Reset();
+            Source681=TEXT("UNAVAILABLE");
+        }
+    }
+    USkeletalMeshComponent* M681=K681->GetMesh();
+    UAnimInstance* A681=M681?M681->GetAnimInstance():nullptr;
+    UAnimMontage* Montage681=A681?A681->GetCurrentActiveMontage():nullptr;
+    const FAnimMontageInstance* Inst681=Montage681?A681->GetActiveInstanceForMontage(Montage681):nullptr;
+    R681.bMontage=Montage681!=nullptr;
+    R681.Instance=Inst681?Inst681->GetInstanceID():INDEX_NONE;
+    int32 LM681=0,RM681=0;
+    const float L681=FootCenterUC68(M681,true,Origin681,LM681);
+    const float H681=FootCenterUC68(M681,false,Origin681,RM681);
+    if (LM681==2 && RM681==2) R681.Initial=FMath::Min(L681,H681)-R681.Radius;
+    SOCCER_TRACE_EVENT83(T681,0,INDEX_NONE,TEXT("BALL_UC681_BEGIN"),
+        FString::Printf(TEXT("launchId=%u shooter=%s montage=%s instance=%d source=%s samples=%d origin=%s incoming=%s initialGap=%.3f radius=%.3f"),
+        R681.Id,*K681->GetName(),*GetNameSafe(Montage681),R681.Instance,Source681,R681.Path.Num(),
+        *Origin681.ToString(),*Incoming681.ToString(),R681.Initial,R681.Radius));
+}
+
+void ASoccerBall::SampleReachUC681(const TCHAR* Phase681)
+{
+    auto& R681=ReachUC681;
+    if (!R681.Id) return;
+    if (!CanAuditBallUC64() || !CVarShotAuditUC68.GetValueOnGameThread() || !CVarReachUC681.GetValueOnGameThread())
+    {
+        R681=FWindowUC681();
+        return;
+    }
+    const float Age681=GetWorld()->GetTimeSeconds()-R681.Start;
+    if (Age681<0.f || Age681>.6001f) { EndReachUC681(TEXT("HORIZON")); return; }
+    if (Age681<=R681.Last) return;
+    ASoccerCharacterBase* K681=R681.Shooter.Get();
+    USkeletalMeshComponent* M681=K681?K681->GetMesh():nullptr;
+    if (!M681) { EndReachUC681(TEXT("MESH_LOST")); return; }
+    UAnimInstance* A681=M681->GetAnimInstance();
+    UAnimMontage* Montage681=A681?A681->GetCurrentActiveMontage():nullptr;
+    const FAnimMontageInstance* Inst681=Montage681?A681->GetActiveInstanceForMontage(Montage681):nullptr;
+    if (R681.bMontage && (!Inst681 || Inst681->GetInstanceID()!=R681.Instance))
+    { EndReachUC681(TEXT("INSTANCE_END_OR_CHANGE")); return; }
+    if (!R681.bMontage && Montage681) { EndReachUC681(TEXT("NEW_MONTAGE")); return; }
+    ASoccerCharacterBase* T681=GetBallAuditTransportUC64(K681);
+    if (!T681) return;
+    FVector Pred681=FVector::ZeroVector, Speed681=FVector::ZeroVector;
+    bool bObstacle681=false,bBounce681=false;
+    const bool bValid681=SampleTurnTrajectory34221(R681.Path,Age681,Pred681,Speed681,bObstacle681,bBounce681);
+    for (const auto& P681:R681.Path)
+        if (P681.TimeFromNow<=Age681 && P681.bHitObstacle) R681.bObstacle=true;
+    R681.bObstacle|=bObstacle681;
+    float F681[2]={-999.f,-999.f}, D681[2]={-999.f,-999.f};
+    for (int32 Side681=0;Side681<2;++Side681)
+    {
+        int32 Mode681=0;
+        const float Center681=FootCenterUC68(M681,Side681==0,R681.Origin,Mode681);
+        if (Mode681!=2) continue;
+        F681[Side681]=Center681-R681.Radius;
+        if (Age681>0.f) R681.Fixed[Side681].Observe(Age681,F681[Side681]);
+        if (!bValid681) continue;
+        D681[Side681]=FootCenterUC68(M681,Side681==0,Pred681,Mode681)-R681.Radius;
+        if (Age681>0.f && !R681.bObstacle) R681.Moving[Side681].Observe(Age681,D681[Side681]);
+    }
+    R681.Last=Age681;
+    SOCCER_TRACE_EVENT83(T681,0,INDEX_NONE,TEXT("BALL_UC681_POSE"),
+        FString::Printf(TEXT("launchId=%u phase=%s ageS=%.6f cursorS=%.6f weight=%.4f fixedL=%.3f fixedR=%.3f predValid=%d predicted=%s predL=%.3f predR=%.3f obstacle=%d bounce=%d player=%s actualBall=%s"),
+        R681.Id,Phase681,Age681,Montage681?A681->Montage_GetPosition(Montage681):-1.f,Inst681?Inst681->GetWeight():-1.f,
+        F681[0],F681[1],bValid681?1:0,*Pred681.ToString(),D681[0],D681[1],R681.bObstacle?1:0,bBounce681?1:0,
+        *K681->GetActorLocation().ToString(),*GetActorLocation().ToString()));
+}
+
+void ASoccerBall::EndReachUC681(const TCHAR* Why681)
+{
+    auto& R681=ReachUC681;
+    ASoccerCharacterBase* T681=GetBallAuditTransportUC64(R681.Shooter.Get());
+    if (T681 && CanAuditBallUC64() && CVarShotAuditUC68.GetValueOnGameThread() && CVarReachUC681.GetValueOnGameThread())
+    {
+        for (int32 Model681=0;Model681<2;++Model681)
+        {
+            const FReachUC681* Feet681=Model681?R681.Moving:R681.Fixed;
+            const auto& L681=Feet681[0];
+            const auto& H681=Feet681[1];
+            const bool bPair681=L681.EarlyAt>=0.f && H681.EarlyAt>=0.f;
+            const float Min681=bPair681?FMath::Min(L681.EarlyGap,H681.EarlyGap):-999.f;
+            const bool bCompare681=bPair681 && R681.Initial!=-999.f;
+            const TCHAR* Side681=!bPair681?TEXT("UNKNOWN"):(FMath::Abs(L681.EarlyGap-H681.EarlyGap)<1.f?
+                TEXT("TIE"):(L681.EarlyGap<H681.EarlyGap?TEXT("L"):TEXT("R")));
+            SOCCER_TRACE_EVENT83(T681,0,INDEX_NONE,TEXT("BALL_UC681_END"),
+                FString::Printf(TEXT("launchId=%u model=%s stop=%s lastS=%.6f nL=%d nR=%d firstLS=%.6f firstRS=%.6f minL=%.3f minLS=%.6f minR=%.3f minRS=%.6f earlyFoot=%s earlyGap=%.3f earlyLS=%.6f earlyRS=%.6f gain120=%.3f"),
+                R681.Id,Model681?TEXT("PRED"):TEXT("FIXED"),Why681,R681.Last,L681.Count,H681.Count,L681.First,H681.First,
+                L681.Count?L681.Gap:-999.f,L681.BestAt,H681.Count?H681.Gap:-999.f,H681.BestAt,Side681,Min681,
+                L681.EarlyAt,H681.EarlyAt,bCompare681?FMath::Max(0.f,R681.Initial)-FMath::Max(0.f,Min681):-999.f));
+        }
+    }
+    R681=FWindowUC681();
+}
+
+#endif
 void ASoccerBall::BeginTurnBallTrace34221(AActor* TraceOwner34221, uint32 Id, const TCHAR* Intent,
     float StartTime, float ExpectedHit, const TArray<FSoccerBallTrajectorySample>& Baseline)
 {

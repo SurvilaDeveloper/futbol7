@@ -13336,6 +13336,9 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	{
 		if (bPlannedFreeShot6AO5)
 		{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(ControlledBall)) ControlledBall->CancelShotUC681(this,TEXT("MONTAGE_PLAY_FAILED"));
+#endif
 			UE_LOG(LogTemp, Warning, TEXT("[HumanShot6AO5] MONTAGE FAILED; cancelling planned strike"));
 			bActiveKickHasImpactedBall = true;
 			bActiveKickPhysicalContactMissed = true;
@@ -13518,6 +13521,9 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 		)
 	)
 	{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(ControlledBall)) ControlledBall->CancelShotUC681(this,!IsBallWithinHumanFootPhysicalContact(ControlledBall)?TEXT("PHYSICAL_CONTACT"):TEXT("ALIGNMENT"));
+#endif
 		if (bActiveKickUsesChargedTrajectory)
 		{
 			UE_LOG(LogTemp, Display, TEXT("[HumanShot6AO2] CONTACT MISS distance=%.1f ballSpeed=%.1f ball=%s player=%s foot=%d aligned=%d"),
@@ -13572,6 +13578,9 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 	{
 		if (!TryRegisterHumanKickTouchForRules())
 		{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(ControlledBall)) ControlledBall->CancelShotUC681(this,TEXT("RULES_REJECTED"));
+#endif
 			bActiveKickPhysicalContactMissed = true;
 			if (bActiveKickWasHumanRestartExecution)
 			{
@@ -15485,6 +15494,9 @@ void AThirdPersonCppCharacter::ReleaseHumanPhysicalPossession(
 	const TCHAR* Reason
 )
 {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(ControlledBall)) ControlledBall->CancelShotUC681(this,Reason);
+#endif
 	if (bUseAutoPassRecovery34392 && bLogChainedAutoPass3439 &&
 		(bIsAutoPassFollowActive || bAutoPassCarry34392 || AutoPassRetryUntil34392 >= 0.f ||
 			PendingKickMode == ESoccerPendingKickMode::KickAndFollow ||

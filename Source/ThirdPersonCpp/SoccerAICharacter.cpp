@@ -684,6 +684,10 @@ void ASoccerAICharacter::PossessAIBall(ASoccerBall* NewControlledBall)
 	// This prevents an old timer from kicking a ball after control changed.
 	if (bAIKickMontageActive)
 	{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(PendingAIKickBall) && !bPendingAIKickHasImpactedBall)
+            PendingAIKickBall->CancelShotUC681(this,TEXT("NEW_POSSESSION"));
+#endif
 		CancelPendingAIKickAnimation(true);
 	}
 
@@ -735,6 +739,10 @@ void ASoccerAICharacter::ReleaseAIBall(bool bStartRecoveryCooldown)
 	// bAIKickMontageActive is set, so it does not enter this branch.
 	if (bAIKickMontageActive)
 	{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(PendingAIKickBall) && !bPendingAIKickHasImpactedBall)
+            PendingAIKickBall->CancelShotUC681(this,TEXT("POSSESSION_CLEANUP"));
+#endif
 		CancelPendingAIKickAnimation(true);
 	}
 
@@ -2080,6 +2088,10 @@ void ASoccerAICharacter::CancelAIKickMontageBeforeImpact()
 {
 	if (bAIKickMontageActive && !bPendingAIKickHasImpactedBall)
 	{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(PendingAIKickBall) && !bPendingAIKickHasImpactedBall)
+            PendingAIKickBall->CancelShotUC681(this,TEXT("EXTERNAL_CANCEL"));
+#endif
 		CancelPendingAIKickAnimation(true);
 	}
 }
@@ -3222,6 +3234,10 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 		LogIssue51(TEXT("STATE_OR_CARRIER"));
         if (IsValid(PendingAIKickBall))
         {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(PendingAIKickBall) && !bPendingAIKickHasImpactedBall)
+            PendingAIKickBall->CancelShotUC681(this,TEXT("STATE_OR_CARRIER"));
+#endif
             PendingAIKickBall->LogKickMissDiag1(this, PendingKickIntentDiag1, TEXT("STATE_OR_CARRIER"));
             bKickDiagContactMissLogged = true;
         }
@@ -3248,6 +3264,10 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
 			UE_LOG(LogTemp, Display, TEXT("[AIKickContact2] CANCEL actor=%s reason=physical_contact distance=%.1f"), *GetName(), FVector::Dist2D(GetActorLocation(), BallToKick->GetActorLocation()));
 		}
         LogIssue51(TEXT("PHYSICAL_CONTACT_MISSED"));
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(PendingAIKickBall) && !bPendingAIKickHasImpactedBall)
+            PendingAIKickBall->CancelShotUC681(this,TEXT("PHYSICAL_CONTACT"));
+#endif
         BallToKick->LogKickMissDiag1(this, PendingKickIntentDiag1, TEXT("PHYSICAL_CONTACT"));
         bKickDiagContactMissLogged = true;
 		// A moving ball escaped before the authored contact frame. Missing the
@@ -3287,6 +3307,10 @@ void ASoccerAICharacter::PerformPendingAIKickImpact()
             bKickDiagContactMissLogged = true;
             // The ordinary montage released logical possession at start.
             // Do not restore/freeze/teleport a ball that has kept moving.
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(PendingAIKickBall) && !bPendingAIKickHasImpactedBall)
+            PendingAIKickBall->CancelShotUC681(this,TEXT("SELF_PATH"));
+#endif
             CancelPendingAIKickAnimation(false);
             if (GetWorld())
                 for (TActorIterator<ASoccerMatchManager> It(GetWorld()); It; ++It)
@@ -3441,6 +3465,10 @@ void ASoccerAICharacter::CancelPendingAIKickAnimation(
 	UAnimMontage* MontageToStop = ActiveAIKickMontage;
 	const bool bBallAlreadyKicked = bPendingAIKickHasImpactedBall;
 	const bool bWasRestartKick = bPendingAIKickIsRestart;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(PendingAIKickBall) && !bPendingAIKickHasImpactedBall)
+            PendingAIKickBall->CancelShotUC681(this,TEXT("MONTAGE_CANCEL"));
+#endif
     if (!bBallAlreadyKicked && !bKickDiagContactMissLogged && IsValid(BallToRelease))
         BallToRelease->LogKickMissDiag1(this, PendingKickIntentDiag1, TEXT("MONTAGE_CANCEL"));
 	if (!bBallAlreadyKicked && ASoccerRondoGameMode::Find(this))
@@ -3543,6 +3571,10 @@ bool ASoccerAICharacter::ShouldCancelPendingAIKickAnimation() const
 		IsAerialActionWaitingToStart()
 		)
 	{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(PendingAIKickBall) && !bPendingAIKickHasImpactedBall)
+            PendingAIKickBall->CancelShotUC681(this,IsTackleFallReactionActive()?TEXT("FALL"):IsTackleActive()?TEXT("TACKLE"):IsTackleEvasionActive()?TEXT("EVASION"):IsAerialActionLocked()?TEXT("AERIAL_LOCK"):TEXT("AERIAL_WAIT"));
+#endif
 		return true;
 	}
 
@@ -3573,6 +3605,10 @@ bool ASoccerAICharacter::ShouldCancelPendingAIKickAnimation() const
 	if (auto* Rondo = ASoccerRondoGameMode::Find(this))
 	{
 		const auto* Carrier = Rondo->GetCarrier();
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(PendingAIKickBall) && !bPendingAIKickHasImpactedBall && Carrier && Carrier!=this)
+            PendingAIKickBall->CancelShotUC681(this,TEXT("RONDO_CARRIER"));
+#endif
 		if (Carrier && Carrier != this) return true;
 	}
 	if (UWorld* World = GetWorld())
@@ -3594,6 +3630,10 @@ bool ASoccerAICharacter::ShouldCancelPendingAIKickAnimation() const
 				PossessingCharacter != this
 				)
 			{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (IsValid(PendingAIKickBall) && !bPendingAIKickHasImpactedBall)
+            PendingAIKickBall->CancelShotUC681(this,TEXT("OTHER_CARRIER"));
+#endif
 				return true;
 			}
 

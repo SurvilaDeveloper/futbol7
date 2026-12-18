@@ -105,12 +105,13 @@ public:
         float Input68,float Delay68,float Charge68=-1.f,const FVector* Pose68=nullptr,
         const FVector* Contact68=nullptr,float Impact68=-1.f);
     void TurnSourceUC68(ASoccerCharacterBase* Shooter68,bool bNotify68);
+    void CancelShotUC681(const ASoccerCharacterBase* Shooter681,const TCHAR* Why681);
     bool CanAuditBallUC64() const;
     void ArmPassAuditUC662(ASoccerAICharacter* PasserUC662,ASoccerCharacterBase* ReceiverUC662,
         const FVector& TargetUC662,const TCHAR* RouteUC662,bool bRetryUC662);
     void RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicker,const TCHAR* IntentUC64,
         const TCHAR* RouteUC64,const TCHAR* MethodUC64,float RequestedUC64,const FVector& Before,
-        const FVector& Origin,int32 RevisionBefore,uint32 SerialBefore,const FVector& ExecTargetUC68,const FVector& CalculatedUC68,float FlightUC68);
+        const FVector& Origin,int32 RevisionBefore,uint32 SerialBefore,const FVector& ExecTargetUC68,const FVector& CalculatedUC68,float FlightUC68,const TArray<FSoccerBallTrajectorySample>& NoKick681);
 #endif
     FHumanKickSnapshot34222 CaptureHumanKick34222() const;
     void RecordHumanKick34222(const FHumanKickSnapshot34222& Snapshot,
@@ -377,6 +378,35 @@ private:
     TArray<FShotSampleUC68> HistoryUC68, FollowUC68;
     uint32 OrderSequenceUC68=0;
     float LastSampleUC68=-1.f;
+    struct FReachUC681
+    {
+        float First=-1.f, BestAt=-1.f, Gap=0.f, EarlyAt=-1.f, EarlyGap=0.f;
+        int32 Count=0;
+        void Observe(float Age681,float Gap681)
+        {
+            ++Count;
+            if (First<0.f && Gap681<=0.f) First=Age681;
+            if (BestAt<0.f || Gap681<Gap) { Gap=Gap681; BestAt=Age681; }
+            if (Age681<=0.1201f && (EarlyAt<0.f || Gap681<EarlyGap))
+            { EarlyGap=Gap681; EarlyAt=Age681; }
+        }
+    };
+    struct FWindowUC681
+    {
+        TWeakObjectPtr<ASoccerCharacterBase> Shooter;
+        TArray<FSoccerBallTrajectorySample> Path;
+        FReachUC681 Fixed[2], Moving[2];
+        FVector Origin=FVector::ZeroVector;
+        uint32 Id=0;
+        float Start=0.f, Radius=0.f, Last=-1.f, Initial=-999.f;
+        int32 Instance=INDEX_NONE;
+        bool bMontage=false, bObstacle=false;
+    };
+    FWindowUC681 ReachUC681;
+    void BeginReachUC681(const FVector& Incoming681,const FVector& Origin681,
+        const TArray<FSoccerBallTrajectorySample>& Path681);
+    void SampleReachUC681(const TCHAR* Phase681);
+    void EndReachUC681(const TCHAR* Why681);
     void TickShotsUC68();
     void ShotLaunchUC68(const FVector& Exec68,const FVector& Calc68,float Flight68,float Requested68);
     void CloseOrdersUC68(bool bAll68);
