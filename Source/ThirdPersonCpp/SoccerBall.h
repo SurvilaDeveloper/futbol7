@@ -151,6 +151,10 @@ public:
 
     UFUNCTION(BlueprintPure, Category = "Ball|Prediction")
     FVector GetBallPhysicsVelocity() const;
+    void RememberFootClearanceUC67(ASoccerAICharacter* KeeperUC67,uint32 BeforeUC67);
+    bool ContinueFootClearanceUC67(ASoccerAICharacter* KeeperUC67,const FVector& OutfieldUC67,const TCHAR* RouteUC67);
+    void TraceClearanceOrderUC67(ASoccerAICharacter* BotUC67,const TCHAR* RouteUC67,
+        const FVector& TargetUC67,float SpeedUC67,float MinUC67,float MaxUC67);
 
     // Diagnostic sequence: increments only when a target kick applies launch velocity.
     uint32 GetTargetKickLaunchSerial() const { return TargetKickLaunchSerial; }
@@ -187,7 +191,7 @@ public:
     // Does not release possession, touch physics, play audio or change the live trajectory cache.
     SoccerPassExitUC66::FExit PreviewPassExitUC66(const ASoccerAICharacter* Bot,
         const FVector& Target,float Speed,float MinTime,float MaxTime,
-        SoccerPassExitUC66::FPlan* PlanUC661=nullptr,float RemainingUC661=.28f) const;
+        SoccerPassExitUC66::FPlan* PlanUC661=nullptr,float RemainingUC661=.28f,bool bClearanceUC67=false) const;
     bool EstimateTargetKickTravelTime(const FVector& TargetLocation, float HorizontalSpeed,
         float MinTravelTime, float MaxTravelTime, bool bAirTarget, float& OutTravelTime) const;
     bool BuildPredictedTargetKickTrajectory(const FVector& TargetLocation, float HorizontalSpeed,
@@ -340,7 +344,15 @@ protected:
 
 private:
     friend struct FSoccerBallPostPhysicsTick24;
+    TWeakObjectPtr<ASoccerAICharacter> FootKeeperUC67;
+    FVector FootOriginUC67=FVector::ZeroVector;
+    float FootStartUC67=0.f;
+    uint32 FootSerialUC67=0;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TWeakObjectPtr<ASoccerAICharacter> ClearActorUC67;
+    FString ClearRouteUC67;
+    uint32 ClearSerialUC67=0;
+    float ClearOrderTimeUC67=0.f;
     struct FPassAuditUC662
     {
         TWeakObjectPtr<ASoccerAICharacter> Passer;

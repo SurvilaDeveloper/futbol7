@@ -2820,7 +2820,8 @@ private:
 
 	bool TryGoalkeeperClearBallWithFeet(
 		ASoccerAICharacter* SoccerCharacter,
-		ASoccerBall* SoccerBall
+		ASoccerBall* SoccerBall,
+        const TCHAR* RouteUC67
 	);
 
 	bool IsGoalkeeperAtFootClearanceContact(

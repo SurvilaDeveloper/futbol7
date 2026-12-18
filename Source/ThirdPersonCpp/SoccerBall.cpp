@@ -1,6 +1,7 @@
 //SoccerBall.cpp
 
 #include "SoccerBall.h"
+#include "SoccerClearanceUC67.h"
 #include "SoccerTraceBridge83.h"
 #include "SoccerPredictionRolling34222.h"
 #include "SoccerLocomotionContact34223Component.h"
@@ -33,6 +34,8 @@
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarClearUC67(TEXT("Soccer.UC67.Enabled"),1,
+        TEXT("Skip repeated keeper foot clearances while the same ball is already exiting."));
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     TAutoConsoleVariable<int32> CVarBallAuditUC64(TEXT("Soccer.UC64.Audit"),1,
         TEXT("1: UC6.4 ball launch, collision and follow-up export; 0: diagnostic off. Never changes gameplay."));
@@ -638,6 +641,7 @@ void ASoccerBall::ResetPassiveCharacterBodyContactTracking(
 void ASoccerBall::BeginKickDiag2RelativeSweep(ASoccerAICharacter* Kicker,
     ESoccerKickIntentDiag1 Intent)
 {
+    FootKeeperUC67.Reset();
     // A later launch always invalidates the previous owner's sweep history.
     KickDiag2Kicker.Reset();
     bKickDiag24FirstSamplePending = false;
@@ -2242,6 +2246,17 @@ void ASoccerBall::RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicke
                 SerialBefore,RevisionBefore,RequestedUC64,*Before.ToString(),*Origin.ToString(),*W.Origin.ToString(),
                 *W.LaunchVelocity.ToString(),W.LaunchVelocity.Size2D(),W.LaunchVelocity.Size(),*Context));
     }
+    if (W.Intent==TEXT("CLEAR")&&W.Kicker.IsValid())
+    {
+        const float DelayUC67=GetWorld()->GetTimeSeconds()-ClearOrderTimeUC67;
+        const bool bMatchedUC67=ClearActorUC67.Get()==ExplicitKicker&&ClearSerialUC67==SerialBefore&&
+            DelayUC67>=0.f&&DelayUC67<=1.5f;
+        SOCCER_TRACE_EVENT83(W.Kicker.Get(),0,INDEX_NONE,TEXT("BALL_UC67_CLEAR"),
+            FString::Printf(TEXT("launchId=%u launchSerial=%u bot=%s keeper=%d route=%s matched=%d orderDelayS=%.6f"),
+                W.Timeline.Id,W.Serial,*W.Kicker->GetName(),W.Kicker->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper?1:0,
+                bMatchedUC67?*ClearRouteUC67:TEXT("UNKNOWN"),bMatchedUC67?1:0,bMatchedUC67?DelayUC67:-1.f));
+    }
+    ClearActorUC67.Reset();
     if (PendingPassUC662.bActive)
     {
         const float WaitUC662=GetWorld()->GetTimeSeconds()-PendingPassUC662.Start;
@@ -2414,6 +2429,9 @@ void ASoccerBall::TickPassiveContactPostPhysics24(float DeltaTime)
 void ASoccerBall::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
+    if (FootKeeperUC67.IsValid()&&(!GetWorld()||!SoccerClearanceUC67::NearStrike(
+        GetWorld()->GetTimeSeconds()-FootStartUC67,FVector::Dist(GetActorLocation(),FootOriginUC67))))
+        FootKeeperUC67.Reset();
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     ObserveBallUC64(TEXT("PRIMARY_ENTRY"));
     if (PendingPassUC662.bActive&&(!CanAuditBallUC64()||!PendingPassUC662.Passer.IsValid()||
@@ -3141,6 +3159,8 @@ void ASoccerBall::OnBallHit(
         UE_LOG(LogTemp, Display, TEXT("[TurnBall34221] HIT id=%u impulse=%.1f nz=%.2f"),
             TurnBallTrace34221.Id, NormalImpulse.Size(), SafeImpactNormal.Z);
     }
+    if (bMeaningfulTrajectoryChange&&FootKeeperUC67.IsValid()&&OtherActor!=FootKeeperUC67.Get()&&
+        (SafeImpactNormal.Z<0.55f||IsGoalNetComponent(OtherComp))) FootKeeperUC67.Reset();
     if (bMeaningfulTrajectoryChange)
     {
         if (auto* Character = Cast<ASoccerCharacterBase>(OtherActor))
@@ -3559,6 +3579,7 @@ void ASoccerBall::ConfigureSessionKickAudio(USoundBase* InShortSound, USoundBase
 
 void ASoccerBall::SetPossessed(bool bNewPossessed)
 {
+    if (bNewPossessed) FootKeeperUC67.Reset();
     if (BallMesh == nullptr)
     {
         return;
@@ -3793,15 +3814,73 @@ bool ASoccerBall::CalculateTargetKickLaunch(
     return true;
 }
 
+void ASoccerBall::RememberFootClearanceUC67(ASoccerAICharacter* KeeperUC67,uint32 BeforeUC67)
+{
+    if (!GetWorld()||!IsValid(KeeperUC67)||TargetKickLaunchSerial==BeforeUC67||
+        KeeperUC67->GetPlayerRole()!=ESoccerPlayerRole::Goalkeeper) return;
+    FootKeeperUC67=KeeperUC67;
+    FootStartUC67=GetWorld()->GetTimeSeconds();
+    FootOriginUC67=GetActorLocation();
+    FootSerialUC67=TargetKickLaunchSerial;
+}
+
+bool ASoccerBall::ContinueFootClearanceUC67(ASoccerAICharacter* KeeperUC67,
+    const FVector& OutfieldUC67,const TCHAR* RouteUC67)
+{
+    if (!GetWorld()||!IsValid(KeeperUC67)||FootKeeperUC67.Get()!=KeeperUC67) return false;
+    const float AgeUC67=GetWorld()->GetTimeSeconds()-FootStartUC67;
+    const float TravelUC67=FVector::Dist(GetActorLocation(),FootOriginUC67);
+    const FVector VelocityUC67=GetBallPhysicsVelocity();
+    const FVector RadialUC67=(GetActorLocation()-KeeperUC67->GetActorLocation()).GetSafeNormal2D();
+    const float AwayUC67=FVector::DotProduct(VelocityUC67,OutfieldUC67.GetSafeNormal2D());
+    const float SeparationUC67=FVector::DotProduct(VelocityUC67-KeeperUC67->GetVelocity(),RadialUC67);
+    const bool bCandidateUC67=FootSerialUC67==TargetKickLaunchSerial&&!KeeperUC67->IsAIPossessingBall()&&
+        !RadialUC67.IsNearlyZero()&&SoccerClearanceUC67::IsContinuation(AgeUC67,TravelUC67,AwayUC67,SeparationUC67);
+    const bool bSkipUC67=bCandidateUC67&&CVarClearUC67.GetValueOnGameThread()!=0;
+    SOCCER_TRACE_EVENT83(KeeperUC67,0,INDEX_NONE,TEXT("AI_UC67_REPEAT"),
+        FString::Printf(TEXT("bot=%s route=%s priorSerial=%u ageS=%.6f travelCm=%.3f outfieldSpeed=%.3f radialSpeed=%.3f candidate=%d skipped=%d ball=%s velocity=%s"),
+            *KeeperUC67->GetName(),RouteUC67,FootSerialUC67,AgeUC67,TravelUC67,AwayUC67,SeparationUC67,
+            bCandidateUC67?1:0,bSkipUC67?1:0,*GetActorLocation().ToString(),*VelocityUC67.ToString()));
+    if (!bSkipUC67) FootKeeperUC67.Reset();
+    return bSkipUC67;
+}
+
+void ASoccerBall::TraceClearanceOrderUC67(ASoccerAICharacter* BotUC67,const TCHAR* RouteUC67,
+    const FVector& TargetUC67,float SpeedUC67,float MinUC67,float MaxUC67)
+{
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (!CanAuditBallUC64()||!IsValid(BotUC67)) return;
+    ClearActorUC67=BotUC67;
+    ClearRouteUC67=RouteUC67;
+    ClearOrderTimeUC67=GetWorld()->GetTimeSeconds();
+    ClearSerialUC67=TargetKickLaunchSerial;
+    const UCapsuleComponent* CapUC67=BotUC67->GetCapsuleComponent();
+    const FVector OffsetUC67=GetActorLocation()-BotUC67->GetActorLocation();
+    const float HeightUC67=OffsetUC67.Z+(CapUC67?CapUC67->GetScaledCapsuleHalfHeight():0.f);
+    const auto ExitUC67=MaxUC67>0.f?
+        PreviewPassExitUC66(BotUC67,TargetUC67,SpeedUC67,MinUC67,MaxUC67,nullptr,0.f,true):
+        SoccerPassExitUC66::FExit();
+    SOCCER_TRACE_EVENT83(BotUC67,0,INDEX_NONE,TEXT("AI_UC67_ORDER"),
+        FString::Printf(TEXT("route=%s bot=%s keeper=%d serialBefore=%u ball=%s player=%s heightCm=%.3f rangeCm=%.3f forwardCm=%.3f lateralCm=%.3f velocity=%s target=%s speed=%.3f valid=%d fixedGap=%.4f movingGap=%.4f movingHitS=%.6f"),
+            RouteUC67,*BotUC67->GetName(),BotUC67->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper?1:0,
+            ClearSerialUC67,*GetActorLocation().ToString(),*BotUC67->GetActorLocation().ToString(),HeightUC67,
+            OffsetUC67.Size2D(),FVector::DotProduct(OffsetUC67,BotUC67->GetActorForwardVector()),
+            FVector::DotProduct(OffsetUC67,BotUC67->GetActorRightVector()),*GetBallPhysicsVelocity().ToString(),
+            *TargetUC67.ToString(),SpeedUC67,ExitUC67.bValid?1:0,ExitUC67.FixedGap,ExitUC67.MovingGap,ExitUC67.HitTime));
+#else
+    (void)BotUC67;(void)RouteUC67;(void)TargetUC67;(void)SpeedUC67;(void)MinUC67;(void)MaxUC67;
+#endif
+}
+
 SoccerPassExitUC66::FExit ASoccerBall::PreviewPassExitUC66(const ASoccerAICharacter* Bot,
     const FVector& Target,float Speed,float MinTime,float MaxTime,
-    SoccerPassExitUC66::FPlan* PlanUC661,float RemainingUC661) const
+    SoccerPassExitUC66::FPlan* PlanUC661,float RemainingUC661,bool bClearanceUC67) const
 {
     if (PlanUC661) *PlanUC661=SoccerPassExitUC66::FPlan();
     if (!IsValid(Bot)||!BallMesh||!GetWorld()||!bEnablePassiveCharacterBodyContact||
-        !Bot->GetActorEnableCollision()||Bot->IsAIKickMontageActive()||Bot->IsTackleActive()||
+        !Bot->GetActorEnableCollision()||(!bClearanceUC67&&(Bot->IsAIKickMontageActive()||Bot->IsTackleActive()||
         Bot->IsAerialActionQueuedOrPlaying()||Bot->IsGoalkeeperActionActive()||
-        Bot->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper||Target.ContainsNaN()||
+        Bot->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper))||Target.ContainsNaN()||
         !FMath::IsFinite(Speed)||Speed<=0.f||MinTime<0.f||MaxTime<MinTime) return {};
     const UCapsuleComponent* Cap=Bot->GetCapsuleComponent();
     if (!IsValid(Cap)||Cap->GetCollisionEnabled()==ECollisionEnabled::NoCollision) return {};
@@ -3824,7 +3903,7 @@ SoccerPassExitUC66::FExit ASoccerBall::PreviewPassExitUC66(const ASoccerAICharac
     I.GroundDistance=FMath::Max(0.f,GroundCheckDistance-R);
     I.GroundVerticalSpeed=GroundTrajectoryMaxVerticalSpeed; I.GroundBounce=PredictionGroundBounceVelocityRetention;
     I.MinSpeed=PassiveCharacterBodyMinimumBallSpeed; I.MinApproach=PassiveCharacterBodyMinimumApproachSpeed;
-    const auto ResultUC661=SoccerPassExitUC66::Evaluate(I);
+    const auto ResultUC661=SoccerPassExitUC66::Evaluate(I,!bClearanceUC67);
     const UCharacterMovementComponent* MotionUC661=Bot->GetCharacterMovement();
     if (PlanUC661&&MotionUC661&&ResultUC661.bValid&&
         (!ResultUC661.bClear||!Bot->IsReadyForOpenPlayPass52(this)))
@@ -4771,6 +4850,7 @@ void ASoccerBall::RecordKickDiag1(ASoccerAICharacter* Kicker,
 
 void ASoccerBall::NotifyKickContactDiag1(ASoccerCharacterBase* Character, bool bPhysical, bool bEngineHit)
 {
+    if (bPhysical&&IsValid(Character)&&FootKeeperUC67.Get()!=Character) FootKeeperUC67.Reset();
     if (bPhysical && IsValid(Character)) EndRollingCalibration343105381(TEXT("PLAYER_CONTACT"));
     if (bLogHumanKickDiag34222 && bPhysical && IsValid(Character))
         for (auto& Sample : HumanKickSamples34222)

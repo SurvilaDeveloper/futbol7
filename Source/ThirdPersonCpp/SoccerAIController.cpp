@@ -2338,6 +2338,8 @@ int32 ASoccerAIController::TickTrainingGoalkeeperSweeper6AI(
             FVector::CrossProduct(FVector::UpVector, Outfield) *
             (Lateral >= 0.f ? 0.25f : -0.25f)).GetSafeNormal2D();
         Ball->SetPossessed(false);
+        Ball->TraceClearanceOrderUC67(Goalkeeper,TEXT("TRAINING_FOOT"),BallPos+ClearanceDirection*100.f,
+            GoalkeeperSweeperClearanceHorizontalSpeed,0.f,0.f);
         (FSoccerKickDiagScope1(Goalkeeper, ESoccerKickIntentDiag1::Clear),
             Ball->Kick(ClearanceDirection, GoalkeeperSweeperClearanceHorizontalSpeed, 170.f));
         bTrainingGoalkeeperSweeperCommitted6AI = false;
@@ -3313,7 +3315,7 @@ bool ASoccerAIController::UpdateGoalkeeperBehavior(
 				IsValid(FootControlledBall) &&
 				TryGoalkeeperClearBallWithFeet(
 					SoccerCharacter,
-					FootControlledBall
+					FootControlledBall, TEXT("GK_FOOT_CONTROL")
 				)
 				)
 			{
@@ -7059,7 +7061,7 @@ bool ASoccerAIController::TryUpdateGoalkeeperLooseBallClaimBehavior(
 		if (
 			TryGoalkeeperClearBallWithFeet(
 				SoccerCharacter,
-				SoccerBall
+				SoccerBall, TEXT("GK_CLAIM_FINAL")
 			)
 			)
 		{
@@ -7102,7 +7104,7 @@ bool ASoccerAIController::TryUpdateGoalkeeperLooseBallClaimBehavior(
 			if (
 				TryGoalkeeperClearBallWithFeet(
 					SoccerCharacter,
-					SoccerBall
+					SoccerBall, TEXT("GK_CLAIM_START")
 				)
 				)
 			{
@@ -8452,7 +8454,7 @@ bool ASoccerAIController::TryResolveGoalkeeperSweeperBallContact(
 
 	return TryGoalkeeperClearBallWithFeet(
 		SoccerCharacter,
-		SoccerBall
+		SoccerBall, TEXT("GK_SWEEPER")
 	);
 }
 
@@ -8964,7 +8966,8 @@ bool ASoccerAIController::IsGoalkeeperAtFootClearanceContact(
 
 bool ASoccerAIController::TryGoalkeeperClearBallWithFeet(
 	ASoccerAICharacter* SoccerCharacter,
-	ASoccerBall* SoccerBall
+	ASoccerBall* SoccerBall,
+    const TCHAR* RouteUC67
 )
 {
 	if (!IsValid(SoccerCharacter) || !IsValid(SoccerBall))
@@ -8981,6 +8984,18 @@ bool ASoccerAIController::TryGoalkeeperClearBallWithFeet(
 	{
 		return false;
 	}
+
+    // Treat an outgoing continuation as already handled, before stealing
+    // possession, registering a rule touch or drawing another random target.
+    if (IsValid(MatchManager)&&MatchManager->GetSoccerBall()==SoccerBall&&
+        MatchManager->GetMatchPlayState()==ESoccerMatchPlayState::Playing&&
+        MatchManager->GetLastTouchCharacter()==SoccerCharacter&&
+        !IsValid(MatchManager->GetPossessingCharacter())&&
+        SoccerBall->ContinueFootClearanceUC67(SoccerCharacter,
+            GetGoalkeeperOutfieldDirection(SoccerCharacter),RouteUC67))
+    {
+        return true;
+    }
 
 	/*
 	 * Un rechazo de emergencia con los pies siempre despeja largo. No depende
@@ -9027,13 +9042,18 @@ bool ASoccerAIController::TryGoalkeeperClearBallWithFeet(
 		return false;
 	}
 
-	(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Clear),
+    const uint32 BeforeUC67=SoccerBall->GetTargetKickLaunchSerial();
+    SoccerBall->TraceClearanceOrderUC67(SoccerCharacter,RouteUC67,ClearanceTargetLocation,
+        GoalkeeperSweeperClearanceHorizontalSpeed,GoalkeeperSweeperClearanceMinTravelTime,
+        GoalkeeperSweeperClearanceMaxTravelTime);
+    (FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Clear),
             SoccerCharacter->KickAIBallToTarget(
-		ClearanceTargetLocation,
+        ClearanceTargetLocation,
 		GoalkeeperSweeperClearanceHorizontalSpeed,
 		GoalkeeperSweeperClearanceMinTravelTime,
 		GoalkeeperSweeperClearanceMaxTravelTime
 	));
+    SoccerBall->RememberFootClearanceUC67(SoccerCharacter,BeforeUC67);
 
 	if (SoccerCharacter->IsAIPossessingBall())
 	{
@@ -15384,7 +15404,11 @@ HandleGoalkeeperDistributionEvent(
 		const bool bUseGroundPass =
 			bIsPlacingShort;
 
-		const bool bKicked =
+        if (ActiveGoalkeeperKickIntentDiag1==ESoccerKickIntentDiag1::Clear&&IsValid(ActiveGoalkeeperDistributionBall))
+            ActiveGoalkeeperDistributionBall->TraceClearanceOrderUC67(SoccerCharacter,TEXT("GK_DISTRIBUTION"),
+                ActiveGoalkeeperDistributionTargetLocation,ActiveGoalkeeperDistributionHorizontalSpeed,
+                ActiveGoalkeeperDistributionMinTravelTime,ActiveGoalkeeperDistributionMaxTravelTime);
+        const bool bKicked =
             (FSoccerKickDiagScope1(SoccerCharacter, ActiveGoalkeeperKickIntentDiag1),
 			SoccerCharacter->
 			KickReleasedGoalkeeperDistributionBall(
@@ -20450,6 +20474,9 @@ bool ASoccerAIController::TryExecutePendingMainActionAfterPreparation(
 	switch (ActionToExecute)
 	{
 	case ESoccerAIPendingMainAction::Clearance:
+        if (ASoccerBall* ClearBallUC67=SoccerCharacter->GetControlledAIBall())
+            ClearBallUC67->TraceClearanceOrderUC67(SoccerCharacter,TEXT("FIELD_PREPARED"),TargetLocation,
+                AIRecoveryClearanceHorizontalSpeed,AIRecoveryClearanceMinTravelTime,AIRecoveryClearanceMaxTravelTime);
 		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Clear),
             SoccerCharacter->KickAIBallToTarget(
 			TargetLocation,
@@ -25872,6 +25899,9 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntent(
 			return true;
 		}
 
+        if (ASoccerBall* ClearBallUC67=SoccerCharacter->GetControlledAIBall())
+            ClearBallUC67->TraceClearanceOrderUC67(SoccerCharacter,TEXT("FIELD_RECOVERY"),TargetLocation,
+                AIRecoveryClearanceHorizontalSpeed,AIRecoveryClearanceMinTravelTime,AIRecoveryClearanceMaxTravelTime);
 		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Clear),
             SoccerCharacter->KickAIBallToTarget(
 			TargetLocation,
@@ -26285,6 +26315,9 @@ bool ASoccerAIController::TryExecuteCurrentRecoveryIntentAtDefensiveContact(
 
 	case ESoccerAIPendingMainAction::Clearance:
 		ContactType = TEXT("CLEARANCE");
+        if (ASoccerBall* ClearBallUC67=SoccerBall)
+            ClearBallUC67->TraceClearanceOrderUC67(SoccerCharacter,TEXT("FIELD_IMMEDIATE"),TargetLocation,
+                AIRecoveryClearanceHorizontalSpeed,AIRecoveryClearanceMinTravelTime,AIRecoveryClearanceMaxTravelTime);
 		(FSoccerKickDiagScope1(SoccerCharacter, ESoccerKickIntentDiag1::Clear),
             SoccerCharacter->ExecuteImmediateAIContactKick(
 			SoccerBall, TargetLocation, AIRecoveryClearanceHorizontalSpeed,
