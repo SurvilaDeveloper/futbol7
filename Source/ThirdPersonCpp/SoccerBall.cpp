@@ -2,6 +2,7 @@
 
 #include "SoccerBall.h"
 #include "SoccerClearanceUC67.h"
+#include "SoccerClearanceUC671.h"
 #include "SoccerTraceBridge83.h"
 #include "SoccerPredictionRolling34222.h"
 #include "SoccerLocomotionContact34223Component.h"
@@ -34,6 +35,8 @@
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarFieldClearUC671(TEXT("Soccer.UC671.Enabled"),1,
+        TEXT("Rotate eligible field clearances away from imminent self-contact. 0: audit only."));
     TAutoConsoleVariable<int32> CVarClearUC67(TEXT("Soccer.UC67.Enabled"),1,
         TEXT("Skip repeated keeper foot clearances while the same ball is already exiting."));
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
@@ -3872,22 +3875,11 @@ void ASoccerBall::TraceClearanceOrderUC67(ASoccerAICharacter* BotUC67,const TCHA
 #endif
 }
 
-SoccerPassExitUC66::FExit ASoccerBall::PreviewPassExitUC66(const ASoccerAICharacter* Bot,
-    const FVector& Target,float Speed,float MinTime,float MaxTime,
-    SoccerPassExitUC66::FPlan* PlanUC661,float RemainingUC661,bool bClearanceUC67) const
+SoccerSelfContactAuditUC65::FInput ASoccerBall::BuildExitInputUC671(
+    const ASoccerAICharacter* Bot,const FVector& Launch) const
 {
-    if (PlanUC661) *PlanUC661=SoccerPassExitUC66::FPlan();
-    if (!IsValid(Bot)||!BallMesh||!GetWorld()||!bEnablePassiveCharacterBodyContact||
-        !Bot->GetActorEnableCollision()||(!bClearanceUC67&&(Bot->IsAIKickMontageActive()||Bot->IsTackleActive()||
-        Bot->IsAerialActionQueuedOrPlaying()||Bot->IsGoalkeeperActionActive()||
-        Bot->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper))||Target.ContainsNaN()||
-        !FMath::IsFinite(Speed)||Speed<=0.f||MinTime<0.f||MaxTime<MinTime) return {};
     const UCapsuleComponent* Cap=Bot->GetCapsuleComponent();
-    if (!IsValid(Cap)||Cap->GetCollisionEnabled()==ECollisionEnabled::NoCollision) return {};
-    FVector Launch,A,B;
-    float Time=0.f,Base=0.f;
-    bool bShort=false;
-    if (!CalculateTargetKickLaunch(Target,Speed,MinTime,MaxTime,false,Launch,Time,Base,bShort)) return {};
+    FVector A,B;
     GetCapsuleAxisSegment(Cap,A,B);
     const auto Convert=[](const FVector& P){return SoccerSelfContactAuditUC65::V(P.X,P.Y,P.Z);};
     SoccerSelfContactAuditUC65::FInput I;
@@ -3903,6 +3895,103 @@ SoccerPassExitUC66::FExit ASoccerBall::PreviewPassExitUC66(const ASoccerAICharac
     I.GroundDistance=FMath::Max(0.f,GroundCheckDistance-R);
     I.GroundVerticalSpeed=GroundTrajectoryMaxVerticalSpeed; I.GroundBounce=PredictionGroundBounceVelocityRetention;
     I.MinSpeed=PassiveCharacterBodyMinimumBallSpeed; I.MinApproach=PassiveCharacterBodyMinimumApproachSpeed;
+    return I;
+}
+
+void ASoccerBall::AdjustFieldClearanceUC671(ASoccerAICharacter* BotUC671,FVector& LaunchUC671)
+{
+    using namespace SoccerClearanceUC671;
+    if (!IsValid(BotUC671)||BotUC671->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper) return;
+    const FVector OriginalUC671=LaunchUC671;
+    FChoice ChoiceUC671;
+    const auto ReportUC671=[&](const TCHAR* ReasonUC671)
+    {
+        SOCCER_TRACE_EVENT83(BotUC671,0,INDEX_NONE,TEXT("BALL_UC671_EXIT"),
+            FString::Printf(TEXT("bot=%s serialBefore=%u reason=%s risk=%d fixedGap=%.4f movingGap=%.4f hitS=%.6f candidateDeg=%.2f gapCm=%.4f blocked=%d original=%s final=%s"),
+                *BotUC671->GetName(),TargetKickLaunchSerial,ReasonUC671,ChoiceUC671.bRisk?1:0,
+                ChoiceUC671.Fixed,ChoiceUC671.Moving,ChoiceUC671.Hit,ChoiceUC671.Angle,ChoiceUC671.Gap,
+                ChoiceUC671.Blocked,*OriginalUC671.ToString(),*LaunchUC671.ToString()));
+        (void)ReasonUC671;
+    };
+    if (BotUC671->IsAIKickMontageActive()) { ReportUC671(TEXT("MONTAGE")); return; }
+    const UCapsuleComponent* CapUC671=BotUC671->GetCapsuleComponent();
+    ASoccerMatchManager* MatchUC671=ResolveMatchManager();
+    if (!GetWorld()||!IsValid(MatchUC671)||MatchUC671->GetSoccerBall()!=this||
+        MatchUC671->GetMatchPlayState()!=ESoccerMatchPlayState::Playing||
+        !MatchUC671->IsMatchPeriodGameplayActive()||MatchUC671->IsHalfTimeFieldTransitionActive()||
+        IsValid(MatchUC671->GetPossessingCharacter())||!MatchUC671->CanCharacterTouchBallNow(BotUC671)||
+        GetNetMode()==NM_Client||!bEnablePassiveCharacterBodyContact||!GetActorEnableCollision()||
+        !BallMesh->IsSimulatingPhysics()||!BotUC671->GetActorEnableCollision()||
+        !IsValid(CapUC671)||CapUC671->GetCollisionEnabled()==ECollisionEnabled::NoCollision||
+        BotUC671->IsTackleActive()||BotUC671->IsAerialActionQueuedOrPlaying()||
+        BotUC671->IsGoalkeeperActionActive()||
+        (LastPassiveCharacterBodyContact==BotUC671&&
+            GetWorld()->GetTimeSeconds()-LastPassiveCharacterBodyContactWorldTime<PassiveCharacterBodySamePlayerCooldown))
+    { ReportUC671(TEXT("INELIGIBLE")); return; }
+
+    const auto VecUC671=[](const FVector& PointUC671){return V(PointUC671.X,PointUC671.Y,PointUC671.Z);};
+    const auto TeamUC671=BotUC671->GetTeam();
+    const V AttackUC671=VecUC671(MatchUC671->GetFieldAttackDirectionForTeam(TeamUC671));
+    const V AwayUC671=VecUC671(GetActorLocation()-MatchUC671->GetOwnGoalCenterLocation(TeamUC671));
+    FInput InputUC671=BuildExitInputUC671(BotUC671,LaunchUC671);
+    if (!BallMesh->IsGravityEnabled()) InputUC671.Gravity=0.f;
+    TArray<FInput> OthersUC671;
+    bool bScannedUC671=false;
+    const auto LaneUC671=[&](const V& VelocityUC671)
+    {
+        if (!bScannedUC671)
+        {
+            bScannedUC671=true;
+            for (TActorIterator<ASoccerCharacterBase> ItUC671(GetWorld());ItUC671;++ItUC671)
+            {
+                const ASoccerCharacterBase* OtherUC671=*ItUC671;
+                if (!IsValid(OtherUC671)||OtherUC671==BotUC671||!OtherUC671->GetActorEnableCollision()) continue;
+                const UCapsuleComponent* OtherCapUC671=OtherUC671->GetCapsuleComponent();
+                if (!IsValid(OtherCapUC671)||OtherCapUC671->GetCollisionEnabled()==ECollisionEnabled::NoCollision) continue;
+                const float RadiusUC671=InputUC671.Radius-CapUC671->GetScaledCapsuleRadius()+OtherCapUC671->GetScaledCapsuleRadius();
+                const float LimitUC671=RadiusUC671+5.f+(OriginalUC671.Size2D()+OtherUC671->GetVelocity().Size2D())*
+                    SoccerSelfContactAuditUC65::Horizon();
+                if (FVector::Dist2D(GetActorLocation(),OtherCapUC671->GetComponentLocation())>LimitUC671) continue;
+                FVector StartUC671,EndUC671;
+                GetCapsuleAxisSegment(OtherCapUC671,StartUC671,EndUC671);
+                FInput ObstacleUC671=InputUC671;
+                ObstacleUC671.Radius=RadiusUC671;
+                ObstacleUC671.AxisA=VecUC671(StartUC671);
+                ObstacleUC671.AxisB=VecUC671(EndUC671);
+                ObstacleUC671.PlayerVelocity=VecUC671(OtherUC671->GetVelocity());
+                OthersUC671.Add(ObstacleUC671);
+            }
+        }
+        for (const FInput& OtherInputUC671 : OthersUC671)
+            if (Obstructs(OtherInputUC671,VelocityUC671)) return false;
+        return true;
+    };
+    ChoiceUC671=Choose(InputUC671,AttackUC671,AwayUC671,LaneUC671);
+    if (!ChoiceUC671.bRisk) { ReportUC671(TEXT("BELOW_THRESHOLD")); return; }
+    if (ChoiceUC671.Angle==0.f) { ReportUC671(TEXT("NO_SAFE_EXIT")); return; }
+    if (CVarFieldClearUC671.GetValueOnGameThread()==0) { ReportUC671(TEXT("AUDIT_ONLY")); return; }
+    LaunchUC671=FVector(ChoiceUC671.Velocity.X,ChoiceUC671.Velocity.Y,OriginalUC671.Z);
+    ReportUC671(TEXT("ADJUSTED"));
+}
+
+SoccerPassExitUC66::FExit ASoccerBall::PreviewPassExitUC66(const ASoccerAICharacter* Bot,
+    const FVector& Target,float Speed,float MinTime,float MaxTime,
+    SoccerPassExitUC66::FPlan* PlanUC661,float RemainingUC661,bool bClearanceUC67) const
+{
+    if (PlanUC661) *PlanUC661=SoccerPassExitUC66::FPlan();
+    if (!IsValid(Bot)||!BallMesh||!GetWorld()||!bEnablePassiveCharacterBodyContact||
+        !Bot->GetActorEnableCollision()||(!bClearanceUC67&&(Bot->IsAIKickMontageActive()||Bot->IsTackleActive()||
+        Bot->IsAerialActionQueuedOrPlaying()||Bot->IsGoalkeeperActionActive()||
+        Bot->GetPlayerRole()==ESoccerPlayerRole::Goalkeeper))||Target.ContainsNaN()||
+        !FMath::IsFinite(Speed)||Speed<=0.f||MinTime<0.f||MaxTime<MinTime) return {};
+    const UCapsuleComponent* Cap=Bot->GetCapsuleComponent();
+    if (!IsValid(Cap)||Cap->GetCollisionEnabled()==ECollisionEnabled::NoCollision) return {};
+    FVector Launch;
+    float Time=0.f,Base=0.f;
+    bool bShort=false;
+    if (!CalculateTargetKickLaunch(Target,Speed,MinTime,MaxTime,false,Launch,Time,Base,bShort)) return {};
+    SoccerSelfContactAuditUC65::FInput I=BuildExitInputUC671(Bot,Launch);
+    const auto Convert=[](const FVector& P){return SoccerSelfContactAuditUC65::V(P.X,P.Y,P.Z);};
     const auto ResultUC661=SoccerPassExitUC66::Evaluate(I,!bClearanceUC67);
     const UCharacterMovementComponent* MotionUC661=Bot->GetCharacterMovement();
     if (PlanUC661&&MotionUC661&&ResultUC661.bValid&&
@@ -4356,6 +4445,11 @@ void ASoccerBall::KickToTarget(
     {
         return;
     }
+    // The technical profile and montage selection are resolved at this point.
+    const auto* ScopeUC671=FSoccerKickDiagScope1::Get();
+    if (ScopeUC671&&ScopeUC671->Intent==ESoccerKickIntentDiag1::Clear&&
+        IsValid(ScopeUC671->Actor)&&ScopeUC671->Actor->GetWorld()==GetWorld())
+        AdjustFieldClearanceUC671(ScopeUC671->Actor,LaunchVelocity);
     BallMesh->SetPhysicsLinearVelocity(LaunchVelocity, false);
     KickDiagLaunch.MarkLaunch();
     ++TargetKickLaunchSerial;

@@ -344,6 +344,8 @@ protected:
 
 private:
     friend struct FSoccerBallPostPhysicsTick24;
+    SoccerSelfContactAuditUC65::FInput BuildExitInputUC671(const ASoccerAICharacter* Bot,const FVector& Launch) const;
+    void AdjustFieldClearanceUC671(ASoccerAICharacter* BotUC671,FVector& LaunchUC671);
     TWeakObjectPtr<ASoccerAICharacter> FootKeeperUC67;
     FVector FootOriginUC67=FVector::ZeroVector;
     float FootStartUC67=0.f;
