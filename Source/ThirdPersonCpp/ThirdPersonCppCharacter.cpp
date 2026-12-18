@@ -9912,6 +9912,11 @@ void AThirdPersonCppCharacter::StartStrongRunDribbleTurn(
 		MontageDuration
 	);
 
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (bShouldKickToTargetAfterTurn && KickMode!=ESoccerPendingKickMode::KickAndFollow &&
+        IsValid(ControlledBall) && (bUsesChargedTrajectory || IsPlayerProfileShotTarget(KickTarget)))
+        ControlledBall->ArmShotUC68(this,TEXT("HUMAN_TURN"),KickTarget,KickHorizontalSpeed,SafeImpactDelay);
+#endif
     if (bHumanTurnPhysicsActive341)
     {
         HumanTurnExpectedHit341 = SafeImpactDelay;
@@ -10213,6 +10218,9 @@ void AThirdPersonCppCharacter::ApplyHumanTurnTargetImpact343104(const FVector& S
 			const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 				ActiveHumanTurnKickMode343104 == ESoccerPendingKickMode::KickAndFollow ? TEXT("AUTO") : ((bActiveHumanTurnUsesChargedTrajectory343104 || IsPlayerProfileShotTarget(ExecutedKickTarget)) ? TEXT("SHOT") : TEXT("PASS")),
 				bStrong ? TEXT("TURN_STRONG") : TEXT("TURN_NORMAL"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+            ControlledBall->TurnSourceUC68(this,bHumanTurnFromNotify34);
+#endif
 			ControlledBall->ChargedKickToTarget(
 				ExecutedKickTarget,
 				ExecutedKickHorizontalSpeed
@@ -10226,6 +10234,9 @@ void AThirdPersonCppCharacter::ApplyHumanTurnTargetImpact343104(const FVector& S
 			const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 				ActiveHumanTurnKickMode343104 == ESoccerPendingKickMode::KickAndFollow ? TEXT("AUTO") : ((bActiveHumanTurnUsesChargedTrajectory343104 || IsPlayerProfileShotTarget(ExecutedKickTarget)) ? TEXT("SHOT") : TEXT("PASS")),
 				bStrong ? TEXT("TURN_STRONG") : TEXT("TURN_NORMAL"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+            ControlledBall->TurnSourceUC68(this,bHumanTurnFromNotify34);
+#endif
 			ControlledBall->KickToTarget(
 				ExecutedKickTarget,
 				ExecutedKickHorizontalSpeed,
@@ -13103,6 +13114,11 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 				const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 					bHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bUseChargedTrajectory || IsPlayerProfileShotTarget(ExecutedTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
 					bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+                if (FCString::Strcmp(HumanKickScope34222.Intent,TEXT("SHOT"))==0)
+                    ControlledBall->ArmShotUC68(this,TEXT("HUMAN_DIRECT"),IntendedTarget34393,
+                        OriginalTargetInput34391,0.f,bUseChargedTrajectory?PendingKickHorizontalSpeedOverride:-1.f);
+#endif
 				ControlledBall->ChargedKickToTarget(
 					ExecutedTarget,
 					HorizontalSpeedToUse
@@ -13127,6 +13143,11 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 				const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
 					bHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bUseChargedTrajectory || IsPlayerProfileShotTarget(ExecutedTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
 					bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+                if (FCString::Strcmp(HumanKickScope34222.Intent,TEXT("SHOT"))==0)
+                    ControlledBall->ArmShotUC68(this,TEXT("HUMAN_DIRECT"),IntendedTarget34393,
+                        OriginalTargetInput34391,0.f,bUseChargedTrajectory?PendingKickHorizontalSpeedOverride:-1.f);
+#endif
 				if (bRolling34391)
 				{
 					// Same release as KickToTarget, followed by the existing physical touch.
@@ -13301,6 +13322,16 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 		MontagePlayRate
 	);
 
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (IsValid(ControlledBall) && !bActiveKickWasHumanRestartExecution &&
+        ActiveKickMode!=ESoccerPendingKickMode::KickAndFollow &&
+        (bActiveKickUsesChargedTrajectory || IsPlayerProfileShotTarget(ActiveKickTarget)))
+        ControlledBall->ArmShotUC68(this,MontagePlayResult>0.f?TEXT("HUMAN_MONTAGE"):TEXT("HUMAN_PLAY_FAILED"),
+            ActiveKickTarget,ActiveKickHorizontalSpeed,ImpactDelay,
+            bActiveKickUsesChargedTrajectory?ActiveKickRawChargedHorizontalSpeed:-1.f,
+            bPlannedFreeShot6AO5?&FreeShotPose6AO5:nullptr,bPlannedFreeShot6AO5?&FreeShotContact6AO5:nullptr,
+            bPlannedFreeShot6AO5?FreeShotImpactTime6AO5:-1.f);
+#endif
 	if (MontagePlayResult <= 0.0f)
 	{
 		if (bPlannedFreeShot6AO5)

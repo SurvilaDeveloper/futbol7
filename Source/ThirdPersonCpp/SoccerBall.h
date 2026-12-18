@@ -101,12 +101,16 @@ public:
     void EndTurnBallTrace34221(const AActor* Owner, uint32 Id, const TCHAR* Reason);
 
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    void ArmShotUC68(ASoccerCharacterBase* Shooter68,const TCHAR* Path68,const FVector& Aim68,
+        float Input68,float Delay68,float Charge68=-1.f,const FVector* Pose68=nullptr,
+        const FVector* Contact68=nullptr,float Impact68=-1.f);
+    void TurnSourceUC68(ASoccerCharacterBase* Shooter68,bool bNotify68);
     bool CanAuditBallUC64() const;
     void ArmPassAuditUC662(ASoccerAICharacter* PasserUC662,ASoccerCharacterBase* ReceiverUC662,
         const FVector& TargetUC662,const TCHAR* RouteUC662,bool bRetryUC662);
     void RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicker,const TCHAR* IntentUC64,
         const TCHAR* RouteUC64,const TCHAR* MethodUC64,float RequestedUC64,const FVector& Before,
-        const FVector& Origin,int32 RevisionBefore,uint32 SerialBefore);
+        const FVector& Origin,int32 RevisionBefore,uint32 SerialBefore,const FVector& ExecTargetUC68,const FVector& CalculatedUC68,float FlightUC68);
 #endif
     FHumanKickSnapshot34222 CaptureHumanKick34222() const;
     void RecordHumanKick34222(const FHumanKickSnapshot34222& Snapshot,
@@ -351,6 +355,31 @@ private:
     float FootStartUC67=0.f;
     uint32 FootSerialUC67=0;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    struct FShotOrderUC68
+    {
+        TWeakObjectPtr<ASoccerCharacterBase> Shooter;
+        FString Path;
+        uint32 Id=0;
+        float Start=0.f, Delay=0.f, Input=-1.f, Charge=-1.f, Impact=-1.f;
+        int32 Notify=-1;
+        FVector Aim=FVector::ZeroVector, Pose=FVector::ZeroVector, Contact=FVector::ZeroVector;
+    };
+    struct FShotSampleUC68
+    {
+        TWeakObjectPtr<ASoccerCharacterBase> Shooter;
+        FVector Pos=FVector::ZeroVector, Vel=FVector::ZeroVector;
+        FVector BallPos=FVector::ZeroVector, BallVel=FVector::ZeroVector;
+        float At=0.f;
+        uint32 Id=0;
+        int32 Next=0;
+    };
+    TArray<FShotOrderUC68> OrdersUC68;
+    TArray<FShotSampleUC68> HistoryUC68, FollowUC68;
+    uint32 OrderSequenceUC68=0;
+    float LastSampleUC68=-1.f;
+    void TickShotsUC68();
+    void ShotLaunchUC68(const FVector& Exec68,const FVector& Calc68,float Flight68,float Requested68);
+    void CloseOrdersUC68(bool bAll68);
     TWeakObjectPtr<ASoccerAICharacter> ClearActorUC67;
     FString ClearRouteUC67;
     uint32 ClearSerialUC67=0;

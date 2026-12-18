@@ -904,6 +904,10 @@ void ASoccerAICharacter::ExecuteImmediateAIContactKick(
 		StartAIKickAnimation();
 	}
 
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (KickDiagScope.Intent==ESoccerKickIntentDiag1::Shot)
+        SoccerBall->ArmShotUC68(this,TEXT("AI_CONTACT"),TargetLocation,HorizontalSpeed,0.f);
+#endif
 	SoccerBall->SetPossessed(false);
 	if (bForceGroundPass && !bUseAirTarget)
 	{
@@ -1828,6 +1832,10 @@ void ASoccerAICharacter::KickAIBallToTarget(
 
 	ASoccerRondoGameMode::Report(this, BallToKick, ERondoContact::Kick, BallToKick->GetActorLocation());
 	const uint32 PreviousLaunchSerial = BallToKick->GetTargetKickLaunchSerial();
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (KickDiagScope.Intent==ESoccerKickIntentDiag1::Shot)
+        BallToKick->ArmShotUC68(this,TEXT("AI_TARGET"),TargetLocation,HorizontalSpeed,0.f);
+#endif
 	BallToKick->KickToTarget(
 		ExecutedTarget,
 		ExecutedHorizontalSpeed,
@@ -1908,6 +1916,10 @@ void ASoccerAICharacter::KickAIBallToAirTarget(
 
 	ASoccerRondoGameMode::Report(this, BallToKick, ERondoContact::Kick, BallToKick->GetActorLocation());
 	const uint32 PreviousLaunchSerial = BallToKick->GetTargetKickLaunchSerial();
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (KickDiagScope.Intent==ESoccerKickIntentDiag1::Shot)
+        BallToKick->ArmShotUC68(this,TEXT("AI_AIR"),TargetLocation,HorizontalSpeed,0.f);
+#endif
 	BallToKick->KickToAirTarget(
 		ExecutedTarget,
 		ExecutedHorizontalSpeed,
@@ -3111,6 +3123,10 @@ bool ASoccerAICharacter::StartAIKickMontageWithBall(
 	}
 
 	const float ImpactDelay = CalculateAIKickImpactDelay(AuthoredImpactDelay, MontageDuration, MontagePlayRate);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (PendingKickIntentDiag1==ESoccerKickIntentDiag1::Shot)
+        BallToKick->ArmShotUC68(this,TEXT("AI_MONTAGE"),TargetLocation,HorizontalSpeed,ImpactDelay);
+#endif
     bPendingAIKickImmediateDispatch52 = ImpactDelay <= 0.0f;
 
 	GetWorldTimerManager().ClearTimer(AIKickImpactTimerHandle);
