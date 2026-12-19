@@ -1395,6 +1395,27 @@ private:
     UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|UC6 Diagnostics")
         bool bLogHumanPositionUC6 = true;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    // Editor-only shot forecasts. No references from the impact decision.
+    struct FShotForecastUC683
+    {
+        uint32 Id=0, Serial=0;
+        float Time=0.f;
+        FVector Player=FVector::ZeroVector, Velocity=FVector::ZeroVector;
+        TArray<FSoccerBallTrajectorySample> Path;
+    };
+    struct FShotAuditUC683
+    {
+        TWeakObjectPtr<ASoccerBall> Ball;
+        TWeakObjectPtr<UAnimMontage> Montage;
+        FVector Target=FVector::ZeroVector;
+        uint32 Attempt=0;
+        float Last=-1.f, Arm=-1.f;
+        TArray<FShotForecastUC683> Forecasts;
+    };
+    uint32 ShotSeqUC683=0, ScanSeqUC683=0;
+    FShotAuditUC683 ShotAuditUC683;
+    void ScanShotUC683(const FVector& Target683,UAnimMontage* Actual683,bool bArm683,bool bReady683);
+    void CheckShotUC683(bool bImpact683);
     SoccerTurnFramePredictionUC55::FFrameHistory HumanFrameHistoryUC6;
     uint64 HumanHistoryFrameUC6 = static_cast<uint64>(-1);
     struct FHumanPositionUC6
