@@ -5005,6 +5005,10 @@ void ASoccerBall::ChargedKickToTarget(
     KickDiagLaunch.SetShotUC68(TargetLocation,LaunchVelocity,TravelTime);
 #endif
     KickDiagLaunch.MarkLaunch();
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    // Separate from the gameplay serial used by KickToTarget and autopasses.
+    ++ChargedLaunchCountUC6861;
+#endif
     BallMesh->WakeAllRigidBodies();
     PlayKickAudio(LaunchVelocity.Size());
 

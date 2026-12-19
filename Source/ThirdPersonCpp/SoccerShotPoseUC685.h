@@ -1,7 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
 
-#if WITH_EDITOR && WITH_EDITORONLY_DATA
 namespace SoccerShotPoseUC685
 {
     // Local cm, left foot/toe then right foot/toe. Four sessions 20261219
@@ -17,6 +16,7 @@ namespace SoccerShotPoseUC685
         float Spread=-1.f;
         const TCHAR* Status=TEXT("PROFILE");
         bool bValid=false;
+        bool IsHigh() const { return bValid && Count>=10 && Spread<=6.f; }
     };
 
     inline const FProfile* Find(const FName& Clip)
@@ -207,7 +207,7 @@ namespace SoccerShotPoseUC685
             return Result;
         }
         Result.bValid=true;
-        Result.Status=Result.Count>=10 && Result.Spread<=6.f?TEXT("HIGH"):TEXT("MEDIUM");
+        Result.Status=Result.IsHigh()?TEXT("HIGH"):TEXT("MEDIUM");
         for (int32 K=0;K<4;++K)
         {
             const float* P=A.XYZ+3*K;
@@ -217,4 +217,3 @@ namespace SoccerShotPoseUC685
         return Result;
     }
 }
-#endif

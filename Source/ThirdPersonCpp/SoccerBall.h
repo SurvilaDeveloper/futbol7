@@ -107,6 +107,7 @@ public:
     void TurnSourceUC68(ASoccerCharacterBase* Shooter68,bool bNotify68);
     void CancelShotUC681(const ASoccerCharacterBase* Shooter681,const TCHAR* Why681);
     bool CanAuditBallUC64() const;
+    uint32 GetChargedLaunchCountUC6861() const { return ChargedLaunchCountUC6861; }
     void ArmPassAuditUC662(ASoccerAICharacter* PasserUC662,ASoccerCharacterBase* ReceiverUC662,
         const FVector& TargetUC662,const TCHAR* RouteUC662,bool bRetryUC662);
     void RecordBallLaunchUC64(const ASoccerCharacterBase* ExplicitKicker,const TCHAR* IntentUC64,
@@ -468,6 +469,7 @@ private:
     FBallWindowUC64 WindowUC64;
     SoccerBallAuditUC64::FHitBudget HitBudgetUC64;
     uint32 LaunchSequenceUC64=0;
+    uint32 ChargedLaunchCountUC6861=0;
     TWeakObjectPtr<ASoccerCharacterBase> TransportUC64;
     ASoccerCharacterBase* GetBallAuditTransportUC64(const AActor* Preferred=nullptr);
     FString BallAuditContextUC64(const ASoccerCharacterBase* Transport,const FVector& PositionUC64) const;
