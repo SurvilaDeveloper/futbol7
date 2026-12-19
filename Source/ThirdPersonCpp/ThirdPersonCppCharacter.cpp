@@ -58,6 +58,8 @@
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarShotWaitUC682(TEXT("Soccer.UC682.Enabled"),1,
+        TEXT("Adaptive contact for immediate human charged shot montages. 0 restores immediate dispatch."));
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     TAutoConsoleVariable<int32> CVarHumanPredictionUC61(TEXT("Soccer.UC61.Enabled"),1,
         TEXT("1: human open-play autopass uniform frame position prediction; 0: UC6 continuous planning."));
@@ -4162,6 +4164,7 @@ void AThirdPersonCppCharacter::ReleaseBallForMatchRestart(bool bShowFeedback)
 
 void AThirdPersonCppCharacter::ClearBallActionsForMatchRestriction()
 {
+    ResetShotWaitUC682(TEXT("MATCH_RESTRICTION"));
     UC42CarryBall.Reset();
 	ResetAutoPassRecovery34392(TEXT("RULE"));
 	if (bAutoPassCarry34392) CancelReceptionCarryForAction34392(TEXT("RULE"));
@@ -13270,6 +13273,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
     const FVector UC42Incoming=bUC42ImmediateCandidate?GetVelocity():FVector::ZeroVector;
     TWeakObjectPtr<ASoccerBall> UC42OriginalBall=bUC42ImmediateCandidate?ControlledBall:nullptr;
     const uint32 UC42OriginalSerial=UC42OriginalBall.IsValid()?UC42OriginalBall->GetTargetKickLaunchSerial():0;
+    ResetShotWaitUC682(TEXT("SUPERSEDED"));
 	ActiveKickTarget = PendingKickTarget;
 	ActiveKickHorizontalSpeed = HorizontalSpeedToUse;
 	// Keep the ORIGINAL charging value, not the distance-adjusted speed,
@@ -13378,6 +13382,8 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	// All active kick state and the finish timer are ready before impact.
 	if (ImpactDelay <= 0.f)
 	{
+        if (bImmediateChargedShot6AO54 && !bPlannedFreeShot6AO5 &&
+            MontageDuration>0.12f && BeginShotWaitUC682(KickMontage)) return;
 		PerformPendingKickImpact();
         // The original stop and contact gates execute unchanged. For an
         // immediate successful impact no movement simulation occurred between
@@ -13480,6 +13486,175 @@ float AThirdPersonCppCharacter::GetKickImpactDelayForMontage(
 		0.05f,
 		MaxSafeDelay
 	);
+}
+
+namespace
+{
+    // One evaluation per timer tick. Budget the next frame, not just elapsed time.
+    bool ShouldWaitUC682(float Gap682,float Speed682,float Age682,float Step682)
+    {
+        return Gap682>10.f && Speed682>=0.f && Speed682<500.f &&
+            Age682>=0.f && Age682<.120f && Step682>0.f && Age682+Step682<=.12001f;
+    }
+
+    bool ReadShotGapUC682(USkeletalMeshComponent* Mesh682,const ASoccerBall* Ball682,float& Gap682)
+    {
+        Gap682=-999.f;
+        if (!IsValid(Mesh682) || !IsValid(Ball682)) return false;
+        const FVector Center682=Ball682->GetActorLocation();
+        float Nearest682=MAX_flt;
+        for (int32 Side682=0;Side682<2;++Side682)
+        {
+            FName Foot682(Side682?TEXT("RightFoot"):TEXT("LeftFoot"));
+            FName Toe682(Side682?TEXT("RightToeBase"):TEXT("LeftToeBase"));
+            if (Mesh682->GetBoneIndex(Foot682)==INDEX_NONE) Foot682=FName(Side682?TEXT("foot_r"):TEXT("foot_l"));
+            if (Mesh682->GetBoneIndex(Toe682)==INDEX_NONE) Toe682=FName(Side682?TEXT("ball_r"):TEXT("ball_l"));
+            if (Mesh682->GetBoneIndex(Foot682)==INDEX_NONE || Mesh682->GetBoneIndex(Toe682)==INDEX_NONE) return false;
+            const FVector A682=Mesh682->GetBoneLocation(Foot682);
+            const FVector B682=Mesh682->GetBoneLocation(Toe682);
+            if (A682.ContainsNaN() || B682.ContainsNaN() || FVector::DistSquared(A682,B682)<.01f) return false;
+            Nearest682=FMath::Min(Nearest682,SoccerTurnPlanner3422::SegmentDistance(Center682,A682,B682));
+        }
+        Gap682=Nearest682-Ball682->GetBallRadiusCm();
+        return FMath::IsFinite(Gap682);
+    }
+}
+
+bool AThirdPersonCppCharacter::CanWaitForShotUC682(float Step682) const
+{
+    if (!IsValid(ControlledBall) || !GetCapsuleComponent()) return false;
+    const FVector V682=ControlledBall->GetBallPhysicsVelocity();
+    const float Ground682=GetActorLocation().Z-GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const float Height682=ControlledBall->GetActorLocation().Z-Ground682+V682.Z*Step682;
+    if (Height682>HumanFootContactMaximumHeight || Height682<HumanFootContactMinimumHeight) return false;
+    if (V682.Size2D()<1.f)
+        return IsBallWithinHumanFootPhysicalContact(ControlledBall) &&
+            IsChargedKickBallPositionAligned(ControlledBall->GetActorLocation(),ActiveKickTarget);
+    return CanHumanChargedKickContactBallAtImpact(ControlledBall,ActiveKickTarget,Step682);
+}
+
+bool AThirdPersonCppCharacter::BeginShotWaitUC682(UAnimMontage* Montage682)
+{
+    if (!CVarShotWaitUC682.GetValueOnGameThread() || !GetWorld() || !IsValid(ControlledBall) ||
+        !bActiveKickUsesChargedTrajectory || bActiveKickWasHumanRestartExecution || bActiveKickHasImpactedBall ||
+        ActiveKickMode!=ESoccerPendingKickMode::KickAndRelease || SoccerControlState!=ESoccerPlayerControlState::Kicking)
+        return false;
+    UAnimInstance* Anim682=GetMesh()?GetMesh()->GetAnimInstance():nullptr;
+    const FAnimMontageInstance* Inst682=Anim682 && Montage682?Anim682->GetActiveInstanceForMontage(Montage682):nullptr;
+    if (!Inst682 || !Anim682->Montage_IsPlaying(Montage682)) return false;
+    float Gap682=-999.f;
+    const float Step682=GetWorld()->GetDeltaSeconds();
+    const float Speed682=ControlledBall->GetBallPhysicsVelocity().Size2D();
+    const bool bWait682=ReadShotGapUC682(GetMesh(),ControlledBall,Gap682) &&
+        ShouldWaitUC682(Gap682,Speed682,0.f,Step682) && CanWaitForShotUC682(Step682);
+    SOCCER_TRACE_EVENT83(this,0,Inst682->GetInstanceID(),TEXT("HUMAN_UC682_START"),
+        FString::Printf(TEXT("wait=%d initialGap=%.3f ballSpeed=%.3f stepS=%.6f montage=%s"),
+        bWait682?1:0,Gap682,Speed682,Step682,*GetNameSafe(Montage682)));
+    if (!bWait682) return false;
+
+    ShotWaitUC682.Ball=ControlledBall;
+    ShotWaitUC682.Montage=Montage682;
+    ShotWaitUC682.Instance=Inst682->GetInstanceID();
+    ShotWaitUC682.Serial=ControlledBall->GetTargetKickLaunchSerial();
+    ShotWaitUC682.Start=GetWorld()->GetTimeSeconds();
+    ShotWaitUC682.InitialGap=Gap682;
+    ShotWaitUC682.Active=true;
+    KickImpactTimerHandle=GetWorldTimerManager().SetTimerForNextTick(this,&AThirdPersonCppCharacter::PollShotUC682);
+    return true;
+}
+
+void AThirdPersonCppCharacter::ResetShotWaitUC682(const TCHAR* Reason682)
+{
+    if (!ShotWaitUC682.Active) return;
+    GetWorldTimerManager().ClearTimer(KickImpactTimerHandle);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (Reason682)
+    {
+        if (ASoccerBall* Ball682=ShotWaitUC682.Ball.Get()) Ball682->CancelShotUC681(this,Reason682);
+        SOCCER_TRACE_EVENT83(this,0,ShotWaitUC682.Instance,TEXT("HUMAN_UC682_CANCEL"),
+            FString::Printf(TEXT("reason=%s elapsedS=%.6f initialGap=%.3f"),Reason682,
+            GetWorld()->GetTimeSeconds()-ShotWaitUC682.Start,ShotWaitUC682.InitialGap));
+    }
+#endif
+    ShotWaitUC682=FShotWaitUC682();
+}
+
+void AThirdPersonCppCharacter::PollShotUC682()
+{
+    ResolveShotUC682(false);
+}
+
+void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
+{
+    if (!ShotWaitUC682.Active) return;
+    if (SoccerControlState!=ESoccerPlayerControlState::Kicking)
+    {
+        // An external state transition now owns the player. Do not let the
+        // old montage's finish handler return it to manual control.
+        ResetShotWaitUC682(TEXT("STATE_CHANGED"));
+        GetWorldTimerManager().ClearTimer(KickFinishTimerHandle);
+        return;
+    }
+    UAnimInstance* Anim682=GetMesh()?GetMesh()->GetAnimInstance():nullptr;
+    UAnimMontage* Montage682=ShotWaitUC682.Montage.Get();
+    const FAnimMontageInstance* Inst682=Anim682 && Montage682?Anim682->GetActiveInstanceForMontage(Montage682):nullptr;
+    const TCHAR* Abort682=nullptr;
+    if (bActiveKickHasImpactedBall ||
+        ActiveKickMode!=ESoccerPendingKickMode::KickAndRelease || !bActiveKickUsesChargedTrajectory ||
+        bActiveKickWasHumanRestartExecution) Abort682=TEXT("STATE_CHANGED");
+    else if (!IsValid(ControlledBall) || ShotWaitUC682.Ball.Get()!=ControlledBall ||
+        ControlledBall->GetTargetKickLaunchSerial()!=ShotWaitUC682.Serial) Abort682=TEXT("BALL_CHANGED");
+    else if (!Inst682 || Inst682->GetInstanceID()!=ShotWaitUC682.Instance ||
+        !Anim682->Montage_IsPlaying(Montage682)) Abort682=TEXT("MONTAGE_INTERRUPTED");
+    else if (IsTackleActive() || IsTackleFallReactionActive() || IsTackleEvasionActive() ||
+        IsAerialActionQueuedOrPlaying() || bIsHumanStealAttemptActive) Abort682=TEXT("ACTION_INTERRUPTED");
+    else if (!IsHumanBallActionAllowedNow() || (IsValid(MatchManager) &&
+        (MatchManager->GetSoccerBall()!=ControlledBall || MatchManager->CanHumanFootRestartTakerExecuteNow(this) ||
+         !MatchManager->CanCharacterTouchBallNow(this)))) Abort682=TEXT("RULE");
+    else if (IsValid(MatchManager) && IsValid(MatchManager->GetPossessingCharacter()) &&
+        MatchManager->GetPossessingCharacter()!=this) Abort682=TEXT("OTHER_OWNER");
+    if (!Abort682)
+        if (auto* Rondo682=ASoccerRondoGameMode::Find(this))
+            if (!Rondo682->CanHumanClaim(this)) Abort682=TEXT("RONDO_RULE");
+    if (Abort682)
+    {
+        ResetShotWaitUC682(Abort682);
+        // Consume the old impact so the finish callback cannot launch a second time.
+        if (!bActiveKickHasImpactedBall)
+        {
+            bActiveKickHasImpactedBall=true;
+            bActiveKickPhysicalContactMissed=true;
+            bHumanPhysicalActionRetainsLogicalPossession=false;
+            if (IsValid(MatchManager) && MatchManager->GetPossessingCharacter()==this)
+                MatchManager->ReleaseControlledBallPossession(this);
+        }
+        return;
+    }
+
+    const float Age682=GetWorld()->GetTimeSeconds()-ShotWaitUC682.Start;
+    const float Step682=GetWorld()->GetDeltaSeconds();
+    const float Speed682=ControlledBall->GetBallPhysicsVelocity().Size2D();
+    float Gap682=-999.f;
+    const bool bPose682=ReadShotGapUC682(GetMesh(),ControlledBall,Gap682);
+    const TCHAR* Why682=nullptr;
+    if (bFinishing682) Why682=TEXT("FINISH");
+    else if (!CVarShotWaitUC682.GetValueOnGameThread()) Why682=TEXT("DISABLED");
+    else if (!bPose682) Why682=TEXT("NO_POSE");
+    else if (Gap682<=10.f) Why682=TEXT("NEAR");
+    else if (Speed682>=500.f) Why682=TEXT("FAST");
+    else if (!ShouldWaitUC682(Gap682,Speed682,Age682,Step682)) Why682=TEXT("BUDGET");
+    else if (!CanWaitForShotUC682(Step682)) Why682=TEXT("EXIT_RISK");
+    if (!Why682)
+    {
+        KickImpactTimerHandle=GetWorldTimerManager().SetTimerForNextTick(this,&AThirdPersonCppCharacter::PollShotUC682);
+        return;
+    }
+    SOCCER_TRACE_EVENT83(this,0,ShotWaitUC682.Instance,TEXT("HUMAN_UC682_ATTEMPT"),
+        FString::Printf(TEXT("reason=%s elapsedS=%.6f initialGap=%.3f finalGap=%.3f ballSpeed=%.3f"),
+        Why682,Age682,ShotWaitUC682.InitialGap,Gap682,Speed682));
+    ResetShotWaitUC682(nullptr);
+    // The original handler still validates physical contact, aim and match rules.
+    PerformPendingKickImpact();
 }
 
 void AThirdPersonCppCharacter::PerformPendingKickImpact()
@@ -13926,6 +14101,11 @@ void AThirdPersonCppCharacter::UpdateUC43KickCarry()
 
 void AThirdPersonCppCharacter::FinishPendingKickAnimation()
 {
+    if (ShotWaitUC682.Active)
+    {
+        ResolveShotUC682(true);
+        if (SoccerControlState!=ESoccerPlayerControlState::Kicking) return;
+    }
     if (UC42CarryBall.IsValid() && GetWorld())
         SOCCER_TRACE_EVENT83(this,ChainedAutoPassSequence3439,INDEX_NONE,TEXT("HUMAN_ORDER_UC42_INERTIA_END"),
             FString::Printf(TEXT("speed=%.3f age=%.3f serial=%u"),GetVelocity().Size2D(),GetWorld()->GetTimeSeconds()-UC42CarryStart,UC42CarrySerial));

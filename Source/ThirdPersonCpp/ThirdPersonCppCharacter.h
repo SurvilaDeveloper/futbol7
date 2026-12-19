@@ -423,6 +423,22 @@ protected:
 
 	void TurnCameraWithAcceleration(float Value);
 
+    // UC6.8.2 owns only the interval before a charged open-play montage impact.
+    struct FShotWaitUC682
+    {
+        TWeakObjectPtr<ASoccerBall> Ball;
+        TWeakObjectPtr<UAnimMontage> Montage;
+        int32 Instance=INDEX_NONE;
+        uint32 Serial=0;
+        float Start=0.f, InitialGap=0.f;
+        bool Active=false;
+    };
+    FShotWaitUC682 ShotWaitUC682;
+    bool BeginShotWaitUC682(UAnimMontage* Montage682);
+    bool CanWaitForShotUC682(float Step682) const;
+    void PollShotUC682();
+    void ResolveShotUC682(bool bFinishing682);
+    void ResetShotWaitUC682(const TCHAR* Reason682);
 	void PerformPendingKickImpact();
 	void FinishPendingKickAnimation();
 	// Approach a free ground ball without running through its center.
