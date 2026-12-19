@@ -1,5 +1,8 @@
 ﻿// ThirdPersonCppCharacter.cpp
 #include "ThirdPersonCppCharacter.h"
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+#include "SoccerShotPoseUC685.h"
+#endif
 #include "SoccerTraceBridge83.h"
 #include "Rondo/SoccerRondoGameMode.h"
 #include "HeadMountedDisplayFunctionLibrary.h"
@@ -62,6 +65,8 @@
 namespace
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarPoseAuditUC685(TEXT("Soccer.UC685.Audit"),1,
+        TEXT("Compare calibrated feet with raw poses in UC683/684 traces. Editor only."));
     TAutoConsoleVariable<int32> CVarSteerAuditUC6842(TEXT("Soccer.UC6842.Audit"),1,
         TEXT("Trace human ground shot steering in editor."));
     TAutoConsoleVariable<int32> CVarBlendAuditUC684(TEXT("Soccer.UC684.Audit"),1,
@@ -3021,6 +3026,15 @@ namespace
 {
     bool ShouldWaitUC682(float,float,float,float);
 
+    const SoccerShotPoseUC685::FProfile* ProfileUC685(UAnimMontage* Clip685,float Duration685,float Rate685)
+    {
+        if (!Clip685 || !FMath::IsNearlyEqual(Duration685,.1f,.0001f) ||
+            !FMath::IsNearlyEqual(Clip685->BlendIn.GetBlendTime(),.1f,.0001f) ||
+            static_cast<int32>(Clip685->BlendIn.GetBlendOption())!=0 ||
+            !FMath::IsNearlyEqual(Rate685,1.f,.0001f)) return nullptr;
+        return SoccerShotPoseUC685::Find(Clip685->GetFName());
+    }
+
     bool LiveAuditUC684()
     {
         return CVarBlendAuditUC684.GetValueOnGameThread()!=0 && CVarShotAuditUC683.GetValueOnGameThread()!=0 &&
@@ -3174,6 +3188,10 @@ void AThirdPersonCppCharacter::ObserveBlendUC684(bool bContact684)
     if (bContact684) Center684=B684.Ball->GetActorLocation();
     FVector Raw684[4];
     const bool bRaw684=SoccerTurnGeometry3421::SampleContactLocal(this,GetMesh(),Clip684,Cursor684,Raw684);
+    const bool bAudit685=CVarPoseAuditUC685.GetValueOnGameThread()!=0;
+    const auto Forecast685=bAudit685?SoccerShotPoseUC685::Predict(
+        ProfileUC685(Clip684,B684.Duration,Inst684->GetPlayRate()*Clip684->RateScale),Age684):
+        SoccerShotPoseUC685::FEstimate();
     for (int32 Side684=0;Side684<2;++Side684)
     {
         const int32 J684=Side684*2;
@@ -3195,6 +3213,20 @@ void AThirdPersonCppCharacter::ObserveBlendUC684(bool bContact684)
                 Mix684[I684]=MixPointUC684(B684.Base.P[K684],B684.Drift.P[K684],Raw684[K684],Age684,PredW684);
                 Measured684[I684]=MixPointUC684(B684.Base.P[K684],B684.Drift.P[K684],Raw684[K684],Age684,ActualW684);
             }
+        }
+        if (bAudit685)
+        {
+            // No post-tick sample represents the cached pose at time zero.
+            const FVector* Feet685=Forecast685.bValid?Forecast685.Feet+J684:
+                (Age684==0.f?B684.Base.P+J684:(bRaw684?Raw684+J684:nullptr));
+            const TCHAR* Source685=Forecast685.bValid?TEXT("CAL"):
+                (Age684==0.f?TEXT("BASE"):(bRaw684?TEXT("RAW"):TEXT("NONE")));
+            SOCCER_TRACE_EVENT83(this,0,B684.Instance,TEXT("HUMAN_UC685_FOOT"),
+                FString::Printf(TEXT("attempt=%u phase=%s side=%s ageS=%.6f clip=%s source=%s quality=%s n=%d spread=%.3f centerOK=%d seenGap=%.3f predGap=%.3f predErr=%.3f foot=%s toe=%s"),
+                B684.Attempt,bContact684?TEXT("PRE_LAUNCH"):TEXT("POST"),Side684?TEXT("R"):TEXT("L"),Age684,
+                *GetNameSafe(Clip684),Source685,Forecast685.Status,Forecast685.Count,Forecast685.Spread,
+                int32(bCenter684),Gap684(Seen684.P+J684),Feet685?Gap684(Feet685):-999.f,Feet685?Error684(Feet685):-1.f,
+                Feet685?*Feet685[0].ToString():TEXT("NA"),Feet685?*Feet685[1].ToString():TEXT("NA")));
         }
         SOCCER_TRACE_EVENT83(this,0,B684.Instance,TEXT("HUMAN_UC684_FOOT"),
             FString::Printf(TEXT("attempt=%u phase=%s side=%s ageS=%.6f cursorS=%.6f predW=%.5f actualW=%.5f centerOK=%d rawOK=%d seenGap=%.3f rawGap=%.3f mixGap=%.3f rawErr=%.3f mixErr=%.3f measuredWErr=%.3f seen=%s toe=%s mix=%s mixToe=%s"),
@@ -3327,6 +3359,16 @@ void AThirdPersonCppCharacter::ScanShotUC683(const FVector& Target683,UAnimMonta
     const float Ground683=F683.Player.Z-GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
     const bool bPath683=ControlledBall->BuildDiagnosticTrajectory34224(.26f,.02f,F683.Path);
     const double Wall683=FPlatformTime::Seconds();
+    const bool bPredict685=CVarPoseAuditUC685.GetValueOnGameThread()!=0 &&
+        CVarBlendAuditUC684.GetValueOnGameThread()!=0;
+    struct FChoice685 : FChoiceUC683
+    {
+        int32 Calibrated=0, Count=0;
+        float Spread=-1.f;
+        const TCHAR* Quality=TEXT("NONE");
+        bool bUsed=false;
+    };
+    FChoice685 Choices685[2];
     FChoiceUC683 Mixed684[2];
     FFeetUC684 Base684;
     const bool bMix684=CVarBlendAuditUC684.GetValueOnGameThread()!=0 && CaptureFeetUC684(Base684);
@@ -3336,6 +3378,7 @@ void AThirdPersonCppCharacter::ScanShotUC683(const FVector& Target683,UAnimMonta
     struct FPose683
     {
         UAnimMontage* Clip=nullptr;
+        SoccerShotPoseUC685::FEstimate Predicted[6];
         FVector Local[6][4];
         bool Valid[6]={};
     };
@@ -3357,9 +3400,11 @@ void AThirdPersonCppCharacter::ScanShotUC683(const FVector& Target683,UAnimMonta
         {
             C683=Cache683.AddDefaulted();
             auto& E683=Cache683[C683];
+            const auto* Profile685=bPredict685?ProfileUC685(Clip683,Clip683->BlendIn.GetBlendTime(),Clip683->RateScale):nullptr;
             E683.Clip=Clip683;
             for (int32 J683=0;J683<6;++J683)
             {
+                if (bPredict685) E683.Predicted[J683]=SoccerShotPoseUC685::Predict(Profile685,(J683+1)*.02f);
                 const float Cursor683=(J683+1)*.02f*Clip683->RateScale;
                 E683.Valid[J683]=Cursor683<Clip683->GetPlayLength() &&
                     SoccerTurnGeometry3421::SampleContactLocal(this,GetMesh(),Clip683,Cursor683,E683.Local[J683]);
@@ -3409,6 +3454,29 @@ void AThirdPersonCppCharacter::ScanShotUC683(const FVector& Target683,UAnimMonta
                         B684.Montage=Clip683; B684.Left=L684; B684.Right=R684;
                     }
                 }
+                if (bPredict685)
+                {
+                    const auto& Pose685=Pose683.Predicted[J683];
+                    auto& Best685=Choices685[Model683];
+                    ++Best685.Tested;
+                    float Left685=L683, Right685=R683;
+                    if (Pose685.bValid)
+                    {
+                        ++Best685.Calibrated;
+                        const FVector* Feet685=Pose685.Feet;
+                        Left685=SoccerTurnPlanner3422::SegmentDistance(Ball683,X683.TransformPosition(Feet685[0]),
+                            X683.TransformPosition(Feet685[1]))-Radius683;
+                        Right685=SoccerTurnPlanner3422::SegmentDistance(Ball683,X683.TransformPosition(Feet685[2]),
+                            X683.TransformPosition(Feet685[3]))-Radius683;
+                    }
+                    if (FChoiceUC683::Prefer(Best685.Hit,FMath::Min(Best685.Left,Best685.Right),Hit683,FMath::Min(Left685,Right685)))
+                    {
+                        Best685.Start=Start683; Best685.Hit=Hit683; Best685.Player=Player683; Best685.Ball=Ball683;
+                        Best685.Montage=Clip683; Best685.Left=Left685; Best685.Right=Right685;
+                        Best685.bUsed=Pose685.bValid; Best685.Count=Pose685.Count;
+                        Best685.Spread=Pose685.Spread; Best685.Quality=Pose685.Status;
+                    }
+                }
                 auto& Pick683=Choices683[Model683];
                 ++Pick683.Tested;
                 if (!FChoiceUC683::Prefer(Pick683.Hit,FMath::Min(Pick683.Left,Pick683.Right),Hit683,FMath::Min(L683,R683))) continue;
@@ -3437,6 +3505,18 @@ void AThirdPersonCppCharacter::ScanShotUC683(const FVector& Target683,UAnimMonta
             A683.Attempt,F683.Id,K683?TEXT("RUN"):TEXT("STOP"),Pick683.Tested,Pick683.Start,Pick683.Hit,
             *GetNameSafe(Pick683.Montage),Foot683,Pick683.Left,Pick683.Right,*Pick683.Player.ToString(),*Pick683.Ball.ToString(),
             FMath::Min(Pick683.Left,Pick683.Right)<=10.f?1:0));
+    }
+    for (int32 K685=0;bPredict685 && K685<(bArm683?1:2);++K685)
+    {
+        const auto& Best685=Choices685[K685];
+        if (Best685.Hit<0.f) continue;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC685_PICK"),
+            FString::Printf(TEXT("attempt=%u scan=%u phase=%s model=%s tested=%d calibrated=%d startS=%.4f hitS=%.4f clip=%s source=%s quality=%s n=%d spread=%.3f left=%.3f right=%.3f close=%d player=%s ball=%s"),
+            A683.Attempt,F683.Id,bArm683?TEXT("ARM"):TEXT("CHASE"),K685?TEXT("RUN"):TEXT("STOP"),
+            Best685.Tested,Best685.Calibrated,Best685.Start,Best685.Hit,*GetNameSafe(Best685.Montage),
+            Best685.bUsed?TEXT("CAL"):TEXT("RAW"),Best685.Quality,Best685.Count,Best685.Spread,
+            Best685.Left,Best685.Right,int32(FMath::Min(Best685.Left,Best685.Right)<=10.f),
+            *Best685.Player.ToString(),*Best685.Ball.ToString()));
     }
     for (int32 K684=0;K684<2;++K684)
     {
