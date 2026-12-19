@@ -1395,6 +1395,35 @@ private:
     UPROPERTY(EditAnywhere, Category = "Soccer|Dribble Turn|UC6 Diagnostics")
         bool bLogHumanPositionUC6 = true;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    struct FFeetUC684
+    {
+        FVector P[4]={FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector};
+        float Time=-1.f;
+    };
+    struct FBlendUC684
+    {
+        FFeetUC684 Base, Drift;
+        TWeakObjectPtr<UAnimMontage> Clip;
+        TWeakObjectPtr<ASoccerBall> Ball;
+        TArray<FSoccerBallTrajectorySample> Path;
+        FVector Aim=FVector::ZeroVector;
+        uint32 Attempt=0;
+        int32 Instance=INDEX_NONE;
+        int32 Mask=0;
+        float Decision=-1.f, DecisionGap=-999.f;
+        float Start=-1.f, Duration=0.f, Radius=0.f, Last=-1.f;
+    };
+    FFeetUC684 PrevFeetUC684, LastFeetUC684, StartPoseUC684;
+    FBlendUC684 BlendUC684;
+    FDelegateHandle PostHandleUC684;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    void PostShotUC684(UWorld* World684,ELevelTick Tick684,float Dt684);
+    bool CaptureFeetUC684(FFeetUC684& Out684) const;
+    FFeetUC684 FootDriftUC684() const;
+    void BeginBlendUC684(UAnimMontage* Clip684);
+    void ObserveBlendUC684(bool bContact684);
+    void TrialUC684(float Age684,const FFeetUC684& Seen684);
+    void MarginsUC684(float Gap684,float Speed684,float Age684,float Step684,bool bWait684);
     // Editor-only shot forecasts. No references from the impact decision.
     struct FShotForecastUC683
     {
