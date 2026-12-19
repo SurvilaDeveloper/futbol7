@@ -1415,8 +1415,26 @@ private:
         FVector P[4]={FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector};
         float Time=-1.f;
     };
+    // First high-confidence start recommendation, frozen before knowing the outcome.
+    struct FLeadUC687
+    {
+        uint32 Scan=0, Serial=0, Charged=0;
+        TWeakObjectPtr<UAnimMontage> Clip;
+        float Start=-1.f, Hit=-1.f, Gap=-999.f;
+        FVector Player=FVector::ZeroVector, Ball=FVector::ZeroVector, Forward=FVector::ZeroVector;
+    };
+    struct FReplayUC687
+    {
+        FLeadUC687 Lead;
+        FTransform ArmTransform;
+        FVector ArmBall=FVector::ZeroVector;
+        FFeetUC684 Previous;
+        float Age=-1.f, PrevAge=-1.f, Actual=-999.f, Replay=-999.f;
+        bool bDone=false;
+    };
     struct FBlendUC684
     {
+        FReplayUC687 Replay687;
         FFeetUC684 Base, Drift;
         TWeakObjectPtr<UAnimMontage> Clip;
         TWeakObjectPtr<ASoccerBall> Ball;
@@ -1454,11 +1472,14 @@ private:
         FVector Target=FVector::ZeroVector;
         uint32 Attempt=0;
         float Last=-1.f, Arm=-1.f;
+        FLeadUC687 First687;
         TArray<FShotForecastUC683> Forecasts;
     };
     uint32 ShotSeqUC683=0, ScanSeqUC683=0;
     FShotAuditUC683 ShotAuditUC683;
     void ScanShotUC683(const FVector& Target683,UAnimMontage* Actual683,bool bArm683,bool bReady683);
+    void VerifyLeadUC687(float Now687,UAnimMontage* Clip687);
+    void ReplayLeadUC687(float Age687,const FFeetUC684& Seen687,bool bContact687);
     void CheckShotUC683(bool bImpact683);
     SoccerTurnFramePredictionUC55::FFrameHistory HumanFrameHistoryUC6;
     uint64 HumanHistoryFrameUC6 = static_cast<uint64>(-1);
