@@ -446,6 +446,21 @@ protected:
 	// Immediate right-button foot strike: actual live contact, not a prepared pose.
 	void MoveTowardImmediateChargedShot6AO54(const FVector& PursuitLocation, bool bCanKick);
 	bool CanExecuteImmediateChargedFootShot6AO54() const;
+    struct FShotSteerUC6842
+    {
+        TWeakObjectPtr<ASoccerBall> Ball;
+        FVector Target = FVector::ZeroVector;
+        float Last=-1.f, Start=-1.f, Retry=-1.f, Sign=1.f, PreviousMax=0.f, Cap=0.f;
+        bool bEnabled=false, bActive=false, bBorrowed=false, bOrient=false, bDesired=false;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        float LastSpeed=-1.f, LastYaw=0.f, PrevTurn=0.f, SampleTime=-1.f;
+        int32 Changes=0, Stops=0, Flips=0;
+#endif
+    };
+    FShotSteerUC6842 ShotSteerUC6842;
+    void ReleaseSteeringUC6842();
+    bool SteerRearShotUC6842(const FVector& Aim6842, bool bFoot6842, bool bAligned6842,
+        bool bCanKick6842, bool bReady6842);
 	bool CanExecuteImmediateAutoPass6AO55() const;
 	bool bFreeChargedShotFastRun6AO3 = false;
 	float HumanShotNextSpeedLog6AO4 = -1.f;

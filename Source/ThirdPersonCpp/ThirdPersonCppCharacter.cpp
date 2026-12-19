@@ -62,11 +62,15 @@
 namespace
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarSteerAuditUC6842(TEXT("Soccer.UC6842.Audit"),1,
+        TEXT("Trace human ground shot steering in editor."));
     TAutoConsoleVariable<int32> CVarBlendAuditUC684(TEXT("Soccer.UC684.Audit"),1,
         TEXT("Editor shot blend and safety margin comparison. Requires active trace and UC683."));
     TAutoConsoleVariable<int32> CVarShotAuditUC683(TEXT("Soccer.UC683.Audit"),1,
         TEXT("Human charged shot anticipation forecasts in editor traces. No gameplay effect."));
 #endif
+    TAutoConsoleVariable<int32> CVarSteerUC6842(TEXT("Soccer.UC6842.Enabled"),1,
+        TEXT("Follow a rolling ball during a rear shot turn. 0 restores UC6.8.4."));
     TAutoConsoleVariable<int32> CVarShotWaitUC682(TEXT("Soccer.UC682.Enabled"),1,
         TEXT("Adaptive contact for immediate human charged shot montages. 0 restores immediate dispatch."));
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
@@ -877,6 +881,7 @@ void AThirdPersonCppCharacter::MoveBlockedBy(const FHitResult& ImpactUC63)
 
 void AThirdPersonCppCharacter::Tick(float DeltaTime)
 {
+    ReleaseSteeringUC6842();
     UC12DriveCap=-1.f;
 	Super::Tick(DeltaTime);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
@@ -1786,6 +1791,8 @@ void AThirdPersonCppCharacter::UpdateEnergyAdjustedMovementSpeed()
     if (bUC11LongReverse && PendingKickMode==ESoccerPendingKickMode::KickAndFollow &&
         SoccerControlState==ESoccerPlayerControlState::ChasingBall && UC12DriveCap>=0.f)
         NewMaxWalkSpeed=FMath::Min(NewMaxWalkSpeed,UC12DriveCap);
+    if (ShotSteerUC6842.bBorrowed && bFreeChargedShotFastRun6AO3)
+        NewMaxWalkSpeed=FMath::Min(NewMaxWalkSpeed,ShotSteerUC6842.Cap);
 	GetCharacterMovement()->MaxWalkSpeed = NewMaxWalkSpeed;
 }
 
@@ -2799,6 +2806,11 @@ bool AThirdPersonCppCharacter::ShouldDeferPassiveBallBodyContact6AO2(const ASocc
 
 void AThirdPersonCppCharacter::ResetFreeShotPlan6AO5(bool bResetAttempt)
 {
+    if (bResetAttempt)
+    {
+        ReleaseSteeringUC6842();
+        ShotSteerUC6842 = FShotSteerUC6842();
+    }
 	bFreeShotPlanValid6AO5 = false;
 	bFreeShotPrepared6AO5 = false;
 	bFreeShotCommit6AO5 = false;
@@ -3485,6 +3497,153 @@ void AThirdPersonCppCharacter::CheckShotUC683(bool bImpact683)
 }
 
 #endif
+// CharacterMovement may rotate toward acceleration during the next movement update.
+// Borrow its rotation flags for that update only, including on interrupted chases.
+void AThirdPersonCppCharacter::ReleaseSteeringUC6842()
+{
+    auto& S = ShotSteerUC6842;
+    if (!S.bBorrowed) return;
+    if (UCharacterMovementComponent* M = GetCharacterMovement())
+    {
+        M->bOrientRotationToMovement = S.bOrient;
+        M->bUseControllerDesiredRotation = S.bDesired;
+        if (FMath::IsNearlyEqual(M->MaxWalkSpeed, S.Cap)) M->MaxWalkSpeed = S.PreviousMax;
+    }
+    S.bBorrowed = false;
+}
+
+bool AThirdPersonCppCharacter::SteerRearShotUC6842(const FVector& Aim6842, bool bFoot6842,
+    bool bAligned6842, bool bCanKick6842, bool bReady6842)
+{
+    auto& S = ShotSteerUC6842;
+    UCharacterMovementComponent* M = GetCharacterMovement();
+    const float Now = GetWorld()->GetTimeSeconds();
+    const bool bEnabled6842 = CVarSteerUC6842.GetValueOnGameThread() != 0;
+    if (S.Ball.Get()!=ControlledBall || !S.Target.Equals(PendingKickTarget,0.5f) ||
+        Now<S.Last || Now-S.Last>0.15f || S.bEnabled!=bEnabled6842)
+    {
+        ReleaseSteeringUC6842();
+        S = FShotSteerUC6842();
+        S.Ball = ControlledBall;
+        S.Target = PendingKickTarget;
+        S.bEnabled = bEnabled6842;
+    }
+    S.Last = Now;
+    const FVector Delta = GetActorLocation()-ControlledBall->GetActorLocation();
+    const FVector Across = FVector::CrossProduct(FVector::UpVector,Aim6842);
+    const float Ahead6842 = FVector::DotProduct(Delta,Aim6842);
+    const float Side6842 = FVector::DotProduct(Delta,Across);
+    const float Range6842 = Delta.Size2D();
+    const float Reach6842 = FMath::Max(1.f,FMath::Min(GetHumanFootImpactMaxDistance3432(),ChargedKickAlignedMaxDistance));
+    const float Width6842 = FMath::Clamp(ChargedKickAlignedMaxLateralOffset,1.f,Reach6842);
+    const float Rear6842 = FMath::Max(0.f,ChargedKickAlignedRearTolerance);
+    const float Height6842 = GetCapsuleComponent()->GetScaledCapsuleHalfHeight()-Delta.Z;
+    const bool bHeight6842 = Height6842>=HumanFootContactMinimumHeight && Height6842<=HumanFootContactMaximumHeight;
+    FVector BV = ControlledBall->GetBallPhysicsVelocity();
+    BV.Z = 0.f;
+    const float Yaw6842 = GetActorRotation().Yaw;
+    const float Error6842 = FMath::FindDeltaAngleDegrees(Yaw6842,Aim6842.Rotation().Yaw);
+    const bool bRear6842 = FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),Aim6842)<0.f;
+    const bool bWas6842 = S.bActive;
+    const bool bNear6842 = bHeight6842 && Range6842<=Reach6842+12.f &&
+        Ahead6842<=Rear6842+13.f && FMath::Abs(Side6842)<=Width6842+10.f;
+    const bool bAllowed6842 = bEnabled6842 && !bReady6842 && bCanKick6842 && bNear6842 &&
+        M->IsMovingOnGround() && !IsPlayingRootMotion() && !bUseControllerRotationYaw;
+    const bool bExpired6842 = bWas6842 && Now-S.Start>=0.42f;
+    if (bAllowed6842 && !bWas6842 && bFoot6842 && bAligned6842 && bRear6842 &&
+        BV.Size2D()>5.f && Now>=S.Retry)
+    {
+        S.Start = Now;
+        S.Sign = Error6842<0.f ? -1.f : 1.f;
+        S.bActive = true;
+    }
+    if (!bAllowed6842 || bExpired6842)
+    {
+        S.bActive = false;
+        if (bExpired6842) S.Retry = Now+0.2f;
+    }
+    FVector Wanted6842 = FVector::ZeroVector;
+    bool bKick6842 = false;
+    if (S.bActive)
+    {
+        ConsumeMovementInputVector();
+        if (bRear6842)
+        {
+            // Hold the chosen turn through the +/-180 seam. Stop turning once a side shot is legal.
+            const float Step6842 = FMath::Clamp(GetWorld()->GetDeltaSeconds(),0.f,0.05f);
+            const float Rate6842 = FMath::Max(90.f,FMath::Abs(M->RotationRate.Yaw));
+            const float Arc6842 = Error6842*S.Sign + (Error6842*S.Sign<0.f ? 360.f : 0.f);
+            const float Turn6842 = FMath::Min(Step6842*Rate6842,FMath::Max(0.f,Arc6842-86.f));
+            SetActorRotation(FRotator(0.f,Yaw6842+S.Sign*Turn6842,0.f));
+        }
+        bKick6842 = bCanKick6842 && CanExecuteImmediateChargedFootShot6AO54();
+        if (!bKick6842)
+        {
+            // Track the rolling ball, correcting only the offset outside an inner band.
+            const float Inner6842 = FMath::Max(0.f,Width6842-8.f);
+            const float Along6842 = FMath::Clamp(Ahead6842,-Reach6842*0.65f,0.f);
+            const float Cross6842 = FMath::Clamp(Side6842,-Inner6842,Inner6842);
+            const FVector Offset6842 = (Aim6842*Along6842+Across*Cross6842).GetClampedToMaxSize(Reach6842*0.8f);
+            const FVector Flat6842(Delta.X,Delta.Y,0.f);
+            Wanted6842 = (BV + ((Offset6842-Flat6842)*9.f).GetClampedToMaxSize(175.f)).GetClampedToMaxSize(M->MaxWalkSpeed);
+            if (!S.bBorrowed)
+            {
+                S.bOrient = M->bOrientRotationToMovement;
+                S.bDesired = M->bUseControllerDesiredRotation;
+                S.PreviousMax = M->MaxWalkSpeed;
+                S.bBorrowed = true;
+            }
+            M->bOrientRotationToMovement = false;
+            M->bUseControllerDesiredRotation = false;
+            S.Cap = Wanted6842.Size2D();
+            M->MaxWalkSpeed = S.Cap;
+            if (S.Cap>3.f) AddMovementInput(Wanted6842.GetSafeNormal2D(),1.f);
+        }
+    }
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (S.bActive!=bWas6842) ++S.Changes;
+    if (CVarSteerAuditUC6842.GetValueOnGameThread() && SoccerTraceBridge83::Active() &&
+        (Range6842<=300.f || bWas6842))
+    {
+        const float V6842 = GetVelocity().Size2D();
+        const float DY6842 = FMath::FindDeltaAngleDegrees(S.LastYaw,Yaw6842);
+        if (S.LastSpeed>=0.f && Now-S.SampleTime<0.15f)
+        {
+            if (S.LastSpeed>70.f && V6842<5.f) ++S.Stops;
+            if (FMath::Abs(DY6842)>=5.f)
+            {
+                if (DY6842*S.PrevTurn<0.f) ++S.Flips;
+                S.PrevTurn = DY6842;
+            }
+        }
+        else S.PrevTurn = 0.f;
+        S.LastYaw = Yaw6842;
+        S.LastSpeed = V6842;
+        S.SampleTime = Now;
+        const TCHAR* Gate6842 = !bHeight6842 ? TEXT("HEIGHT") : Range6842>Reach6842 ? TEXT("RANGE") :
+            Ahead6842>Rear6842 ? TEXT("REAR") : FMath::Abs(Side6842)>Width6842 ? TEXT("SIDE") :
+            !bFoot6842 ? TEXT("FOOT") : !bAligned6842 ? TEXT("ALIGN") : !bCanKick6842 ? TEXT("COOLDOWN") :
+            bRear6842 ? TEXT("TURN") : TEXT("READY");
+        const TCHAR* Mode6842 = bKick6842 || bReady6842 ? TEXT("KICK") : bExpired6842 ? TEXT("TIMEOUT") :
+            S.bActive ? (bWas6842 ? TEXT("TRACK") : TEXT("ENTER")) : bWas6842 ? TEXT("EXIT") : TEXT("BASE");
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC6842_STEER"),
+            FString::Printf(TEXT("attempt=%u enabled=%d mode=%s gate=%s active=%d foot=%d aligned=%d can=%d range=%.2f ahead=%.2f side=%.2f rearLimit=%.2f yaw=%.2f error=%.2f speed=%.2f ballSpeed=%.2f relative=%.2f desired=%.2f stops=%d flips=%d changes=%d"),
+            ShotAuditUC683.Attempt,int32(bEnabled6842),Mode6842,Gate6842,int32(S.bActive),int32(bFoot6842),
+            int32(bAligned6842),int32(bCanKick6842),Range6842,Ahead6842,Side6842,Rear6842,Yaw6842,Error6842,
+            V6842,BV.Size2D(),(GetVelocity()-BV).Size2D(),Wanted6842.Size2D(),S.Stops,S.Flips,S.Changes));
+    }
+#endif
+    if (bKick6842 || bReady6842)
+    {
+        ReleaseSteeringUC6842();
+        S = FShotSteerUC6842();
+        if (!bKick6842) return false;
+        ExecutePendingKick();
+        return true;
+    }
+    return S.bActive;
+}
+
 void AThirdPersonCppCharacter::MoveTowardImmediateChargedShot6AO54(const FVector& PursuitLocation, bool bCanKick)
 {
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
@@ -3508,7 +3667,9 @@ void AThirdPersonCppCharacter::MoveTowardImmediateChargedShot6AO54(const FVector
 #endif
 	// Always try the LIVE contact first, before steering, stopping or changing yaw.
 	// No ETA, fixed preparation pose, stand-off timer or safety-margin prediction.
-	if (bCanKick && CanExecuteImmediateChargedFootShot6AO54())
+	const bool bReady6842 = bCanKick && CanExecuteImmediateChargedFootShot6AO54();
+    if (SteerRearShotUC6842(Aim,bFoot,bAligned,bCanKick,bReady6842)) return;
+    if (bReady6842)
 	{
 		if (bHumanAerialCalibrationLog6AO1)
 		{
