@@ -86,6 +86,8 @@ namespace
 #endif
     TAutoConsoleVariable<int32> CVarSteerUC6842(TEXT("Soccer.UC6842.Enabled"),1,
         TEXT("Follow a rolling ball during a rear shot turn. 0 restores UC6.8.4."));
+    TAutoConsoleVariable<int32> CVarFootTimingUC6875(TEXT("Soccer.UC6875.Enabled"),1,
+        TEXT("Use the designated kicking foot for selective running shot timing."));
     TAutoConsoleVariable<int32> CVarReserveUC6873(TEXT("Soccer.UC6873.Enabled"),1,
         TEXT("Selective 4/2 cm next-frame reserve on calibrated human running shots. 0 restores UC6.8.7.2."));
     TAutoConsoleVariable<int32> CVarShotTimingUC686(TEXT("Soccer.UC686.Enabled"),1,
@@ -3865,7 +3867,8 @@ void AThirdPersonCppCharacter::MarkShotUC6872(const TCHAR* Phase72,const TCHAR* 
             // Replace same-frame waits. A terminal decision cannot yield a future observation.
             Prev74=FFootPredictionUC6874();
             const bool bWait74=FCString::Strcmp(Reason72,TEXT("WAIT"))==0 ||
-                FCString::Strcmp(Reason72,TEXT("UC6873_WAIT"))==0;
+                FCString::Strcmp(Reason72,TEXT("UC6873_WAIT"))==0 ||
+                FCString::Strcmp(Reason72,TEXT("UC6875_WAIT"))==0;
             const float Future74=Age72+Step72;
             const FVector Next74=At72+V72*Step72;
             const TCHAR* Quality74=TEXT("NONE");
@@ -14937,7 +14940,7 @@ namespace
             Age682>=0.f && Age682<.120f && Step682>0.f && Age682+Step682<=.12001f;
     }
 
-    bool ReadShotGapUC682(USkeletalMeshComponent* Mesh682,const ASoccerBall* Ball682,float& Gap682)
+    bool ReadShotGapUC682(USkeletalMeshComponent* Mesh682,const ASoccerBall* Ball682,float& Gap682,float (&Gaps75)[2])
     {
         Gap682=-999.f;
         if (!IsValid(Mesh682) || !IsValid(Ball682)) return false;
@@ -14953,11 +14956,68 @@ namespace
             const FVector A682=Mesh682->GetBoneLocation(Foot682);
             const FVector B682=Mesh682->GetBoneLocation(Toe682);
             if (A682.ContainsNaN() || B682.ContainsNaN() || FVector::DistSquared(A682,B682)<.01f) return false;
-            Nearest682=FMath::Min(Nearest682,SoccerTurnPlanner3422::SegmentDistance(Center682,A682,B682));
+            const float Distance75=SoccerTurnPlanner3422::SegmentDistance(Center682,A682,B682);
+            Gaps75[Side682]=Distance75-Ball682->GetBallRadiusCm();
+            Nearest682=FMath::Min(Nearest682,Distance75);
         }
         Gap682=Nearest682-Ball682->GetBallRadiusCm();
         return FMath::IsFinite(Gap682);
     }
+    // +1 grants a single observation, -1 vetoes a pending wait.
+    int32 FootChoiceUC6875(float Kick75,float Support75,float Future75,float Speed75,
+        float Age75,float Step75)
+    {
+        if (!FMath::IsFinite(Kick75) || !FMath::IsFinite(Support75) ||
+            !FMath::IsFinite(Future75) || Future75==-999.f ||
+            !ShouldWaitUC682(Kick75,Speed75,Age75,Step75)) return 0;
+        if (Support75<=10.f && Future75<=15.f && Kick75-FMath::Max(0.f,Future75)>=12.f)
+            return 1;
+        if (Age75>0.f && Support75>10.f && Kick75<=18.f && Future75>=Kick75+8.f)
+            return -1;
+        return 0;
+    }
+}
+
+int32 AThirdPersonCppCharacter::FootTimingUC6875(UAnimMontage* Clip75,const float* Gaps75,
+    float Age75,float Step75,bool bStart75) const
+{
+    if (!CVarFootTimingUC6875.GetValueOnGameThread() || !IsValid(Clip75) ||
+        !IsValid(ControlledBall) || !GetMesh()) return 0;
+    const bool bLeft75=Clip75==RunningLeftLegPassMontage || Clip75==RunningLeftLegSidePassMontage;
+    const bool bRight75=Clip75==RunningRightLegPassMontage || Clip75==RunningRightLegSidePassMontage;
+    if (bLeft75==bRight75) return 0;
+    const int32 Side75=bLeft75?0:1;
+    const float Kick75=Gaps75[Side75], Support75=Gaps75[1-Side75];
+    const FVector Velocity75=ControlledBall->GetBallPhysicsVelocity();
+    if (Velocity75.ContainsNaN() || !ShouldWaitUC682(Kick75,Velocity75.Size2D(),Age75,Step75))
+        return 0;
+    UAnimInstance* Anim75=GetMesh()->GetAnimInstance();
+    auto* Inst75=Anim75?Anim75->GetActiveInstanceForMontage(Clip75):nullptr;
+    if (!Inst75) return 0;
+    const float Cursor75=Anim75->Montage_GetPosition(Clip75);
+    if (!FMath::IsFinite(Cursor75) || Cursor75<0.f || FMath::Abs(Cursor75-Age75)>.005f) return 0;
+    const auto Pose75=SoccerShotPoseUC685::Predict(ProfileUC685(Clip75,Inst75->GetBlendTime(),
+        Inst75->GetPlayRate()*Clip75->RateScale),Age75+Step75);
+    if (!Pose75.IsHigh()) return 0;
+    const FVector Center75=ControlledBall->GetActorLocation()+Velocity75*Step75;
+    if (Center75.ContainsNaN()) return 0;
+    const FTransform Body75=GetActorTransform();
+    const FVector* Pair75=Pose75.Feet+2*Side75;
+    const float Next75=SoccerTurnPlanner3422::SegmentDistance(Center75,
+        Body75.TransformPosition(Pair75[0]),Body75.TransformPosition(Pair75[1]))-ControlledBall->GetBallRadiusCm();
+    const int32 Choice75=FootChoiceUC6875(Kick75,Support75,Next75,Velocity75.Size2D(),Age75,Step75);
+    if (!Choice75) return 0;
+    // Do not borrow the reduced UC6873 reserve for a support-foot exception.
+    if (Choice75>0 && ((!bStart75 && ShotWaitUC682.FootAge75>=0.f &&
+        Age75>ShotWaitUC682.FootAge75) || !CanWaitForShotUC682(Step75))) return 0;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    SOCCER_TRACE_EVENT83(this,0,Inst75->GetInstanceID(),TEXT("HUMAN_UC6875_DECISION"),
+        FString::Printf(TEXT("attempt=%u phase=%s clip=%s foot=%s action=%s ageS=%.6f stepS=%.6f kick=%.3f support=%.3f nextKick=%.3f speed=%.2f"),
+        ShotAuditUC683.Attempt,bStart75?TEXT("GATE"):TEXT("POLL"),*GetNameSafe(Clip75),
+        bLeft75?TEXT("L"):TEXT("R"),Choice75>0?TEXT("WAIT"):TEXT("EARLY"),
+        Age75,Step75,Kick75,Support75,Next75,Velocity75.Size2D()));
+#endif
+    return Choice75;
 }
 
 bool AThirdPersonCppCharacter::CanWaitForShotUC682(float Step682) const
@@ -15041,11 +15101,15 @@ bool AThirdPersonCppCharacter::BeginShotWaitUC682(UAnimMontage* Montage682)
     float Gap682=-999.f;
     const float Step682=GetWorld()->GetDeltaSeconds();
     const float Speed682=ControlledBall->GetBallPhysicsVelocity().Size2D();
-    const bool bEligible73=ReadShotGapUC682(GetMesh(),ControlledBall,Gap682) &&
+    float Gaps75[2]={};
+    const bool bFeet75=ReadShotGapUC682(GetMesh(),ControlledBall,Gap682,Gaps75);
+    const bool bFootWait75=bFeet75 && Gap682<=10.f &&
+        FootTimingUC6875(Montage682,Gaps75,0.f,Step682,true)>0;
+    const bool bEligible73=bFeet75 &&
         ShouldWaitUC682(Gap682,Speed682,0.f,Step682);
     const bool bNormal73=bEligible73 && CanWaitForShotUC682(Step682);
     const float Extra73=bEligible73 && !bNormal73?ReserveUC6873(Montage682,Gap682,0.f,Step682,true):0.f;
-    const bool bWait682=bNormal73 || Extra73>0.f;
+    const bool bWait682=bFootWait75 || bNormal73 || Extra73>0.f;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     MarginsUC684(Gap682,Speed682,0.f,Step682,bWait682);
     if (CVarTimingAuditUC686.GetValueOnGameThread() && SoccerTraceBridge83::Active())
@@ -15057,7 +15121,7 @@ bool AThirdPersonCppCharacter::BeginShotWaitUC682(UAnimMontage* Montage682)
     }
     if (GetCapsuleComponent() && ShotAuditUC683.Arm>=0.f && CVarShotAuditUC683.GetValueOnGameThread() && SoccerTraceBridge83::Active())
     {
-        const TCHAR* Gate683=Extra73>0.f?TEXT("UC6873_WAIT"):bWait682?TEXT("WAIT"):(Gap682==-999.f?TEXT("MISSING_POSE"):
+        const TCHAR* Gate683=bFootWait75?TEXT("UC6875_WAIT"):Extra73>0.f?TEXT("UC6873_WAIT"):bWait682?TEXT("WAIT"):(Gap682==-999.f?TEXT("MISSING_POSE"):
             (Gap682<=10.f?TEXT("NEAR"):(Speed682>=500.f?TEXT("FAST"):
             (!ShouldWaitUC682(Gap682,Speed682,0.f,Step682)?TEXT("FRAME_BUDGET"):TEXT("CONTACT_RISK")))));
         const FVector Next683=ControlledBall->GetActorLocation()+ControlledBall->GetBallPhysicsVelocity()*Step682;
@@ -15084,6 +15148,7 @@ bool AThirdPersonCppCharacter::BeginShotWaitUC682(UAnimMontage* Montage682)
     ShotWaitUC682.InitialGap=Gap682;
     ShotWaitUC682.ReserveAge73=Extra73>0.f?0.f:-1.f;
     ShotWaitUC682.ReserveGap73=Extra73>0.f?Gap682:-999.f;
+    ShotWaitUC682.FootAge75=bFootWait75?0.f:-1.f;
     ShotWaitUC682.ReserveCm73=Extra73;
     ShotWaitUC682.Active=true;
     KickImpactTimerHandle=GetWorldTimerManager().SetTimerForNextTick(this,&AThirdPersonCppCharacter::PollShotUC682);
@@ -15181,12 +15246,21 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
     const float Step682=GetWorld()->GetDeltaSeconds();
     const float Speed682=ControlledBall->GetBallPhysicsVelocity().Size2D();
     float Gap682=-999.f;
-    const bool bPose682=ReadShotGapUC682(GetMesh(),ControlledBall,Gap682);
+    float Gaps75[2]={};
+    const bool bPose682=ReadShotGapUC682(GetMesh(),ControlledBall,Gap682,Gaps75);
+    bool bFootWait75=false;
     const TCHAR* Why682=nullptr;
     if (bFinishing682) Why682=TEXT("FINISH");
     else if (!CVarShotWaitUC682.GetValueOnGameThread()) Why682=TEXT("DISABLED");
     else if (!bPose682) Why682=TEXT("NO_POSE");
-    else if (Gap682<=10.f) Why682=TEXT("NEAR");
+    else if (ShotWaitUC682.FootAge75>=0.f && Age682>ShotWaitUC682.FootAge75)
+        Why682=TEXT("UC6875_STEP");
+    else if (Gap682<=10.f)
+    {
+        bFootWait75=FootTimingUC6875(Montage682,Gaps75,Age682,Step682,false)>0;
+        if (bFootWait75) ShotWaitUC682.FootAge75=Age682;
+        else Why682=TEXT("NEAR");
+    }
     else if (Speed682>=500.f) Why682=TEXT("FAST");
     else if (!ShouldWaitUC682(Gap682,Speed682,Age682,Step682)) Why682=TEXT("BUDGET");
     else if (!CanWaitForShotUC682(Step682))
@@ -15209,7 +15283,7 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
 #endif
     // Only veto the last scheduled wait. At age zero the timer can still
     // run in the same frame and the skeletal pose is the pre-montage pose.
-    if (!Why682 && Age682>0.f && Age682+2.f*Step682>.12001f &&
+    if (!Why682 && !bFootWait75 && Age682>0.f && Age682+2.f*Step682>.12001f &&
         CVarShotTimingUC686.GetValueOnGameThread()!=0)
     {
         const auto* Profile686=ProfileUC685(Montage682,Inst682->GetBlendTime(),
@@ -15237,8 +15311,11 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
         }
 #endif
     }
+    if (!Why682 && !bFootWait75 && Age682>0.f &&
+        FootTimingUC6875(Montage682,Gaps75,Age682,Step682,false)<0)
+        Why682=TEXT("UC6875_EARLY");
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
-    MarkShotUC6872(bFinishing682?TEXT("FINISH"):TEXT("POLL"),Why682?Why682:TEXT("WAIT"),Gap682);
+    MarkShotUC6872(bFinishing682?TEXT("FINISH"):TEXT("POLL"),Why682?Why682:(bFootWait75?TEXT("UC6875_WAIT"):TEXT("WAIT")),Gap682);
 #endif
     if (!Why682)
     {

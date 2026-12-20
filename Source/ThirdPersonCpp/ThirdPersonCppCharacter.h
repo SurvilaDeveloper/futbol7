@@ -430,12 +430,14 @@ protected:
         TWeakObjectPtr<UAnimMontage> Montage;
         int32 Instance=INDEX_NONE;
         uint32 Serial=0;
+        float FootAge75=-1.f;
         float ReserveAge73=-1.f, ReserveGap73=-999.f, ReserveCm73=0.f;
         float Start=0.f, InitialGap=0.f;
         bool Active=false;
     };
     FShotWaitUC682 ShotWaitUC682;
     bool BeginShotWaitUC682(UAnimMontage* Montage682);
+    int32 FootTimingUC6875(UAnimMontage* Clip75,const float* Gaps75,float Age75,float Step75,bool bStart75) const;
     float ReserveUC6873(UAnimMontage* Clip73,float Gap73,float Age73,float Step73,bool bStart73) const;
     bool CanWaitForShotUC682(float Step682) const;
     void PollShotUC682();
