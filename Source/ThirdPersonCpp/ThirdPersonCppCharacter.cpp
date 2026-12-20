@@ -63,6 +63,8 @@
 namespace
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarWindowUC6872(TEXT("Soccer.UC6872.Audit"),1,
+        TEXT("Editor only. Audit contact reserves and shot event order. Requires UC683."));
     TAutoConsoleVariable<int32> CVarShotChainUC68711(TEXT("Soccer.UC68711.Audit"),1,
         TEXT("Editor only. Compare frozen local bone blends with UC684/685 on human shots."));
     TAutoConsoleVariable<int32> CVarTimingAuditUC686(TEXT("Soccer.UC686.Audit"),1,
@@ -3109,6 +3111,7 @@ namespace
 
 void AThirdPersonCppCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    WatchShotUC6872(false);
     if (PostHandleUC684.IsValid())
     {
         FWorldDelegates::OnWorldPostActorTick.Remove(PostHandleUC684);
@@ -3152,6 +3155,16 @@ AThirdPersonCppCharacter::FFeetUC684 AThirdPersonCppCharacter::FootDriftUC684() 
 void AThirdPersonCppCharacter::PostShotUC684(UWorld* World684,ELevelTick,float)
 {
     if (!World684 || World684!=GetWorld()) return;
+    if (WindowUC6872.Attempt)
+    {
+        MarkShotUC6872(TEXT("POST"),WindowUC6872.Closed?TEXT("CLOSED"):TEXT("ACTIVE"));
+        if (WindowUC6872.Closed || !WindowUC6872.Ball.IsValid() ||
+            World684->GetTimeSeconds()-WindowUC6872.Start>.25f)
+        {
+            WatchShotUC6872(false);
+            WindowUC6872=FWindowUC6872();
+        }
+    }
     if (!LiveAuditUC684())
     {
         if (BlendUC684.Attempt) BlendUC684=FBlendUC684();
@@ -3167,6 +3180,7 @@ void AThirdPersonCppCharacter::PostShotUC684(UWorld* World684,ELevelTick,float)
     }
 }
 
+namespace { bool TraceWindowUC6872(); }
 void AThirdPersonCppCharacter::BeginBlendUC684(UAnimMontage* Clip684)
 {
     BlendUC684=FBlendUC684();
@@ -3310,6 +3324,24 @@ void AThirdPersonCppCharacter::ObserveBlendUC684(bool bContact684)
                     (Age684==0.f?B684.Base.P+J684:(bRaw684?Raw684+J684:nullptr));
                 const TCHAR* Kind68711=Forecast685.bValid?TEXT("CAL"):
                     (Age684==0.f?TEXT("BASE"):(bRaw684?TEXT("RAW"):TEXT("NONE")));
+                // Retrospective only. Isolate clock skew using the observed playback cursor.
+                if (TraceWindowUC6872() && (bContact684 || Age684<=.12001f))
+                {
+                    const float Rate72=Inst684->GetPlayRate()*Clip684->RateScale;
+                    const float Clock72=Rate72>KINDA_SMALL_NUMBER?Cursor684/Rate72:-1.f;
+                    FVector Pair72[2];
+                    const bool bPair72=SoccerTurnGeometry3421::ReadShotUC68711(
+                        B684.Chain68711,Clock72,J684,Pair72);
+                    const auto Cal72=SoccerShotPoseUC685::Predict(
+                        ProfileUC685(Clip684,B684.Duration,Rate72),Clock72);
+                    SOCCER_TRACE_EVENT83(this,0,B684.Instance,TEXT("HUMAN_UC6872_CLOCK"),
+                        FString::Printf(TEXT("attempt=%u phase=%s side=%s ageS=%.6f clockS=%.6f chainAge=%.3f chainClock=%.3f calAge=%.3f calClock=%.3f seenGap=%.3f chainClockGap=%.3f calClockGap=%.3f"),
+                        B684.Attempt,bContact684?TEXT("PRE_LAUNCH"):TEXT("POST"),Side684?TEXT("R"):TEXT("L"),
+                        Age684,Clock72,Error684(Pair68711),bPair72?Error684(Pair72):-1.f,
+                        Forecast685.bValid?Error684(Forecast685.Feet+J684):-1.f,
+                        Cal72.bValid?Error684(Cal72.Feet+J684):-1.f,Gap684(Seen684.P+J684),
+                        bPair72?Gap684(Pair72):-999.f,Cal72.bValid?Gap684(Cal72.Feet+J684):-999.f));
+                }
                 SOCCER_TRACE_EVENT83(this,0,B684.Instance,TEXT("HUMAN_UC68711_FOOT"),
                     FString::Printf(TEXT("attempt=%u phase=%s side=%s ageS=%.6f cursorS=%.6f weight=%.4f old=%s oldErr=%.3f mixErr=%.3f chainErr=%.3f centerOK=%d seenGap=%.3f oldGap=%.3f chainGap=%.3f foot=%s toe=%s"),
                     B684.Attempt,bContact684?TEXT("PRE_LAUNCH"):TEXT("POST"),Side684?TEXT("R"):TEXT("L"),
@@ -3633,6 +3665,169 @@ void AThirdPersonCppCharacter::ReplayLeadUC687(float Age687,const FFeetUC684& Se
         R687.Actual,R687.Actual-R687.Replay,int32(R687.Replay<=10.f),int32(R687.Actual<=10.f)));
 }
 
+namespace
+{
+    bool TraceWindowUC6872()
+    {
+        return CVarWindowUC6872.GetValueOnGameThread()!=0 &&
+            CVarShotAuditUC683.GetValueOnGameThread()!=0 && SoccerTraceBridge83::Active();
+    }
+}
+
+// Observe actual root changes. No animation queries or physics reads in transform callbacks.
+void AThirdPersonCppCharacter::WatchShotUC6872(bool bAttach)
+{
+    for (int32 I72=0;I72<2;++I72)
+    {
+        USceneComponent* Old72=WatchUC6872[I72].Get();
+        USceneComponent* New72=bAttach?(I72==0?GetRootComponent():ControlledBall->GetRootComponent()):nullptr;
+        if (New72 && Old72==New72 && HandlesUC6872[I72].IsValid()) continue;
+        if (Old72 && HandlesUC6872[I72].IsValid()) Old72->TransformUpdated.Remove(HandlesUC6872[I72]);
+        HandlesUC6872[I72].Reset();
+        WatchUC6872[I72]=New72;
+        if (!New72) continue;
+        const TWeakObjectPtr<AThirdPersonCppCharacter> Weak72(this);
+        HandlesUC6872[I72]=New72->TransformUpdated.AddLambda(
+            [Weak72,I72](USceneComponent* Node72,EUpdateTransformFlags,ETeleportType)
+            {
+                if (!IsInGameThread()) return;
+                auto* Human72=Weak72.Get();
+                if (!Human72 || !Node72 || !Human72->GetWorld()) return;
+                auto& W72=Human72->WindowUC6872;
+                if (!W72.Attempt || W72.Closed || !W72.Ball.IsValid() ||
+                    Human72->GetWorld()->GetTimeSeconds()-W72.Start>.25f || !TraceWindowUC6872()) return;
+                const uint32 Order72=++W72.Order;
+                SOCCER_TRACE_EVENT83(Human72,0,INDEX_NONE,TEXT("HUMAN_UC6872_MOVE"),
+                    FString::Printf(TEXT("attempt=%u order=%u body=%s pos=%s yaw=%.3f"),
+                    W72.Attempt,Order72,I72?TEXT("BALL"):TEXT("PLAYER"),
+                    *Node72->GetComponentLocation().ToString(),Node72->GetComponentRotation().Yaw));
+            });
+    }
+}
+
+// Signed clearances are for the configured reserve. Test alternative reserves
+// with the game's own predicate, including its lateral clamp and stationary exception.
+void AThirdPersonCppCharacter::GeometryUC6872(const FVector& Player72,const FVector& Ball72,
+    const FVector& Velocity72,const FVector& Target72,float Step72,uint32 Scan72,int32 Lead72,bool bReady72)
+{
+    const float Half72=GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const float Limit72=GetHumanFootImpactMaxDistance3432();
+    const float Reserve72=FMath::Max(0.f,ChargedKickPredictionSafetyMargin);
+    const float R72=FMath::Max(1.f,FMath::Min(Limit72,ChargedKickAlignedMaxDistance)-Reserve72);
+    const float Back72=FMath::Max(0.f,ChargedKickAlignedRearTolerance-Reserve72);
+    const float Side72=FMath::Max(1.f,FMath::Min(ChargedKickAlignedMaxLateralOffset,R72)-Reserve72);
+    const auto HeightOK72=[&](const FVector& P72)
+    {
+        const float H72=P72.Z-Player72.Z+Half72;
+        return H72>=HumanFootContactMinimumHeight && H72<=HumanFootContactMaximumHeight;
+    };
+    const auto Axis72=[&](const FVector& P72)
+    {
+        const FVector D72=(Target72-P72).GetSafeNormal2D();
+        return D72.IsNearlyZero()?GetActorForwardVector().GetSafeNormal2D():D72;
+    };
+    const FVector Aim72=Axis72(Ball72);
+    const FVector Delta72=Ball72-Player72;
+    const float F72=FVector::DotProduct(Delta72,Aim72);
+    const float L72=FVector::DotProduct(Delta72,FVector::CrossProduct(FVector::UpVector,Aim72));
+    const bool Physical72=SoccerTurnPhysics341::WithinEnvelope(Delta72.Size2D(),Delta72.Z+Half72,
+        Limit72,HumanFootContactMinimumHeight,HumanFootContactMaximumHeight);
+    const bool Aligned72=IsFreeShotContactAtPose6AO5(Ball72,Player72,Target72,0.f);
+    const bool Still72=Velocity72.Size2D()<1.f;
+    const FVector Next72=Ball72+Velocity72*Step72;
+    const FVector NextDelta72=Next72-Player72;
+    const FVector NextAim72=Axis72(Next72);
+    const float NF72=FVector::DotProduct(NextDelta72,NextAim72);
+    const float NL72=FVector::DotProduct(NextDelta72,FVector::CrossProduct(FVector::UpVector,NextAim72));
+    const auto Allows72=[&](const FVector& P72,float M72)
+    {
+        return HeightOK72(P72) && (Still72 || IsFreeShotContactAtPose6AO5(P72,Player72,Target72,M72));
+    };
+    int32 Mask72=0;
+    for (int32 I72=0;I72<5;++I72)
+        if (Physical72 && Aligned72 && Allows72(Next72,2.f*I72)) Mask72|=1<<I72;
+    // Time until first unsafe future sample after stopping, not a physical
+    // collision prediction. -1 outside at arrival, 125 beyond the 120 ms grid.
+    int32 Exit72=-1;
+    if (Physical72 && Aligned72)
+    {
+        Exit72=125;
+        for (int32 T72=5;T72<=120;T72+=5)
+            if (!Allows72(Ball72+Velocity72*(T72*.001f),Reserve72)) { Exit72=T72; break; }
+    }
+    const bool NextOK72=Allows72(Next72,Reserve72);
+    const TCHAR* Risk72=!Physical72?TEXT("PHYSICAL"):!Aligned72?TEXT("ALIGN"):
+        Velocity72.Size2D()>=500.f?TEXT("FAST"):!HeightOK72(Next72)?TEXT("HEIGHT"):
+        !NextOK72?TEXT("CONTACT_RISK"):TEXT("OPEN");
+    const auto& W72=WindowUC6872;
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC6872_WINDOW"),
+        FString::Printf(TEXT("attempt=%u order=%u scan=%u leadMs=%d ready=%d risk=%s step=%.6f speed=%.2f angle=%.2f f=%.2f l=%.2f z=%.2f nf=%.2f nl=%.2f nz=%.2f reserve=%.2f radial=%.2f rear=%.2f side=%.2f front=%.2f nextRadial=%.2f nextRear=%.2f nextSide=%.2f nextFront=%.2f nextOK=%d mask=%d exitMs=%d"),
+        Scan72?ShotAuditUC683.Attempt:W72.Attempt,Scan72?0u:W72.Order,Scan72,Lead72,int32(bReady72),
+        Risk72,Step72,Velocity72.Size2D(),FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(
+        FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),Aim72),-1.f,1.f))),
+        F72,L72,Delta72.Z+Half72,NF72,NL72,NextDelta72.Z+Half72,Reserve72,
+        R72-Delta72.Size2D(),F72+Back72,Side72-FMath::Abs(L72),R72-F72,
+        R72-NextDelta72.Size2D(),NF72+Back72,Side72-FMath::Abs(NL72),R72-NF72,
+        int32(NextOK72),Mask72,Exit72));
+}
+
+void AThirdPersonCppCharacter::ForecastShotUC6872(const FShotForecastUC683& Scan72,bool bReady72)
+{
+    const FVector Initial72=ControlledBall->GetActorLocation();
+    const FVector Relative72=ControlledBall->GetBallPhysicsVelocity()-Scan72.Velocity;
+    const float Step72=GetWorld()->GetDeltaSeconds();
+    int32 Valid72=0, Near72=0;
+    for (int32 I72=0;I72<5;++I72)
+    {
+        const int32 Ms72=40+20*I72;
+        const float T72=Ms72*.001f;
+        FVector At72,After72;
+        if (!SamplePathUC683(Scan72.Path,T72,At72) ||
+            !SamplePathUC683(Scan72.Path,T72+.02f,After72)) break;
+        Valid72|=1<<I72;
+        const FVector Body72=Scan72.Player+Scan72.Velocity*T72;
+        if (FVector::Dist2D(Body72,At72)>GetHumanFootImpactMaxDistance3432()+20.f) continue;
+        Near72|=1<<I72;
+        GeometryUC6872(Body72,At72,(After72-At72)/.02f,ShotAuditUC683.Target,Step72,Scan72.Id,Ms72,bReady72);
+    }
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC6872_SCAN"),
+        FString::Printf(TEXT("attempt=%u scan=%u ready=%d valid=%d near=%d relXY=%.2f closing=%.2f playerV=%s ballV=%s"),
+        ShotAuditUC683.Attempt,Scan72.Id,int32(bReady72),Valid72,Near72,Relative72.Size2D(),
+        FVector::DotProduct(Relative72,(Scan72.Player-Initial72).GetSafeNormal2D()),
+        *Scan72.Velocity.ToString(),*ControlledBall->GetBallPhysicsVelocity().ToString()));
+}
+
+void AThirdPersonCppCharacter::MarkShotUC6872(const TCHAR* Phase72,const TCHAR* Reason72,float Gap72)
+{
+    auto& W72=WindowUC6872;
+    if (!W72.Attempt || !TraceWindowUC6872() || !GetWorld() || !GetCapsuleComponent() ||
+        !W72.Ball.IsValid() || W72.Ball.Get()!=ControlledBall) return;
+    const float Age72=GetWorld()->GetTimeSeconds()-W72.Start;
+    if (Age72<0.f || Age72>.25f) return;
+    UAnimInstance* Anim72=GetMesh()?GetMesh()->GetAnimInstance():nullptr;
+    UAnimMontage* Clip72=W72.Clip.Get();
+    const auto* Inst72=Anim72 && Clip72?Anim72->GetActiveInstanceForMontage(Clip72):nullptr;
+    const float Cursor72=Inst72?Anim72->Montage_GetPosition(Clip72):-1.f;
+    const FVector Body72=GetActorLocation();
+    const FVector At72=ControlledBall->GetActorLocation();
+    const FVector V72=ControlledBall->GetBallPhysicsVelocity();
+    const FVector Rel72=V72-GetVelocity();
+    const float Step72=GetWorld()->GetDeltaSeconds();
+    FFeetUC684 Feet72;
+    const bool bFeet72=CaptureFeetUC684(Feet72);
+    const float Seen72=bFeet72?PoseGapUC687(Feet72.P,GetActorTransform(),At72,
+        ControlledBall->GetBallRadiusCm()):-999.f;
+    const uint32 Order72=++W72.Order;
+    SOCCER_TRACE_EVENT83(this,0,Inst72?Inst72->GetInstanceID():INDEX_NONE,TEXT("HUMAN_UC6872_STEP"),
+        FString::Printf(TEXT("attempt=%u order=%u phase=%s reason=%s ageS=%.6f cursorS=%.6f offsetMs=%.3f weight=%.4f gateGap=%.3f seenGap=%.3f player=%s yaw=%.2f ball=%s ballV=%s relXY=%.2f closing=%.2f launches=%u"),
+        W72.Attempt,Order72,Phase72,Reason72,Age72,Cursor72,Inst72?(Cursor72-Age72)*1000.f:-999.f,
+        Inst72?Inst72->GetWeight():-1.f,Gap72,Seen72,*Body72.ToString(),GetActorRotation().Yaw,
+        *At72.ToString(),*V72.ToString(),Rel72.Size2D(),FVector::DotProduct(Rel72,(Body72-At72).GetSafeNormal2D()),
+        ControlledBall->GetChargedLaunchCountUC6861()));
+    if (!W72.Closed)
+        GeometryUC6872(Body72,At72,V72,W72.Aim,Step72,0,0,true);
+}
+
 void AThirdPersonCppCharacter::ScanShotUC683(const FVector& Target683,UAnimMontage* Actual683,bool bArm683,bool bReady683)
 {
     auto& A683=ShotAuditUC683;
@@ -3661,6 +3856,17 @@ void AThirdPersonCppCharacter::ScanShotUC683(const FVector& Target683,UAnimMonta
         {
             VerifyLeadUC687(Now683,Actual683,false);
             if (CVarLeadAuditUC6871.GetValueOnGameThread()) VerifyLeadUC687(Now683,Actual683,true);
+        }
+        if (TraceWindowUC6872())
+        {
+            WindowUC6872=FWindowUC6872();
+            WindowUC6872.Ball=ControlledBall;
+            WindowUC6872.Clip=Actual683;
+            WindowUC6872.Aim=Target683;
+            WindowUC6872.Attempt=A683.Attempt;
+            WindowUC6872.Start=Now683;
+            WatchShotUC6872(true);
+            MarkShotUC6872(TEXT("ARM"),TEXT("BEFORE_PLAY"));
         }
         CheckShotUC683(false);
     }
@@ -3886,6 +4092,8 @@ void AThirdPersonCppCharacter::ScanShotUC683(const FVector& Target683,UAnimMonta
     }
     if (bScan687 && bPath683 && bMix684 && CVarLeadAuditUC6871.GetValueOnGameThread())
         ScanLeadUC6871(F683,Target683,Forward683,Base684,Drift684,Ground683,Radius683);
+    if (!bArm683 && bPath683 && TraceWindowUC6872())
+        ForecastShotUC6872(F683,bReady683);
     A683.Forecasts.Add(MoveTemp(F683));
 }
 
@@ -3925,6 +4133,13 @@ void AThirdPersonCppCharacter::CheckShotUC683(bool bImpact683)
         FVector Pred683=FVector::ZeroVector;
         const bool bSame683=F683.Serial==ControlledBall->GetTargetKickLaunchSerial();
         const bool bValid683=bSame683 && SamplePathUC683(F683.Path,Age683,Pred683);
+        if (!bImpact683 && TraceWindowUC6872() && Age683>=.03f && Age683<=.13001f)
+        {
+            const int32 Ms72=FMath::Clamp(FMath::RoundToInt(Age683*50.f),2,6)*20;
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC6872_MATCH"),
+                FString::Printf(TEXT("attempt=%u scan=%u leadMs=%d actualMs=%.3f errorMs=%.3f valid=%d"),
+                A683.Attempt,F683.Id,Ms72,Age683*1000.f,Age683*1000.f-Ms72,int32(bValid683)));
+        }
         SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC683_VERIFY"),
             FString::Printf(TEXT("attempt=%u scan=%u phase=%s ageS=%.6f leadToArmS=%.6f sameSerial=%d ballValid=%d ballErrXY=%.3f ballErrZ=%.3f stopErrXY=%.3f runErrXY=%.3f"),
             A683.Attempt,F683.Id,bImpact683?TEXT("PRE_LAUNCH"):TEXT("ARM"),Age683,A683.Arm-F683.Time,
@@ -14467,6 +14682,11 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	);
 
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (WindowUC6872.Attempt && WindowUC6872.Attempt==ShotAuditUC683.Attempt)
+    {
+        MarkShotUC6872(TEXT("PLAY"),MontagePlayResult>0.f?TEXT("START"):TEXT("FAILED"));
+        if (MontagePlayResult<=0.f) WindowUC6872.Closed=true;
+    }
     if (MontagePlayResult>0.f && bImmediateChargedShot6AO54 && ShotAuditUC683.Arm>=0.f)
         BeginBlendUC684(KickMontage);
     if (IsValid(ControlledBall) && !bActiveKickWasHumanRestartExecution &&
@@ -14708,6 +14928,7 @@ bool AThirdPersonCppCharacter::BeginShotWaitUC682(UAnimMontage* Montage682)
         const bool bHeight683=Z683>=HumanFootContactMinimumHeight && Z683<=HumanFootContactMaximumHeight;
         const bool bPlain683=IsChargedKickBallPositionAligned(Next683,ActiveKickTarget);
         const bool bMargin683=IsChargedKickBallPositionAligned(Next683,ActiveKickTarget,ChargedKickPredictionSafetyMargin);
+        MarkShotUC6872(TEXT("GATE"),Gate683,Gap682);
         SOCCER_TRACE_EVENT83(this,0,Inst682->GetInstanceID(),TEXT("HUMAN_UC683_GATE"),
             FString::Printf(TEXT("attempt=%u reason=%s gap=%.3f speed=%.3f nextHeightOK=%d nextAligned=%d nextMarginOK=%d margin=%.2f"),
                 ShotAuditUC683.Attempt,Gate683,Gap682,Speed682,bHeight683?1:0,bPlain683?1:0,bMargin683?1:0,ChargedKickPredictionSafetyMargin));
@@ -14736,6 +14957,8 @@ void AThirdPersonCppCharacter::ResetShotWaitUC682(const TCHAR* Reason682)
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     if (Reason682)
     {
+        MarkShotUC6872(TEXT("CANCEL"),Reason682);
+        WindowUC6872.Closed=true;
         if (ASoccerBall* Ball682=ShotWaitUC682.Ball.Get()) Ball682->CancelShotUC681(this,Reason682);
         SOCCER_TRACE_EVENT83(this,0,ShotWaitUC682.Instance,TEXT("HUMAN_UC682_CANCEL"),
             FString::Printf(TEXT("reason=%s elapsedS=%.6f initialGap=%.3f"),Reason682,
@@ -14856,6 +15079,9 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
         }
 #endif
     }
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    MarkShotUC6872(bFinishing682?TEXT("FINISH"):TEXT("POLL"),Why682?Why682:TEXT("WAIT"),Gap682);
+#endif
     if (!Why682)
     {
         KickImpactTimerHandle=GetWorldTimerManager().SetTimerForNextTick(this,&AThirdPersonCppCharacter::PollShotUC682);
@@ -15103,6 +15329,8 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 				bActiveKickWasHumanRestartExecution ? TEXT("RESTART") : (bTreatAsSelfPass ? TEXT("AUTO") : ((bActiveKickUsesChargedTrajectory || IsPlayerProfileShotTarget(ExecutedKickTarget)) ? TEXT("SHOT") : TEXT("PASS"))),
 				TEXT("KICK_MONTAGE"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+            if (WindowUC6872.Attempt && WindowUC6872.Attempt==ShotAuditUC683.Attempt)
+                MarkShotUC6872(TEXT("PRE_LAUNCH"),TEXT("IMPACT"));
             if (ShotAuditUC683.Arm>=0.f && ShotAuditUC683.Attempt==BlendUC684.Attempt)
                 ObserveBlendUC684(true);
             if (ShotAuditUC683.Arm>=0.f && !bActiveKickWasHumanRestartExecution)
@@ -15112,6 +15340,13 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
 				ExecutedKickTarget,
 				ExecutedKickHorizontalSpeed
 			);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+            if (WindowUC6872.Attempt && !WindowUC6872.Closed)
+            {
+                WindowUC6872.Closed=true;
+                MarkShotUC6872(TEXT("RETURN"),TEXT("AFTER_KICK"));
+            }
+#endif
 		}
 		if (RondoReleasedKickDeadline10 >= 0.f)
 		{

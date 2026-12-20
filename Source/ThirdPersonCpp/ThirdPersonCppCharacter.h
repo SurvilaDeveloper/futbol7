@@ -1478,6 +1478,24 @@ private:
     };
     uint32 ShotSeqUC683=0, ScanSeqUC683=0;
     FShotAuditUC683 ShotAuditUC683;
+    // Editor only. Separate lifetime so the post-tick sample survives launch.
+    struct FWindowUC6872
+    {
+        TWeakObjectPtr<ASoccerBall> Ball;
+        TWeakObjectPtr<UAnimMontage> Clip;
+        FVector Aim=FVector::ZeroVector;
+        uint32 Attempt=0, Order=0;
+        float Start=-1.f;
+        bool Closed=false;
+    };
+    FWindowUC6872 WindowUC6872;
+    TWeakObjectPtr<USceneComponent> WatchUC6872[2];
+    FDelegateHandle HandlesUC6872[2];
+    void WatchShotUC6872(bool bAttach);
+    void MarkShotUC6872(const TCHAR* Phase72,const TCHAR* Reason72,float Gap72=-999.f);
+    void ForecastShotUC6872(const FShotForecastUC683& Scan72,bool bReady72);
+    void GeometryUC6872(const FVector& Player72,const FVector& Ball72,const FVector& Velocity72,
+        const FVector& Target72,float Step72,uint32 Scan72,int32 Lead72,bool bReady72);
     void ScanShotUC683(const FVector& Target683,UAnimMontage* Actual683,bool bArm683,bool bReady683);
     void ScanLeadUC6871(const FShotForecastUC683& F,const FVector& AimTarget,
         const FVector& Facing,const FFeetUC684& Feet,const FFeetUC684& Drift,float Ground,float Radius);
