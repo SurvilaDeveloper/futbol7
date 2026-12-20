@@ -430,11 +430,13 @@ protected:
         TWeakObjectPtr<UAnimMontage> Montage;
         int32 Instance=INDEX_NONE;
         uint32 Serial=0;
+        float ReserveAge73=-1.f, ReserveGap73=-999.f, ReserveCm73=0.f;
         float Start=0.f, InitialGap=0.f;
         bool Active=false;
     };
     FShotWaitUC682 ShotWaitUC682;
     bool BeginShotWaitUC682(UAnimMontage* Montage682);
+    float ReserveUC6873(UAnimMontage* Clip73,float Gap73,float Age73,float Step73,bool bStart73) const;
     bool CanWaitForShotUC682(float Step682) const;
     void PollShotUC682();
     void ResolveShotUC682(bool bFinishing682);
@@ -1479,11 +1481,19 @@ private:
     uint32 ShotSeqUC683=0, ScanSeqUC683=0;
     FShotAuditUC683 ShotAuditUC683;
     // Editor only. Separate lifetime so the post-tick sample survives launch.
+    struct FFootPredictionUC6874
+    {
+        uint32 Order=0;
+        int32 Instance=INDEX_NONE;
+        float Age=0.f, Step=0.f, Chain=-999.f, Cal=-999.f;
+        FVector Center=FVector::ZeroVector;
+    };
     struct FWindowUC6872
     {
         TWeakObjectPtr<ASoccerBall> Ball;
         TWeakObjectPtr<UAnimMontage> Clip;
         FVector Aim=FVector::ZeroVector;
+        FFootPredictionUC6874 Prediction74;
         uint32 Attempt=0, Order=0;
         float Start=-1.f;
         bool Closed=false;
