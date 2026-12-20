@@ -63,6 +63,8 @@
 namespace
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarFrontAuditUC6876(TEXT("Soccer.UC6876.Audit"),1,
+        TEXT("Editor only. Compare frontal Stand pose by age, cursor and prior forecast."));
     TAutoConsoleVariable<int32> CVarFootAuditUC6874(TEXT("Soccer.UC6874.Audit"),1,
         TEXT("Editor only. Track the kicking foot separately and verify next-step estimates."));
     TAutoConsoleVariable<int32> CVarWindowUC6872(TEXT("Soccer.UC6872.Audit"),1,
@@ -3299,6 +3301,22 @@ void AThirdPersonCppCharacter::ObserveBlendUC684(bool bContact684)
     const auto Forecast685=bAudit685?SoccerShotPoseUC685::Predict(
         ProfileUC685(Clip684,B684.Duration,Inst684->GetPlayRate()*Clip684->RateScale),Age684):
         SoccerShotPoseUC685::FEstimate();
+    // Keep the experimental clock independent of the live shot timers.
+    const float Rate76=Inst684->GetPlayRate()*Clip684->RateScale;
+    const bool bFront76=CVarFrontAuditUC6876.GetValueOnGameThread()!=0 &&
+        (Clip684==StandLeftLegPassMontage || Clip684==StandRightLegPassMontage) &&
+        FMath::IsNearlyEqual(Clip684->GetPlayLength(),.522449f,.001f) &&
+        FMath::IsNearlyEqual(B684.Duration,.1f,.0001f) &&
+        FMath::IsNearlyEqual(Clip684->BlendIn.GetBlendTime(),.1f,.0001f) &&
+        static_cast<int32>(Clip684->BlendIn.GetBlendOption())==0 &&
+        FMath::IsNearlyEqual(Rate76,1.f,.0001f) && FMath::IsFinite(Cursor684) && Cursor684>=0.f;
+    const auto* Front76=bFront76?SoccerShotPoseUC685::FindFrontUC6876(Clip684->GetFName()):nullptr;
+    const float Prior76=B684.ExpectedCursor76;
+    if (!bContact684)
+    {
+        const float Step76=GetWorld()->GetDeltaSeconds();
+        B684.ExpectedCursor76=Front76 && Step76>0.f?Cursor684+Rate76*Step76:-1.f;
+    }
     for (int32 Side684=0;Side684<2;++Side684)
     {
         const int32 J684=Side684*2;
@@ -3311,6 +3329,21 @@ void AThirdPersonCppCharacter::ObserveBlendUC684(bool bContact684)
         {
             return .5f*(FVector::Dist(Feet684[0],Seen684.P[J684])+FVector::Dist(Feet684[1],Seen684.P[J684+1]));
         };
+        if (Front76 && Side684==(Clip684==StandLeftLegPassMontage?0:1))
+        {
+            const auto ByCursor76=SoccerShotPoseUC685::Predict(Front76,Cursor684);
+            const auto ByAge76=SoccerShotPoseUC685::Predict(Front76,Age684);
+            // PRE_LAUNCH can occur in the same frame. Only POST consumes a forecast.
+            const auto ByStep76=SoccerShotPoseUC685::Predict(Front76,bContact684?-1.f:Prior76);
+            SOCCER_TRACE_EVENT83(this,0,B684.Instance,TEXT("HUMAN_UC6876_FRONT"),
+                FString::Printf(TEXT("attempt=%u phase=%s clip=%s side=%s ageS=%.6f cursorS=%.6f offsetMs=%.3f quality=%s n=%d cursorErr=%.3f ageErr=%.3f expectedS=%.6f stepErr=%.3f centerOK=%d seenGap=%.3f cursorGap=%.3f"),
+                B684.Attempt,bContact684?TEXT("PRE_LAUNCH"):TEXT("POST"),*GetNameSafe(Clip684),
+                Side684?TEXT("R"):TEXT("L"),Age684,Cursor684,(Cursor684-Age684)*1000.f,
+                ByCursor76.Status,ByCursor76.Count,ByCursor76.bValid?Error684(ByCursor76.Feet+J684):-1.f,
+                ByAge76.bValid?Error684(ByAge76.Feet+J684):-1.f,bContact684?-1.f:Prior76,
+                ByStep76.bValid?Error684(ByStep76.Feet+J684):-1.f,int32(bCenter684),
+                Gap684(Seen684.P+J684),ByCursor76.bValid?Gap684(ByCursor76.Feet+J684):-999.f));
+        }
         FVector Mix684[2],Measured684[2];
         if (bRaw684)
         {

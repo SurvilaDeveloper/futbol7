@@ -1448,6 +1448,7 @@ private:
         uint32 Attempt=0;
         int32 Instance=INDEX_NONE;
         int32 Mask=0;
+        float ExpectedCursor76=-1.f;
         float Decision=-1.f, DecisionGap=-999.f;
         float Start=-1.f, Duration=0.f, Radius=0.f, Last=-1.f;
     };
