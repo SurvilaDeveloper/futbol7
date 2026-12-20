@@ -184,12 +184,11 @@ namespace SoccerShotPoseUC685
         return nullptr;
     }
 
-#if WITH_EDITOR && WITH_EDITORONLY_DATA
     // UC6.8.7.6. Cursor time, not time since input. Captures 20261220
     // 124311, 125622, 134740. Nine left / ten right trimmed Stand shots.
     // Local median slopes within 12 ms (<=5 ms extrapolation), otherwise
     // interpolate bracketed observations per shot. Count 0 = unsupported.
-    // Keep separate from Find so no runtime timing rule uses these fits.
+    // Use only with montage cursor time, never via the age-based Find.
     inline const FProfile* FindFrontUC6876(const FName& Clip)
     {
         static const FProfile Profiles[]={
@@ -250,7 +249,6 @@ namespace SoccerShotPoseUC685
             if (Clip==Profile.Name) return &Profile;
         return nullptr;
     }
-#endif
 
     inline FEstimate Predict(const FProfile* Profile,float Age)
     {

@@ -430,6 +430,7 @@ protected:
         TWeakObjectPtr<UAnimMontage> Montage;
         int32 Instance=INDEX_NONE;
         uint32 Serial=0;
+        float StandCursor77=-1.f;
         float FootAge75=-1.f;
         float ReserveAge73=-1.f, ReserveGap73=-999.f, ReserveCm73=0.f;
         float Start=0.f, InitialGap=0.f;

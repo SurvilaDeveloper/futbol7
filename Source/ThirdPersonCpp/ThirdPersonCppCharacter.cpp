@@ -63,6 +63,8 @@
 namespace
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarClockAuditUC6877(TEXT("Soccer.UC6877.Audit"),1,
+        TEXT("Compare age and montage cursor on Running and lateral Stand shots in editor."));
     TAutoConsoleVariable<int32> CVarFrontAuditUC6876(TEXT("Soccer.UC6876.Audit"),1,
         TEXT("Editor only. Compare frontal Stand pose by age, cursor and prior forecast."));
     TAutoConsoleVariable<int32> CVarFootAuditUC6874(TEXT("Soccer.UC6874.Audit"),1,
@@ -88,6 +90,8 @@ namespace
 #endif
     TAutoConsoleVariable<int32> CVarSteerUC6842(TEXT("Soccer.UC6842.Enabled"),1,
         TEXT("Follow a rolling ball during a rear shot turn. 0 restores UC6.8.4."));
+    TAutoConsoleVariable<int32> CVarStandTimingUC6877(TEXT("Soccer.UC6877.Enabled"),1,
+        TEXT("Selective kicking foot timing on human Stand shots. Zero restores UC6.8.7.6."));
     TAutoConsoleVariable<int32> CVarFootTimingUC6875(TEXT("Soccer.UC6875.Enabled"),1,
         TEXT("Use the designated kicking foot for selective running shot timing."));
     TAutoConsoleVariable<int32> CVarReserveUC6873(TEXT("Soccer.UC6873.Enabled"),1,
@@ -3010,12 +3014,25 @@ bool AThirdPersonCppCharacter::CanExecuteImmediateChargedFootShot6AO54() const
 
 namespace
 {
-    const SoccerShotPoseUC685::FProfile* ProfileUC685(UAnimMontage* Clip685,float Duration685,float Rate685)
+    bool CompatibleUC6877(UAnimMontage* Clip685,float Duration685,float Rate685)
     {
         if (!Clip685 || !FMath::IsNearlyEqual(Duration685,.1f,.0001f) ||
             !FMath::IsNearlyEqual(Clip685->BlendIn.GetBlendTime(),.1f,.0001f) ||
             static_cast<int32>(Clip685->BlendIn.GetBlendOption())!=0 ||
-            !FMath::IsNearlyEqual(Rate685,1.f,.0001f)) return nullptr;
+            !FMath::IsNearlyEqual(Rate685,1.f,.0001f)) return false;
+        return true;
+    }
+
+    const SoccerShotPoseUC685::FProfile* FrontProfileUC6877(UAnimMontage* Clip77,float Blend77,float Rate77)
+    {
+        if (!CompatibleUC6877(Clip77,Blend77,Rate77) ||
+            !FMath::IsNearlyEqual(Clip77->GetPlayLength(),.522449f,.001f)) return nullptr;
+        return SoccerShotPoseUC685::FindFrontUC6876(Clip77->GetFName());
+    }
+
+    const SoccerShotPoseUC685::FProfile* ProfileUC685(UAnimMontage* Clip685,float Duration685,float Rate685)
+    {
+        if (!CompatibleUC6877(Clip685,Duration685,Rate685)) return nullptr;
         return SoccerShotPoseUC685::Find(Clip685->GetFName());
     }
 
@@ -3303,14 +3320,15 @@ void AThirdPersonCppCharacter::ObserveBlendUC684(bool bContact684)
         SoccerShotPoseUC685::FEstimate();
     // Keep the experimental clock independent of the live shot timers.
     const float Rate76=Inst684->GetPlayRate()*Clip684->RateScale;
-    const bool bFront76=CVarFrontAuditUC6876.GetValueOnGameThread()!=0 &&
-        (Clip684==StandLeftLegPassMontage || Clip684==StandRightLegPassMontage) &&
-        FMath::IsNearlyEqual(Clip684->GetPlayLength(),.522449f,.001f) &&
-        FMath::IsNearlyEqual(B684.Duration,.1f,.0001f) &&
-        FMath::IsNearlyEqual(Clip684->BlendIn.GetBlendTime(),.1f,.0001f) &&
-        static_cast<int32>(Clip684->BlendIn.GetBlendOption())==0 &&
-        FMath::IsNearlyEqual(Rate76,1.f,.0001f) && FMath::IsFinite(Cursor684) && Cursor684>=0.f;
-    const auto* Front76=bFront76?SoccerShotPoseUC685::FindFrontUC6876(Clip684->GetFName()):nullptr;
+    const bool bFront76=Clip684==StandLeftLegPassMontage || Clip684==StandRightLegPassMontage;
+    const bool bLeft77=Clip684==StandLeftLegPassMontage || Clip684==StandLeftLegSidePassMontage ||
+        Clip684==RunningLeftLegPassMontage || Clip684==RunningLeftLegSidePassMontage;
+    const bool bRight77=Clip684==StandRightLegPassMontage || Clip684==StandRightLegSidePassMontage ||
+        Clip684==RunningRightLegPassMontage || Clip684==RunningRightLegSidePassMontage;
+    const bool bCompare77=bLeft77!=bRight77 && FMath::IsFinite(Cursor684) && Cursor684>=0.f &&
+        (bFront76?CVarFrontAuditUC6876.GetValueOnGameThread():CVarClockAuditUC6877.GetValueOnGameThread());
+    const auto* Front76=!bCompare77?nullptr:(bFront76?
+        FrontProfileUC6877(Clip684,B684.Duration,Rate76):ProfileUC685(Clip684,B684.Duration,Rate76));
     const float Prior76=B684.ExpectedCursor76;
     if (!bContact684)
     {
@@ -3329,13 +3347,13 @@ void AThirdPersonCppCharacter::ObserveBlendUC684(bool bContact684)
         {
             return .5f*(FVector::Dist(Feet684[0],Seen684.P[J684])+FVector::Dist(Feet684[1],Seen684.P[J684+1]));
         };
-        if (Front76 && Side684==(Clip684==StandLeftLegPassMontage?0:1))
+        if (Front76 && Side684==(bLeft77?0:1))
         {
             const auto ByCursor76=SoccerShotPoseUC685::Predict(Front76,Cursor684);
             const auto ByAge76=SoccerShotPoseUC685::Predict(Front76,Age684);
             // PRE_LAUNCH can occur in the same frame. Only POST consumes a forecast.
             const auto ByStep76=SoccerShotPoseUC685::Predict(Front76,bContact684?-1.f:Prior76);
-            SOCCER_TRACE_EVENT83(this,0,B684.Instance,TEXT("HUMAN_UC6876_FRONT"),
+            SOCCER_TRACE_EVENT83(this,0,B684.Instance,(bFront76?TEXT("HUMAN_UC6876_FRONT"):TEXT("HUMAN_UC6877_CLOCK")),
                 FString::Printf(TEXT("attempt=%u phase=%s clip=%s side=%s ageS=%.6f cursorS=%.6f offsetMs=%.3f quality=%s n=%d cursorErr=%.3f ageErr=%.3f expectedS=%.6f stepErr=%.3f centerOK=%d seenGap=%.3f cursorGap=%.3f"),
                 B684.Attempt,bContact684?TEXT("PRE_LAUNCH"):TEXT("POST"),*GetNameSafe(Clip684),
                 Side684?TEXT("R"):TEXT("L"),Age684,Cursor684,(Cursor684-Age684)*1000.f,
@@ -3913,8 +3931,12 @@ void AThirdPersonCppCharacter::MarkShotUC6872(const TCHAR* Phase72,const TCHAR* 
                     Blend74.Clip.Get()==Clip72 && Blend74.Ball.Get()==ControlledBall &&
                     SoccerTurnGeometry3421::ReadShotUC68711(Blend74.Chain68711,Future74,Index74,Bones74))
                     Prev74.Chain=Gap74(Bones74,Next74);
-                const auto Pose74=SoccerShotPoseUC685::Predict(ProfileUC685(Clip72,
-                    Inst72->GetBlendTime(),Inst72->GetPlayRate()*Clip72->RateScale),Future74);
+                const bool bFront77=Clip72==StandLeftLegPassMontage || Clip72==StandRightLegPassMontage;
+                const float Rate77=Inst72->GetPlayRate()*Clip72->RateScale;
+                const auto* Profile77=bFront77?FrontProfileUC6877(Clip72,Inst72->GetBlendTime(),Rate77):
+                    ProfileUC685(Clip72,Inst72->GetBlendTime(),Rate77);
+                const auto Pose74=SoccerShotPoseUC685::Predict(Profile77,
+                    bFront77?Cursor72+Rate77*Step72:Future74);
                 Quality74=Pose74.Status;
                 if (Pose74.bValid) Prev74.Cal=Gap74(Pose74.Feet+Index74,Next74);
                 if (bWait74)
@@ -15014,10 +15036,15 @@ namespace
 int32 AThirdPersonCppCharacter::FootTimingUC6875(UAnimMontage* Clip75,const float* Gaps75,
     float Age75,float Step75,bool bStart75) const
 {
-    if (!CVarFootTimingUC6875.GetValueOnGameThread() || !IsValid(Clip75) ||
-        !IsValid(ControlledBall) || !GetMesh()) return 0;
-    const bool bLeft75=Clip75==RunningLeftLegPassMontage || Clip75==RunningLeftLegSidePassMontage;
-    const bool bRight75=Clip75==RunningRightLegPassMontage || Clip75==RunningRightLegSidePassMontage;
+    if (!IsValid(Clip75) || !IsValid(ControlledBall) || !GetMesh()) return 0;
+    const bool bFront77=Clip75==StandLeftLegPassMontage || Clip75==StandRightLegPassMontage;
+    const bool bStand77=bFront77 || Clip75==StandLeftLegSidePassMontage || Clip75==StandRightLegSidePassMontage;
+    if (!(bStand77?CVarStandTimingUC6877.GetValueOnGameThread():CVarFootTimingUC6875.GetValueOnGameThread()))
+        return 0;
+    const bool bLeft75=Clip75==RunningLeftLegPassMontage || Clip75==RunningLeftLegSidePassMontage ||
+        Clip75==StandLeftLegPassMontage || Clip75==StandLeftLegSidePassMontage;
+    const bool bRight75=Clip75==RunningRightLegPassMontage || Clip75==RunningRightLegSidePassMontage ||
+        Clip75==StandRightLegPassMontage || Clip75==StandRightLegSidePassMontage;
     if (bLeft75==bRight75) return 0;
     const int32 Side75=bLeft75?0:1;
     const float Kick75=Gaps75[Side75], Support75=Gaps75[1-Side75];
@@ -15028,10 +15055,22 @@ int32 AThirdPersonCppCharacter::FootTimingUC6875(UAnimMontage* Clip75,const floa
     auto* Inst75=Anim75?Anim75->GetActiveInstanceForMontage(Clip75):nullptr;
     if (!Inst75) return 0;
     const float Cursor75=Anim75->Montage_GetPosition(Clip75);
-    if (!FMath::IsFinite(Cursor75) || Cursor75<0.f || FMath::Abs(Cursor75-Age75)>.005f) return 0;
-    const auto Pose75=SoccerShotPoseUC685::Predict(ProfileUC685(Clip75,Inst75->GetBlendTime(),
-        Inst75->GetPlayRate()*Clip75->RateScale),Age75+Step75);
-    if (!Pose75.IsHigh()) return 0;
+    // The frontal pose can be one tick ahead of world time. Only the
+    // animation lookup uses that clock. The physical budget stays in game time.
+    if (!FMath::IsFinite(Cursor75) || Cursor75<0.f ||
+        (!bFront77 && FMath::Abs(Cursor75-Age75)>.005f)) return 0;
+    const float Rate77=Inst75->GetPlayRate()*Clip75->RateScale;
+    const auto* Profile77=bFront77?FrontProfileUC6877(Clip75,Inst75->GetBlendTime(),Rate77):
+        ProfileUC685(Clip75,Inst75->GetBlendTime(),Rate77);
+    const float Time77=bFront77?Cursor75+Rate77*Step75:Age75+Step75;
+    const auto Pose75=SoccerShotPoseUC685::Predict(Profile77,Time77);
+    // Frontal fits use cursor-local samples (nine left, ten right).
+    // Do not weaken the confidence threshold for the other six profiles.
+    if (bFront77)
+    {
+        if (!Pose75.bValid || Pose75.Count<6 || Pose75.Spread>2.f) return 0;
+    }
+    else if (!Pose75.IsHigh()) return 0;
     const FVector Center75=ControlledBall->GetActorLocation()+Velocity75*Step75;
     if (Center75.ContainsNaN()) return 0;
     const FTransform Body75=GetActorTransform();
@@ -15044,11 +15083,11 @@ int32 AThirdPersonCppCharacter::FootTimingUC6875(UAnimMontage* Clip75,const floa
     if (Choice75>0 && ((!bStart75 && ShotWaitUC682.FootAge75>=0.f &&
         Age75>ShotWaitUC682.FootAge75) || !CanWaitForShotUC682(Step75))) return 0;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
-    SOCCER_TRACE_EVENT83(this,0,Inst75->GetInstanceID(),TEXT("HUMAN_UC6875_DECISION"),
-        FString::Printf(TEXT("attempt=%u phase=%s clip=%s foot=%s action=%s ageS=%.6f stepS=%.6f kick=%.3f support=%.3f nextKick=%.3f speed=%.2f"),
+    SOCCER_TRACE_EVENT83(this,0,Inst75->GetInstanceID(),(bStand77?TEXT("HUMAN_UC6877_DECISION"):TEXT("HUMAN_UC6875_DECISION")),
+        FString::Printf(TEXT("attempt=%u phase=%s clip=%s foot=%s action=%s ageS=%.6f stepS=%.6f kick=%.3f support=%.3f nextKick=%.3f speed=%.2f cursorS=%.6f lookupS=%.6f n=%d spread=%.3f"),
         ShotAuditUC683.Attempt,bStart75?TEXT("GATE"):TEXT("POLL"),*GetNameSafe(Clip75),
         bLeft75?TEXT("L"):TEXT("R"),Choice75>0?TEXT("WAIT"):TEXT("EARLY"),
-        Age75,Step75,Kick75,Support75,Next75,Velocity75.Size2D()));
+        Age75,Step75,Kick75,Support75,Next75,Velocity75.Size2D(),Cursor75,Time77,Pose75.Count,Pose75.Spread));
 #endif
     return Choice75;
 }
@@ -15182,6 +15221,10 @@ bool AThirdPersonCppCharacter::BeginShotWaitUC682(UAnimMontage* Montage682)
     ShotWaitUC682.ReserveAge73=Extra73>0.f?0.f:-1.f;
     ShotWaitUC682.ReserveGap73=Extra73>0.f?Gap682:-999.f;
     ShotWaitUC682.FootAge75=bFootWait75?0.f:-1.f;
+    // The Stand animation can consume the granted step before world time advances.
+    const bool bStand77=Montage682==StandLeftLegPassMontage || Montage682==StandRightLegPassMontage ||
+        Montage682==StandLeftLegSidePassMontage || Montage682==StandRightLegSidePassMontage;
+    ShotWaitUC682.StandCursor77=bFootWait75 && bStand77?Anim682->Montage_GetPosition(Montage682):-1.f;
     ShotWaitUC682.ReserveCm73=Extra73;
     ShotWaitUC682.Active=true;
     KickImpactTimerHandle=GetWorldTimerManager().SetTimerForNextTick(this,&AThirdPersonCppCharacter::PollShotUC682);
@@ -15286,12 +15329,21 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
     if (bFinishing682) Why682=TEXT("FINISH");
     else if (!CVarShotWaitUC682.GetValueOnGameThread()) Why682=TEXT("DISABLED");
     else if (!bPose682) Why682=TEXT("NO_POSE");
+    else if (ShotWaitUC682.StandCursor77>=0.f &&
+        Anim682->Montage_GetPosition(Montage682)>ShotWaitUC682.StandCursor77+.0001f)
+        Why682=TEXT("UC6877_STEP");
     else if (ShotWaitUC682.FootAge75>=0.f && Age682>ShotWaitUC682.FootAge75)
         Why682=TEXT("UC6875_STEP");
     else if (Gap682<=10.f)
     {
         bFootWait75=FootTimingUC6875(Montage682,Gaps75,Age682,Step682,false)>0;
-        if (bFootWait75) ShotWaitUC682.FootAge75=Age682;
+        if (bFootWait75)
+        {
+            ShotWaitUC682.FootAge75=Age682;
+            if (Montage682==StandLeftLegPassMontage || Montage682==StandRightLegPassMontage ||
+                Montage682==StandLeftLegSidePassMontage || Montage682==StandRightLegSidePassMontage)
+                ShotWaitUC682.StandCursor77=Anim682->Montage_GetPosition(Montage682);
+        }
         else Why682=TEXT("NEAR");
     }
     else if (Speed682>=500.f) Why682=TEXT("FAST");
