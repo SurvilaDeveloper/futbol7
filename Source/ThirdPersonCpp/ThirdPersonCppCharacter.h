@@ -1434,7 +1434,7 @@ private:
     };
     struct FBlendUC684
     {
-        FReplayUC687 Replay687;
+        FReplayUC687 Replay687, Replay6871;
         FFeetUC684 Base, Drift;
         TWeakObjectPtr<UAnimMontage> Clip;
         TWeakObjectPtr<ASoccerBall> Ball;
@@ -1472,14 +1472,16 @@ private:
         FVector Target=FVector::ZeroVector;
         uint32 Attempt=0;
         float Last=-1.f, Arm=-1.f;
-        FLeadUC687 First687;
+        FLeadUC687 First687, First6871;
         TArray<FShotForecastUC683> Forecasts;
     };
     uint32 ShotSeqUC683=0, ScanSeqUC683=0;
     FShotAuditUC683 ShotAuditUC683;
     void ScanShotUC683(const FVector& Target683,UAnimMontage* Actual683,bool bArm683,bool bReady683);
-    void VerifyLeadUC687(float Now687,UAnimMontage* Clip687);
-    void ReplayLeadUC687(float Age687,const FFeetUC684& Seen687,bool bContact687);
+    void ScanLeadUC6871(const FShotForecastUC683& F,const FVector& AimTarget,
+        const FVector& Facing,const FFeetUC684& Feet,const FFeetUC684& Drift,float Ground,float Radius);
+    void VerifyLeadUC687(float Now687,UAnimMontage* Clip687,bool bFine6871);
+    void ReplayLeadUC687(float Age687,const FFeetUC684& Seen687,bool bContact687,bool bFine6871);
     void CheckShotUC683(bool bImpact683);
     SoccerTurnFramePredictionUC55::FFrameHistory HumanFrameHistoryUC6;
     uint64 HumanHistoryFrameUC6 = static_cast<uint64>(-1);
