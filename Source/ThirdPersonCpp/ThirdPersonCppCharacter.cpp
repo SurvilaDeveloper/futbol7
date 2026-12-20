@@ -63,6 +63,8 @@
 namespace
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarShotChainUC68711(TEXT("Soccer.UC68711.Audit"),1,
+        TEXT("Editor only. Compare frozen local bone blends with UC684/685 on human shots."));
     TAutoConsoleVariable<int32> CVarTimingAuditUC686(TEXT("Soccer.UC686.Audit"),1,
         TEXT("Trace final-step shot forecasts and estimated legacy outcomes in editor."));
     TAutoConsoleVariable<int32> CVarLeadAuditUC6871(TEXT("Soccer.UC6871.Audit"),1,
@@ -3207,6 +3209,24 @@ void AThirdPersonCppCharacter::BeginBlendUC684(UAnimMontage* Clip684)
     const FVector* V684=B684.Drift.P;
     const float Lead684=P684[0].X-P684[2].X;
     const TCHAR* Stride684=FMath::Abs(Lead684)<5.f?TEXT("LEVEL"):(Lead684>0.f?TEXT("LEFT_FORWARD"):TEXT("RIGHT_FORWARD"));
+    if (CVarShotChainUC68711.GetValueOnGameThread())
+    {
+        const float Rate68711=Inst684->GetPlayRate()*Clip684->RateScale;
+        const TCHAR* Failure68711=SoccerTurnGeometry3421::BuildShotUC68711(this,GetMesh(),Clip684,
+            Rate68711,B684.Duration,B684.Chain68711);
+        if (!Failure68711)
+        {
+            for (int32 K68711=0;K68711<4;++K68711)
+                if (FVector::Dist(B684.Chain68711[K68711],P684[K68711])>.5f)
+                    Failure68711=TEXT("START_MISMATCH");
+        }
+        if (Failure68711) B684.Chain68711.Reset();
+        SOCCER_TRACE_EVENT83(this,0,B684.Instance,TEXT("HUMAN_UC68711_BEGIN"),
+            FString::Printf(TEXT("attempt=%u clip=%s status=%s samples=%d blendS=%.4f rate=%.4f stride=%s leadCm=%.2f relativeV=%.2f history=%d"),
+            B684.Attempt,*GetNameSafe(Clip684),Failure68711?Failure68711:TEXT("OK"),
+            B684.Chain68711.Num()/4,B684.Duration,Rate68711,Stride684,Lead684,V684[0].X-V684[2].X,
+            int32(B684.Drift.Time>0.f)));
+    }
     SOCCER_TRACE_EVENT83(this,0,B684.Instance,TEXT("HUMAN_UC684_BEGIN"),
         FString::Printf(TEXT("attempt=%u clip=%s authoredS=%.6f runtimeS=%.6f curveId=%d custom=%s rate=%.4f initialWeight=%.4f stride=%s leadCm=%.3f historyDt=%.6f radius=%.3f"),
         B684.Attempt,*GetNameSafe(Clip684),Clip684->BlendIn.GetBlendTime(),B684.Duration,
@@ -3279,6 +3299,24 @@ void AThirdPersonCppCharacter::ObserveBlendUC684(bool bContact684)
                 const int32 K684=J684+I684;
                 Mix684[I684]=MixPointUC684(B684.Base.P[K684],B684.Drift.P[K684],Raw684[K684],Age684,PredW684);
                 Measured684[I684]=MixPointUC684(B684.Base.P[K684],B684.Drift.P[K684],Raw684[K684],Age684,ActualW684);
+            }
+        }
+        if (B684.Chain68711.Num() && CVarShotChainUC68711.GetValueOnGameThread())
+        {
+            FVector Pair68711[2];
+            if (SoccerTurnGeometry3421::ReadShotUC68711(B684.Chain68711,Age684,J684,Pair68711))
+            {
+                const FVector* Old68711=Forecast685.bValid?Forecast685.Feet+J684:
+                    (Age684==0.f?B684.Base.P+J684:(bRaw684?Raw684+J684:nullptr));
+                const TCHAR* Kind68711=Forecast685.bValid?TEXT("CAL"):
+                    (Age684==0.f?TEXT("BASE"):(bRaw684?TEXT("RAW"):TEXT("NONE")));
+                SOCCER_TRACE_EVENT83(this,0,B684.Instance,TEXT("HUMAN_UC68711_FOOT"),
+                    FString::Printf(TEXT("attempt=%u phase=%s side=%s ageS=%.6f cursorS=%.6f weight=%.4f old=%s oldErr=%.3f mixErr=%.3f chainErr=%.3f centerOK=%d seenGap=%.3f oldGap=%.3f chainGap=%.3f foot=%s toe=%s"),
+                    B684.Attempt,bContact684?TEXT("PRE_LAUNCH"):TEXT("POST"),Side684?TEXT("R"):TEXT("L"),
+                    Age684,Cursor684,ActualW684,Kind68711,Old68711?Error684(Old68711):-1.f,
+                    bRaw684?Error684(Mix684):-1.f,Error684(Pair68711),int32(bCenter684),
+                    Gap684(Seen684.P+J684),Old68711?Gap684(Old68711):-999.f,Gap684(Pair68711),
+                    *Pair68711[0].ToString(),*Pair68711[1].ToString()));
             }
         }
         if (bAudit685)

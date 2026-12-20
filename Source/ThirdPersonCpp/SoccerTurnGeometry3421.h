@@ -10,6 +10,12 @@ class UAnimMontage;
 // No collision, animation playback, bone refresh or movement is performed here.
 namespace SoccerTurnGeometry3421
 {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    constexpr float ShotStepUC68711=.005f;
+    const TCHAR* BuildShotUC68711(const AActor* Shooter,USkeletalMeshComponent* Mesh,
+        UAnimMontage* Clip,float Rate,float Duration,TArray<FVector>& Points);
+    bool ReadShotUC68711(const TArray<FVector>& Points,float Age,int32 SideOffset,FVector (&Pair)[2]);
+#endif
     // Points: left foot, left toe, right foot, right toe. Editor source data only.
     bool SampleContactLocal(const AActor* Owner, USkeletalMeshComponent* TurnMesh,
         UAnimMontage* Montage, float Marker, FVector (&Out)[4]);

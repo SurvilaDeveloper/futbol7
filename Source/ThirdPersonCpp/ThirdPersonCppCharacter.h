@@ -1435,6 +1435,7 @@ private:
     struct FBlendUC684
     {
         FReplayUC687 Replay687, Replay6871;
+        TArray<FVector> Chain68711;
         FFeetUC684 Base, Drift;
         TWeakObjectPtr<UAnimMontage> Clip;
         TWeakObjectPtr<ASoccerBall> Ball;

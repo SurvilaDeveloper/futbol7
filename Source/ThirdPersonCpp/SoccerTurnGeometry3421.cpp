@@ -155,6 +155,115 @@ namespace
 }
 #endif
 
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+// Freeze the outgoing local pose once. Predict a slot blend in bone space,
+// then compose each chain. No later mesh samples enter this forecast.
+const TCHAR* SoccerTurnGeometry3421::BuildShotUC68711(const AActor* Shooter,
+    USkeletalMeshComponent* Mesh, UAnimMontage* Clip, float Rate, float Duration,
+    TArray<FVector>& Points)
+{
+    Points.Reset();
+    if (!IsValid(Shooter) || !IsValid(Mesh) || !IsValid(Mesh->SkeletalMesh) ||
+        !IsValid(Clip) || !FMath::IsFinite(Rate) || Rate<=0.f ||
+        !FMath::IsFinite(Duration) || Duration<0.f) return TEXT("INPUT");
+    FSource3421 Src;
+    if (const TCHAR* Reason=ResolveSource3421(Clip,0.f,Src)) return Reason;
+    if (Mesh->SkeletalMesh->GetSkeleton()!=Src.Sequence->GetSkeleton()) return TEXT("MISMATCH");
+    if (Src.Sequence->HasRootMotion() || Src.Sequence->bForceRootLock) return TEXT("ROOT");
+    const auto& Ref=Src.Sequence->GetSkeleton()->GetReferenceSkeleton();
+    const auto& Raw=Src.Sequence->GetRawAnimationData();
+    const auto& TrackNames=Src.Sequence->GetAnimationTrackNames();
+    const FTransform ActorWorld=Shooter->GetActorTransform();
+    const FTransform MeshWorld=Mesh->GetComponentTransform();
+    struct FJoint68711
+    {
+        int32 Track=INDEX_NONE;
+        int32 Parent=INDEX_NONE;
+        FTransform Initial=FTransform::Identity;
+        FTransform Result=FTransform::Identity;
+        bool Used=false;
+    };
+    TArray<FJoint68711> Joints;
+    Joints.SetNum(Ref.GetNum());
+    int32 Ends[4];
+    for (int32 K=0;K<4;++K)
+    {
+        const FName Bone=ResolveBone3421(Ref,Mesh,K);
+        int32 Index=Ref.FindBoneIndex(Bone);
+        if (Index==INDEX_NONE) return TEXT("FOOT");
+        Ends[K]=Index;
+        while (Index!=INDEX_NONE && !Joints[Index].Used)
+        {
+            auto& J=Joints[Index];
+            const FName Name=Ref.GetBoneName(Index);
+            J.Parent=Ref.GetParentIndex(Index);
+            if (J.Parent>=Index || J.Parent<INDEX_NONE) return TEXT("HIERARCHY");
+            J.Track=TrackNames.IndexOfByKey(Name);
+            if (!Raw.IsValidIndex(J.Track) || !Raw[J.Track].PosKeys.Num() ||
+                !Raw[J.Track].RotKeys.Num()) return TEXT("TRACK");
+            // Mesh and USkeleton may use different bone indices.
+            const int32 MeshIndex=Mesh->GetBoneIndex(Name);
+            if (MeshIndex==INDEX_NONE) return TEXT("BONE");
+            FTransform ParentWorld=MeshWorld;
+            if (J.Parent!=INDEX_NONE)
+            {
+                const int32 ParentIndex=Mesh->GetBoneIndex(Ref.GetBoneName(J.Parent));
+                if (ParentIndex==INDEX_NONE) return TEXT("PARENT");
+                ParentWorld=Mesh->GetBoneTransform(ParentIndex);
+            }
+            J.Initial=Mesh->GetBoneTransform(MeshIndex).GetRelativeTransform(ParentWorld);
+            if (J.Initial.ContainsNaN()) return TEXT("BASE");
+            J.Used=true;
+            Index=J.Parent;
+        }
+    }
+    const int32 Last=FMath::CeilToInt(FMath::Clamp(Duration+.060f,.18f,.50f)/ShotStepUC68711);
+    Points.Reserve(4*(Last+1));
+    for (int32 Tick=0;Tick<=Last;++Tick)
+    {
+        const float Age=Tick*ShotStepUC68711;
+        const float Cursor=Age*Rate;
+        if (Cursor>=Src.End) break;
+        const float Time=SourceTime3421(Src,Cursor);
+        const float Weight=Duration<=KINDA_SMALL_NUMBER?1.f:FAlphaBlend::AlphaToBlendOption(
+            FMath::Clamp(Age/Duration,0.f,1.f),Clip->BlendIn.GetBlendOption(),Clip->BlendIn.GetCustomCurve());
+        if (!FMath::IsFinite(Weight)) return TEXT("WEIGHT");
+        for (auto& J:Joints)
+        {
+            if (!J.Used) continue;
+            FTransform Authored=FTransform::Identity;
+            Src.Sequence->GetBoneTransform(Authored,J.Track,Time,true);
+            if (Authored.ContainsNaN()) return TEXT("KEY");
+            FTransform Local;
+            Local.Blend(J.Initial,Authored,FMath::Clamp(Weight,0.f,1.f));
+            J.Result=J.Parent==INDEX_NONE?Local:Local*Joints[J.Parent].Result;
+            if (J.Result.ContainsNaN()) return TEXT("POSE");
+        }
+        for (int32 End:Ends)
+        {
+            const FVector P=ActorWorld.InverseTransformPosition(
+                MeshWorld.TransformPosition(Joints[End].Result.GetLocation()));
+            if (P.ContainsNaN()) return TEXT("POINT");
+            Points.Add(P);
+        }
+    }
+    return Points.Num()>=8?nullptr:TEXT("SHORT");
+}
+bool SoccerTurnGeometry3421::ReadShotUC68711(const TArray<FVector>& Points,float Age,
+    int32 SideOffset,FVector (&Pair)[2])
+{
+    if (!FMath::IsFinite(Age) || Age<0.f || (SideOffset!=0 && SideOffset!=2) ||
+        Points.Num()<8 || Points.Num()%4!=0) return false;
+    const int32 Last=Points.Num()/4-1;
+    if (Age>Last*ShotStepUC68711+.000001f) return false;
+    const float Index=FMath::Min(Age/ShotStepUC68711,float(Last));
+    const int32 Lo=FMath::FloorToInt(Index);
+    const int32 Hi=FMath::Min(Lo+1,Last);
+    for (int32 K=0;K<2;++K)
+        Pair[K]=FMath::Lerp(Points[4*Lo+SideOffset+K],Points[4*Hi+SideOffset+K],Index-Lo);
+    return true;
+}
+#endif
 bool SoccerTurnGeometry3421::SampleContactLocal(const AActor* Owner, USkeletalMeshComponent* TurnMesh,
     UAnimMontage* Montage, float Marker, FVector (&Out)[4])
 {
