@@ -96,6 +96,8 @@ namespace
         TEXT("Bound lateral wait by projected XY travel. Zero restores UC6.8.7.8."));
     TAutoConsoleVariable<int32> CVarSideReachUC6878(TEXT("Soccer.UC6878.Enabled"),1,
         TEXT("One-step lateral reach for rolling human Running Side shots."));
+    TAutoConsoleVariable<int32> CVarStandClockUC68782(TEXT("Soccer.UC68782.Enabled"),1,
+        TEXT("Use montage time for Stand Side pose lookups. Zero restores UC6.8.7.8.1.1."));
     TAutoConsoleVariable<int32> CVarStandTimingUC6877(TEXT("Soccer.UC6877.Enabled"),1,
         TEXT("Selective kicking foot timing on human Stand shots. Zero restores UC6.8.7.6."));
     TAutoConsoleVariable<int32> CVarFootTimingUC6875(TEXT("Soccer.UC6875.Enabled"),1,
@@ -3042,6 +3044,23 @@ namespace
         return SoccerShotPoseUC685::Find(Clip685->GetFName());
     }
 
+    bool UsesStandClockUC68782(const UAnimMontage* Clip82,const UAnimMontage* Left82,const UAnimMontage* Right82)
+    {
+        return Clip82 && (Clip82==Left82 || Clip82==Right82) &&
+            CVarStandTimingUC6877.GetValueOnGameThread()!=0 && CVarStandClockUC68782.GetValueOnGameThread()!=0;
+    }
+
+    // Stand Side POST poses can lead world age by one frame (28-46 ms).
+    // Reject an implausible cursor. Never shift the ball or the waiting budget.
+    float StandLookupUC68782(float Age82,float Cursor82,float Rate82,float Step82)
+    {
+        if (!FMath::IsFinite(Age82) || Age82<0.f || !FMath::IsFinite(Cursor82) || Cursor82<0.f ||
+            Cursor82<Age82-.005f || Cursor82>Age82+.050f ||
+            !FMath::IsNearlyEqual(Rate82,1.f,.0001f) || !FMath::IsFinite(Step82) || Step82<=0.f)
+            return -1.f;
+        return Cursor82+Rate82*Step82;
+    }
+
     // UC6.8.6 uses a single frame of ball motion. The shooter has already
     // stopped at montage start. Never authorize contact or add delay here.
     struct FFinalStepUC686
@@ -3956,8 +3975,17 @@ void AThirdPersonCppCharacter::MarkShotUC6872(const TCHAR* Phase72,const TCHAR* 
                 const float Rate77=Inst72->GetPlayRate()*Clip72->RateScale;
                 const auto* Profile77=bFront77?FrontProfileUC6877(Clip72,Inst72->GetBlendTime(),Rate77):
                     ProfileUC685(Clip72,Inst72->GetBlendTime(),Rate77);
-                const auto Pose74=SoccerShotPoseUC685::Predict(Profile77,
-                    bFront77?Cursor72+Rate77*Step72:Future74);
+                const bool bSideClock82=UsesStandClockUC68782(Clip72,StandLeftLegSidePassMontage,StandRightLegSidePassMontage);
+                const float Lookup82=bSideClock82?StandLookupUC68782(Age72,Cursor72,Rate77,Step72):
+                    (bFront77?Cursor72+Rate77*Step72:Future74);
+                const auto Pose74=SoccerShotPoseUC685::Predict(Profile77,Lookup82);
+                if (bSideClock82)
+                {
+                    SOCCER_TRACE_EVENT83(this,0,Id74,TEXT("HUMAN_UC68782_CLOCK"),
+                        FString::Printf(TEXT("attempt=%u order=%u phase=%s clip=%s reason=%s ageS=%.6f cursorS=%.6f offsetMs=%.3f stepS=%.6f lookupS=%.6f quality=%s high=%d"),
+                        W72.Attempt,Order72,Phase72,*GetNameSafe(Clip72),Reason72,Age72,Cursor72,
+                        (Cursor72-Age72)*1000.f,Step72,Lookup82,Pose74.Status,int32(Pose74.IsHigh())));
+                }
                 Quality74=Pose74.Status;
                 if (Pose74.bValid) Prev74.Cal=Gap74(Pose74.Feet+Index74,Next74);
                 if (bWait74)
@@ -15144,15 +15172,15 @@ int32 AThirdPersonCppCharacter::FootTimingUC6875(UAnimMontage* Clip75,const floa
     if (!Inst75) return Decision781(0,TEXT("INSTANCE"),-999.f,INDEX_NONE);
     const int32 Id781=Inst75->GetInstanceID();
     const float Cursor75=Anim75->Montage_GetPosition(Clip75);
-    // The frontal pose can be one tick ahead of world time. Only the
-    // animation lookup uses that clock. The physical budget stays in game time.
+    const bool bSideClock82=UsesStandClockUC68782(Clip75,StandLeftLegSidePassMontage,StandRightLegSidePassMontage);
     if (!FMath::IsFinite(Cursor75) || Cursor75<0.f ||
-        (!bFront77 && FMath::Abs(Cursor75-Age75)>.005f))
+        (!bFront77 && !bSideClock82 && FMath::Abs(Cursor75-Age75)>.005f))
         return Decision781(0,TEXT("CLOCK"),-999.f,Id781);
     const float Rate77=Inst75->GetPlayRate()*Clip75->RateScale;
     const auto* Profile77=bFront77?FrontProfileUC6877(Clip75,Inst75->GetBlendTime(),Rate77):
         ProfileUC685(Clip75,Inst75->GetBlendTime(),Rate77);
-    const float Time77=bFront77?Cursor75+Rate77*Step75:Age75+Step75;
+    const float Time77=bSideClock82?StandLookupUC68782(Age75,Cursor75,Rate77,Step75):
+        (bFront77?Cursor75+Rate77*Step75:Age75+Step75);
     const auto Pose75=SoccerShotPoseUC685::Predict(Profile77,Time77);
     // Frontal fits use cursor-local samples (nine left, ten right).
     // Do not weaken the confidence threshold for the other six profiles.
@@ -15514,9 +15542,12 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
     if (!Why682 && !bFootWait75 && Age682>0.f && Age682+2.f*Step682>.12001f &&
         CVarShotTimingUC686.GetValueOnGameThread()!=0)
     {
-        const auto* Profile686=ProfileUC685(Montage682,Inst682->GetBlendTime(),
-            Inst682->GetPlayRate()*Montage682->RateScale);
-        const auto Pose686=SoccerShotPoseUC685::Predict(Profile686,Age682+Step682);
+        const float Rate82=Inst682->GetPlayRate()*Montage682->RateScale;
+        const auto* Profile686=ProfileUC685(Montage682,Inst682->GetBlendTime(),Rate82);
+        const bool bSideClock82=UsesStandClockUC68782(Montage682,StandLeftLegSidePassMontage,StandRightLegSidePassMontage);
+        const float Lookup82=bSideClock82?StandLookupUC68782(Age682,
+            Anim682->Montage_GetPosition(Montage682),Rate82,Step682):Age682+Step682;
+        const auto Pose686=SoccerShotPoseUC685::Predict(Profile686,Lookup82);
         const FVector Next686=ControlledBall->GetActorLocation()+ControlledBall->GetBallPhysicsVelocity()*Step682;
         const auto Decision686=EvaluateFinalStepUC686(Pose686,GetActorTransform(),Next686,
             ControlledBall->GetBallRadiusCm(),Gap682);
