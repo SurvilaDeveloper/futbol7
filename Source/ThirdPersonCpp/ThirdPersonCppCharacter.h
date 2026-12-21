@@ -1517,7 +1517,9 @@ private:
     void ForecastShotUC6872(const FShotForecastUC683& Scan72,bool bReady72);
     void GeometryUC6872(const FVector& Player72,const FVector& Ball72,const FVector& Velocity72,
         const FVector& Target72,float Step72,uint32 Scan72,int32 Lead72,bool bReady72);
-    void ScanShotUC683(const FVector& Target683,UAnimMontage* Actual683,bool bArm683,bool bReady683);
+    void AuditLegsUC68783(const FShotForecastUC683& Scan83,UAnimMontage* Selected83,
+        float PlayRate83,bool bPath83,const FVector& AimTarget83);
+    void ScanShotUC683(const FVector& Target683,UAnimMontage* Actual683,bool bArm683,bool bReady683,float ArmRate83);
     void ScanLeadUC6871(const FShotForecastUC683& F,const FVector& AimTarget,
         const FVector& Facing,const FFeetUC684& Feet,const FFeetUC684& Drift,float Ground,float Radius);
     void VerifyLeadUC687(float Now687,UAnimMontage* Clip687,bool bFine6871);
