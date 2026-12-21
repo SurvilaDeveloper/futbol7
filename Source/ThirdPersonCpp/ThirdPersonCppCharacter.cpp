@@ -63,6 +63,8 @@
 namespace
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarWindowAuditUC68784(TEXT("Soccer.UC68784.Audit"),1,
+        TEXT("Editor only. Compare predicted Running contact windows with actual launch timing."));
     TAutoConsoleVariable<int32> CVarLegAuditUC68783(TEXT("Soccer.UC68783.Audit"),1,
         TEXT("Editor only. Compare selected and opposite foot before charged shots."));
     TAutoConsoleVariable<int32> CVarClockAuditUC6877(TEXT("Soccer.UC6877.Audit"),1,
@@ -4015,6 +4017,130 @@ void AThirdPersonCppCharacter::MarkShotUC6872(const TCHAR* Phase72,const TCHAR* 
         GeometryUC6872(Body72,At72,V72,W72.Aim,Step72,0,0,true);
 }
 
+// Editor only, pre-play. Never change the live shot or ask the animation to advance.
+namespace
+{
+    struct FContactWindowUC68784
+    {
+        int32 FirstFoot=-1, FirstSafe=-1, LastSafe=-1, FirstRisk=-1;
+        float Predicted=-999.f;
+        const TCHAR* Risk=TEXT("NONE");
+        void Block(int32 Ms,const TCHAR* Why)
+        {
+            if (FirstRisk<0) { FirstRisk=Ms; Risk=Why; }
+        }
+        void Observe(int32 Ms,float Gap,bool bHigh,bool bEligible)
+        {
+            const bool bClose=bHigh && FMath::IsFinite(Gap) && Gap!=-999.f && Gap<=10.f;
+            if (bClose && FirstFoot<0) FirstFoot=Ms;
+            if (!bClose || !bEligible || FirstRisk>=0) return;
+            if (FirstSafe<0) { FirstSafe=Ms; Predicted=Gap; LastSafe=Ms; }
+            else if (Ms==LastSafe+5) LastSafe=Ms;
+        }
+    };
+}
+
+void AThirdPersonCppCharacter::AuditWindowUC68784(const FShotForecastUC683& Scan84,
+    UAnimMontage* Clip84,float PlayRate84,bool bPath84,const FVector& Target84)
+{
+    const bool bLeft84=Clip84==RunningLeftLegPassMontage || Clip84==RunningLeftLegSidePassMontage;
+    const bool bRight84=Clip84==RunningRightLegPassMontage || Clip84==RunningRightLegSidePassMontage;
+    if (bLeft84==bRight84) return;
+    auto& Audit84=ShotAuditUC683;
+    Audit84.Scan84=Scan84.Id;
+    Audit84.Leg84=bLeft84?0:1;
+    const int32 J84=2*Audit84.Leg84;
+    const FTransform Body84=GetActorTransform();
+    const FVector Start84=ControlledBall->GetActorLocation();
+    const float Radius84=ControlledBall->GetBallRadiusCm();
+    const float Ground84=Scan84.Player.Z-GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const float Rate84=PlayRate84*Clip84->RateScale;
+    const auto* Profile84=ProfileUC685(Clip84,Clip84->BlendIn.GetBlendTime(),Rate84);
+    const auto Gap84=[&](const FVector* P84,const FVector& B84)
+    {
+        return SoccerTurnPlanner3422::SegmentDistance(B84,Body84.TransformPosition(P84[0]),
+            Body84.TransformPosition(P84[1]))-Radius84;
+    };
+    FFeetUC684 Live84;
+    const bool bLive84=CaptureFeetUC684(Live84);
+    const float Initial84=bLive84?Gap84(Live84.P+J84,Start84):-999.f;
+    const bool bKnown84=bLive84 && FMath::IsFinite(Initial84) && Initial84!=-999.f;
+    const bool bNow84=bKnown84 && Initial84<=10.f;
+    struct FNearby84 { FVector At,V; FString Name; bool bOpponent; };
+    TArray<FNearby84> Others84;
+    for (TActorIterator<ASoccerCharacterBase> It84(GetWorld());It84;++It84)
+    {
+        ASoccerCharacterBase* P84=*It84;
+        if (!IsValid(P84) || P84==this || P84->IsHidden()) continue;
+        const int32 Added84=Others84.AddDefaulted();
+        FNearby84& Other84=Others84[Added84];
+        Other84.At=P84->GetActorLocation();
+        Other84.V=P84->GetVelocity();
+        Other84.Name=GetNameSafe(P84);
+        Other84.bOpponent=P84->GetTeam()!=GetTeam();
+    }
+    FContactWindowUC68784 Window84;
+    FVector Previous84=Start84;
+    const FVector Forward84=GetActorForwardVector().GetSafeNormal2D();
+    const float Reach84=GetHumanFootImpactMaxDistance3432();
+    int32 Samples84=0;
+    // Check the whole approach, including the two intervals before the first pose knot.
+    for (int32 Ms84=0;Ms84<=120;Ms84+=5)
+    {
+        const float T84=float(Ms84)/1000.f;
+        FVector Ball84=Start84;
+        if (Ms84 && (!bPath84 || !SamplePathUC683(Scan84.Path,T84,Ball84) || Ball84.ContainsNaN()))
+        { Window84.Block(Ms84,TEXT("PATH")); break; }
+        const FVector V84=Ms84?(Ball84-Previous84)*200.f:ControlledBall->GetBallPhysicsVelocity();
+        Previous84=Ball84;
+        const float Height84=Ball84.Z-Ground84;
+        const FVector Aim84=(Target84-Ball84).GetSafeNormal2D();
+        const float Dot84=FVector::DotProduct(Forward84,Aim84);
+        const float Angle84=FMath::RadiansToDegrees(FMath::Atan2(FVector::CrossProduct(Forward84,Aim84).Z,Dot84));
+        const bool bZone84=IsFreeShotContactAtPose6AO5(Ball84,Scan84.Player,Target84,0.f);
+        const bool bReserve84=IsFreeShotContactAtPose6AO5(Ball84,Scan84.Player,Target84,ChargedKickPredictionSafetyMargin);
+        float Nearest84=-1.f;
+        const FNearby84* Near84=nullptr;
+        for (const auto& Other84:Others84)
+        {
+            const float Dist84=FVector::Dist2D(Other84.At+Other84.V*T84,Ball84);
+            if (!Near84 || Dist84<Nearest84) { Nearest84=Dist84; Near84=&Other84; }
+        }
+        if (Height84<HumanFootContactMinimumHeight || Height84>HumanFootContactMaximumHeight)
+            Window84.Block(Ms84,TEXT("HEIGHT"));
+        else if (Aim84.IsNearlyZero() || Dot84<0.f) Window84.Block(Ms84,TEXT("FACING"));
+        else if (!bZone84) Window84.Block(Ms84,TEXT("ZONE"));
+        else if (Near84 && Nearest84<=Reach84) Window84.Block(Ms84,TEXT("PLAYER"));
+        if ((Ms84==5 || Ms84==10) && Window84.FirstRisk!=Ms84) continue;
+        const auto Pose84=SoccerShotPoseUC685::Predict(Profile84,T84*Rate84);
+        const bool bValid84=Ms84?(Pose84.bValid && T84*Rate84<Clip84->GetPlayLength()):bKnown84;
+        const FVector* Feet84=Ms84?Pose84.Feet:Live84.P;
+        const float Kick84=bValid84?Gap84(Feet84+J84,Ball84):-999.f;
+        const float Support84=bValid84?Gap84(Feet84+2-J84,Ball84):-999.f;
+        const bool bHigh84=bValid84 && (!Ms84 || Pose84.IsHigh());
+        const float Gain84=bKnown84 && bValid84?FMath::Max(0.f,Initial84)-FMath::Max(0.f,Kick84):-999.f;
+        if (Ms84) Window84.Observe(Ms84,Kick84,bHigh84,bKnown84 && !bNow84 && Gain84>0.f);
+        ++Samples84;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC68784_SAMPLE"),
+            FString::Printf(TEXT("attempt=%u scan=%u ms=%d kick=%.3f support=%.3f gain=%.3f quality=%s n=%d spread=%.3f angle=%.2f height=%.2f travel=%.2f speed=%.2f vx=%.2f vy=%.2f vz=%.2f zone=%d reserve=%d near=%s dist=%.2f opponent=%d risk=%s"),
+            Audit84.Attempt,Scan84.Id,Ms84,Kick84,Support84,Gain84,
+            !Ms84?(bLive84?TEXT("LIVE"):TEXT("NO_FEET")):bValid84?Pose84.Status:TEXT("INVALID"),
+            Pose84.Count,Pose84.Spread,Angle84,Height84,FVector::Dist2D(Ball84,Start84),V84.Size2D(),
+            V84.X,V84.Y,V84.Z,int32(bZone84),int32(bReserve84),Near84?*Near84->Name:TEXT("None"),
+            Nearest84,Near84?int32(Near84->bOpponent):-1,Window84.Risk));
+    }
+    Audit84.PickMs84=bNow84?0:Window84.FirstSafe;
+    Audit84.PickGap84=bNow84?Initial84:Window84.Predicted;
+    const TCHAR* Result84=!bKnown84?TEXT("NO_FEET"):bNow84?TEXT("NEAR_NOW"):
+        !Profile84?TEXT("NO_PROFILE"):Window84.FirstSafe>=0?TEXT("CANDIDATE"):
+        Window84.FirstRisk>=0?TEXT("BLOCKED"):TEXT("NO_CLOSE");
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC68784_WINDOW"),
+        FString::Printf(TEXT("attempt=%u scan=%u clip=%s leg=%d result=%s initial=%.3f firstFootMs=%d pickMs=%d endMs=%d predicted=%.3f firstRiskMs=%d risk=%s reach=%.2f samples=%d tickMs=%.3f"),
+        Audit84.Attempt,Scan84.Id,*GetNameSafe(Clip84),Audit84.Leg84,Result84,Initial84,Window84.FirstFoot,
+        Audit84.PickMs84,Window84.LastSafe,Audit84.PickGap84,Window84.FirstRisk,Window84.Risk,
+        Reach84,Samples84,GetWorld()->GetDeltaSeconds()*1000.f));
+}
+
 // Editor-only snapshot before PlayAnimMontage. The two clips share the same
 // stopped body, ball trajectory and play rate. Never feed this back into selection.
 void AThirdPersonCppCharacter::AuditLegsUC68783(const FShotForecastUC683& Scan83,
@@ -4178,6 +4304,8 @@ void AThirdPersonCppCharacter::ScanShotUC683(const FVector& Target683,UAnimMonta
     const float Radius683=ControlledBall->GetBallRadiusCm();
     const float Ground683=F683.Player.Z-GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
     const bool bPath683=ControlledBall->BuildDiagnosticTrajectory34224(.26f,.02f,F683.Path);
+    if (bArm683 && IsValid(Actual683) && CVarWindowAuditUC68784.GetValueOnGameThread())
+        AuditWindowUC68784(F683,Actual683,ArmRate83,bPath683,Target683);
     if (bArm683 && IsValid(Actual683) && CVarLegAuditUC68783.GetValueOnGameThread())
         AuditLegsUC68783(F683,Actual683,ArmRate83,bPath683,Target683);
     const double Wall683=FPlatformTime::Seconds();
@@ -4407,6 +4535,26 @@ void AThirdPersonCppCharacter::CheckShotUC683(bool bImpact683)
     const FAnimMontageInstance* Inst683=bImpact683 && Anim683 && Clip683?
         Anim683->GetActiveInstanceForMontage(Clip683):nullptr;
     const float Cursor683=Inst683?Anim683->Montage_GetPosition(Clip683):-1.f;
+    if (bImpact683 && A683.Leg84>=0 && CVarWindowAuditUC68784.GetValueOnGameThread())
+    {
+        FFeetUC684 AtImpact84;
+        const bool bRead84=CaptureFeetUC684(AtImpact84);
+        const FTransform Body84=GetActorTransform();
+        const auto ReadGap84=[&](int32 Index84)
+        {
+            return bRead84?SoccerTurnPlanner3422::SegmentDistance(Ball683,
+                Body84.TransformPosition(AtImpact84.P[Index84]),
+                Body84.TransformPosition(AtImpact84.P[Index84+1]))-ControlledBall->GetBallRadiusCm():-999.f;
+        };
+        const float Kick84=ReadGap84(2*A683.Leg84);
+        const float Elapsed84=(Now683-A683.Arm)*1000.f;
+        const bool bPick84=A683.PickMs84>=0;
+        SOCCER_TRACE_EVENT83(this,0,Inst683?Inst683->GetInstanceID():INDEX_NONE,TEXT("HUMAN_UC68784_COMPARE"),
+            FString::Printf(TEXT("attempt=%u scan=%u leg=%d actualMs=%.3f cursorS=%.6f kick=%.3f support=%.3f pickMs=%d predicted=%.3f extraMs=%.3f potentialCm=%.3f"),
+            A683.Attempt,A683.Scan84,A683.Leg84,Elapsed84,Cursor683,Kick84,ReadGap84(2-2*A683.Leg84),
+            A683.PickMs84,A683.PickGap84,bPick84?float(A683.PickMs84)-Elapsed84:-999.f,
+            bPick84 && bRead84?FMath::Max(0.f,Kick84)-FMath::Max(0.f,A683.PickGap84):-999.f));
+    }
     FVector Local683[4];
     float Left683=-999.f,Right683=-999.f;
     if (Cursor683>=0.f && SoccerTurnGeometry3421::SampleContactLocal(this,GetMesh(),Clip683,Cursor683,Local683))

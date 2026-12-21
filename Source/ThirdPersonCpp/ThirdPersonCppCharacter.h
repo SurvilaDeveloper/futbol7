@@ -1486,6 +1486,10 @@ private:
         FVector Target=FVector::ZeroVector;
         uint32 Attempt=0;
         float Last=-1.f, Arm=-1.f;
+        // Read only by the editor pre-launch comparison, reset with the audit.
+        uint32 Scan84=0;
+        int32 Leg84=-1, PickMs84=-1;
+        float PickGap84=-999.f;
         FLeadUC687 First687, First6871;
         TArray<FShotForecastUC683> Forecasts;
     };
@@ -1517,6 +1521,8 @@ private:
     void ForecastShotUC6872(const FShotForecastUC683& Scan72,bool bReady72);
     void GeometryUC6872(const FVector& Player72,const FVector& Ball72,const FVector& Velocity72,
         const FVector& Target72,float Step72,uint32 Scan72,int32 Lead72,bool bReady72);
+    void AuditWindowUC68784(const FShotForecastUC683& Scan84,UAnimMontage* Clip84,
+        float PlayRate84,bool bPath84,const FVector& Target84);
     void AuditLegsUC68783(const FShotForecastUC683& Scan83,UAnimMontage* Selected83,
         float PlayRate83,bool bPath83,const FVector& AimTarget83);
     void ScanShotUC683(const FVector& Target683,UAnimMontage* Actual683,bool bArm683,bool bReady683,float ArmRate83);
