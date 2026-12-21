@@ -90,6 +90,8 @@ namespace
 #endif
     TAutoConsoleVariable<int32> CVarSteerUC6842(TEXT("Soccer.UC6842.Enabled"),1,
         TEXT("Follow a rolling ball during a rear shot turn. 0 restores UC6.8.4."));
+    TAutoConsoleVariable<int32> CVarSideReachUC6878(TEXT("Soccer.UC6878.Enabled"),1,
+        TEXT("One-step lateral reach for slow rolling human Running Side shots."));
     TAutoConsoleVariable<int32> CVarStandTimingUC6877(TEXT("Soccer.UC6877.Enabled"),1,
         TEXT("Selective kicking foot timing on human Stand shots. Zero restores UC6.8.7.6."));
     TAutoConsoleVariable<int32> CVarFootTimingUC6875(TEXT("Soccer.UC6875.Enabled"),1,
@@ -3919,7 +3921,8 @@ void AThirdPersonCppCharacter::MarkShotUC6872(const TCHAR* Phase72,const TCHAR* 
             Prev74=FFootPredictionUC6874();
             const bool bWait74=FCString::Strcmp(Reason72,TEXT("WAIT"))==0 ||
                 FCString::Strcmp(Reason72,TEXT("UC6873_WAIT"))==0 ||
-                FCString::Strcmp(Reason72,TEXT("UC6875_WAIT"))==0;
+                FCString::Strcmp(Reason72,TEXT("UC6875_WAIT"))==0 ||
+                FCString::Strcmp(Reason72,TEXT("UC6878_WAIT"))==0;
             const float Future74=Age72+Step72;
             const FVector Next74=At72+V72*Step72;
             const TCHAR* Quality74=TEXT("NONE");
@@ -15018,6 +15021,16 @@ namespace
         Gap682=Nearest682-Ball682->GetBallRadiusCm();
         return FMath::IsFinite(Gap682);
     }
+    // Only a slow, nearly level ball and a large visual miss justify
+    // relaxing lateral clearance. The two speed tests also reject NaN.
+    bool SideCandidateUC6878(float Kick78,float Future78,float XY78,float Z78,float Step78)
+    {
+        return CVarSideReachUC6878.GetValueOnGameThread()!=0 &&
+            XY78>=1.f && XY78<=30.f && FMath::Abs(Z78)<=10.f &&
+            Step78>0.f && Step78<=.050f && Kick78>=40.f && Future78<=12.f &&
+            Future78!=-999.f && FMath::IsFinite(Future78);
+    }
+
     // +1 grants a single observation, -1 vetoes a pending wait.
     int32 FootChoiceUC6875(float Kick75,float Support75,float Future75,float Speed75,
         float Age75,float Step75)
@@ -15031,6 +15044,22 @@ namespace
             return -1;
         return 0;
     }
+}
+
+bool AThirdPersonCppCharacter::CanWaitForSideUC6878(const FVector& Next78) const
+{
+    if (!GetCapsuleComponent() || !IsValid(ControlledBall) || Next78.ContainsNaN() ||
+        !FMath::IsNearlyEqual(ChargedKickPredictionSafetyMargin,6.f,.0001f) ||
+        !FMath::IsNearlyEqual(ChargedKickAlignedMaxLateralOffset,55.f,.0001f) ||
+        !IsBallWithinHumanFootPhysicalContact(ControlledBall) ||
+        !IsChargedKickBallPositionAligned(ControlledBall->GetActorLocation(),ActiveKickTarget))
+        return false;
+    const FVector Body78=GetActorLocation();
+    const float Height78=Next78.Z-Body78.Z+GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    // Preserve radial and rear reserves. Allow up to 56 cm laterally in
+    // the prediction, leaving 1 cm for integration error at impact.
+    return Height78>=HumanFootContactMinimumHeight && Height78<=HumanFootContactMaximumHeight &&
+        IsFreeShotContactAtPose6AO5(Next78,Body78,ActiveKickTarget,ChargedKickPredictionSafetyMargin,1.f);
 }
 
 int32 AThirdPersonCppCharacter::FootTimingUC6875(UAnimMontage* Clip75,const float* Gaps75,
@@ -15079,9 +15108,21 @@ int32 AThirdPersonCppCharacter::FootTimingUC6875(UAnimMontage* Clip75,const floa
         Body75.TransformPosition(Pair75[0]),Body75.TransformPosition(Pair75[1]))-ControlledBall->GetBallRadiusCm();
     const int32 Choice75=FootChoiceUC6875(Kick75,Support75,Next75,Velocity75.Size2D(),Age75,Step75);
     if (!Choice75) return 0;
-    // Do not borrow the reduced UC6873 reserve for a support-foot exception.
-    if (Choice75>0 && ((!bStart75 && ShotWaitUC682.FootAge75>=0.f &&
-        Age75>ShotWaitUC682.FootAge75) || !CanWaitForShotUC682(Step75))) return 0;
+    if (Choice75>0 && !bStart75 && ShotWaitUC682.FootAge75>=0.f &&
+        Age75>ShotWaitUC682.FootAge75) return 0;
+    if (Choice75>0 && !CanWaitForShotUC682(Step75))
+    {
+        if (bStand77 || (Clip75!=RunningLeftLegSidePassMontage && Clip75!=RunningRightLegSidePassMontage) ||
+            !SideCandidateUC6878(Kick75,Next75,Velocity75.Size2D(),Velocity75.Z,Step75) ||
+            !CanWaitForSideUC6878(Center75)) return 0;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        SOCCER_TRACE_EVENT83(this,0,Inst75->GetInstanceID(),TEXT("HUMAN_UC6878_WAIT"),
+            FString::Printf(TEXT("attempt=%u phase=%s clip=%s foot=%s ageS=%.6f cursorS=%.6f stepS=%.6f speed=%.3f kick=%.3f support=%.3f nextKick=%.3f"),
+            ShotAuditUC683.Attempt,bStart75?TEXT("GATE"):TEXT("POLL"),*GetNameSafe(Clip75),
+            bLeft75?TEXT("L"):TEXT("R"),Age75,Cursor75,Step75,Velocity75.Size2D(),Kick75,Support75,Next75));
+#endif
+        return 2; // distinct from an ordinary foot wait
+    }
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     SOCCER_TRACE_EVENT83(this,0,Inst75->GetInstanceID(),(bStand77?TEXT("HUMAN_UC6877_DECISION"):TEXT("HUMAN_UC6875_DECISION")),
         FString::Printf(TEXT("attempt=%u phase=%s clip=%s foot=%s action=%s ageS=%.6f stepS=%.6f kick=%.3f support=%.3f nextKick=%.3f speed=%.2f cursorS=%.6f lookupS=%.6f n=%d spread=%.3f"),
@@ -15175,8 +15216,9 @@ bool AThirdPersonCppCharacter::BeginShotWaitUC682(UAnimMontage* Montage682)
     const float Speed682=ControlledBall->GetBallPhysicsVelocity().Size2D();
     float Gaps75[2]={};
     const bool bFeet75=ReadShotGapUC682(GetMesh(),ControlledBall,Gap682,Gaps75);
-    const bool bFootWait75=bFeet75 && Gap682<=10.f &&
-        FootTimingUC6875(Montage682,Gaps75,0.f,Step682,true)>0;
+    const int32 Choice78=bFeet75 && Gap682<=10.f?
+        FootTimingUC6875(Montage682,Gaps75,0.f,Step682,true):0;
+    const bool bFootWait75=Choice78>0;
     const bool bEligible73=bFeet75 &&
         ShouldWaitUC682(Gap682,Speed682,0.f,Step682);
     const bool bNormal73=bEligible73 && CanWaitForShotUC682(Step682);
@@ -15193,7 +15235,7 @@ bool AThirdPersonCppCharacter::BeginShotWaitUC682(UAnimMontage* Montage682)
     }
     if (GetCapsuleComponent() && ShotAuditUC683.Arm>=0.f && CVarShotAuditUC683.GetValueOnGameThread() && SoccerTraceBridge83::Active())
     {
-        const TCHAR* Gate683=bFootWait75?TEXT("UC6875_WAIT"):Extra73>0.f?TEXT("UC6873_WAIT"):bWait682?TEXT("WAIT"):(Gap682==-999.f?TEXT("MISSING_POSE"):
+        const TCHAR* Gate683=Choice78==2?TEXT("UC6878_WAIT"):bFootWait75?TEXT("UC6875_WAIT"):Extra73>0.f?TEXT("UC6873_WAIT"):bWait682?TEXT("WAIT"):(Gap682==-999.f?TEXT("MISSING_POSE"):
             (Gap682<=10.f?TEXT("NEAR"):(Speed682>=500.f?TEXT("FAST"):
             (!ShouldWaitUC682(Gap682,Speed682,0.f,Step682)?TEXT("FRAME_BUDGET"):TEXT("CONTACT_RISK")))));
         const FVector Next683=ControlledBall->GetActorLocation()+ControlledBall->GetBallPhysicsVelocity()*Step682;
@@ -15221,6 +15263,11 @@ bool AThirdPersonCppCharacter::BeginShotWaitUC682(UAnimMontage* Montage682)
     ShotWaitUC682.ReserveAge73=Extra73>0.f?0.f:-1.f;
     ShotWaitUC682.ReserveGap73=Extra73>0.f?Gap682:-999.f;
     ShotWaitUC682.FootAge75=bFootWait75?0.f:-1.f;
+    if (Choice78==2)
+    {
+        ShotWaitUC682.ReachSide78=Montage682==RunningLeftLegSidePassMontage?0:1;
+        ShotWaitUC682.ReachCursor78=Anim682->Montage_GetPosition(Montage682);
+    }
     // The Stand animation can consume the granted step before world time advances.
     const bool bStand77=Montage682==StandLeftLegPassMontage || Montage682==StandRightLegPassMontage ||
         Montage682==StandLeftLegSidePassMontage || Montage682==StandRightLegSidePassMontage;
@@ -15238,6 +15285,9 @@ void AThirdPersonCppCharacter::ResetShotWaitUC682(const TCHAR* Reason682)
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     if (Reason682)
     {
+        if (ShotWaitUC682.ReachSide78!=INDEX_NONE)
+            SOCCER_TRACE_EVENT83(this,0,ShotWaitUC682.Instance,TEXT("HUMAN_UC6878_CANCEL"),
+                FString::Printf(TEXT("attempt=%u reason=%s"),ShotAuditUC683.Attempt,Reason682));
         if (ShotWaitUC682.ReserveCm73>0.f)
             SOCCER_TRACE_EVENT83(this,0,ShotWaitUC682.Instance,TEXT("HUMAN_UC6873_CANCEL"),
                 FString::Printf(TEXT("attempt=%u reason=%s margin=%.1f before=%.3f"),
@@ -15329,6 +15379,21 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
     if (bFinishing682) Why682=TEXT("FINISH");
     else if (!CVarShotWaitUC682.GetValueOnGameThread()) Why682=TEXT("DISABLED");
     else if (!bPose682) Why682=TEXT("NO_POSE");
+    else if (ShotWaitUC682.ReachSide78!=INDEX_NONE)
+    {
+        // A next-tick timer can fire again before either clock moves.
+        // Never add another step to the original one-frame prediction.
+        const float Cursor78=Anim682->Montage_GetPosition(Montage682);
+        if (Age682>ShotWaitUC682.FootAge75 || Cursor78>ShotWaitUC682.ReachCursor78+.0001f)
+            Why682=TEXT("UC6878_STEP");
+        else if (!CVarSideReachUC6878.GetValueOnGameThread() || !FMath::IsFinite(Cursor78) ||
+            Speed682>30.f || FMath::Abs(ControlledBall->GetBallPhysicsVelocity().Z)>10.f ||
+            !IsBallWithinHumanFootPhysicalContact(ControlledBall) ||
+            !IsFreeShotContactAtPose6AO5(ControlledBall->GetActorLocation(),GetActorLocation(),
+                ActiveKickTarget,0.f,2.f) || Gaps75[ShotWaitUC682.ReachSide78]<=10.f)
+            Why682=TEXT("UC6878_RECHECK");
+        else bFootWait75=true;
+    }
     else if (ShotWaitUC682.StandCursor77>=0.f &&
         Anim682->Montage_GetPosition(Montage682)>ShotWaitUC682.StandCursor77+.0001f)
         Why682=TEXT("UC6877_STEP");
@@ -15336,7 +15401,13 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
         Why682=TEXT("UC6875_STEP");
     else if (Gap682<=10.f)
     {
-        bFootWait75=FootTimingUC6875(Montage682,Gaps75,Age682,Step682,false)>0;
+        const int32 Choice78=FootTimingUC6875(Montage682,Gaps75,Age682,Step682,false);
+        bFootWait75=Choice78>0;
+        if (Choice78==2)
+        {
+            ShotWaitUC682.ReachSide78=Montage682==RunningLeftLegSidePassMontage?0:1;
+            ShotWaitUC682.ReachCursor78=Anim682->Montage_GetPosition(Montage682);
+        }
         if (bFootWait75)
         {
             ShotWaitUC682.FootAge75=Age682;
@@ -15400,7 +15471,8 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
         FootTimingUC6875(Montage682,Gaps75,Age682,Step682,false)<0)
         Why682=TEXT("UC6875_EARLY");
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
-    MarkShotUC6872(bFinishing682?TEXT("FINISH"):TEXT("POLL"),Why682?Why682:(bFootWait75?TEXT("UC6875_WAIT"):TEXT("WAIT")),Gap682);
+    MarkShotUC6872(bFinishing682?TEXT("FINISH"):TEXT("POLL"),Why682?Why682:
+        (ShotWaitUC682.ReachSide78!=INDEX_NONE?TEXT("UC6878_WAIT"):bFootWait75?TEXT("UC6875_WAIT"):TEXT("WAIT")),Gap682);
 #endif
     if (!Why682)
     {
@@ -15420,9 +15492,28 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
     const auto Ball686=ShotWaitUC682.Ball;
     const int32 Instance686=ShotWaitUC682.Instance;
 #endif
+    const int32 Side78=ShotWaitUC682.ReachSide78;
+    const float Live78=Side78!=INDEX_NONE && bPose682?Gaps75[Side78]:-999.f;
+    // A wait alone never authorizes a wider strike. Require live evidence
+    // from the selected foot. Ordinary alignment still works independently.
+    const bool bExtend78=Side78!=INDEX_NONE && bPose682 && !bFinishing682 &&
+        CVarSideReachUC6878.GetValueOnGameThread() && Age682<=.12001f &&
+        FMath::IsFinite(Live78) && Live78<=15.f && Speed682<=30.f &&
+        FMath::Abs(ControlledBall->GetBallPhysicsVelocity().Z)<=10.f &&
+        FMath::IsNearlyEqual(ChargedKickAlignedMaxLateralOffset,55.f,.0001f) &&
+        !IsChargedKickBallPositionAligned(ControlledBall->GetActorLocation(),ActiveKickTarget) &&
+        IsFreeShotContactAtPose6AO5(ControlledBall->GetActorLocation(),GetActorLocation(),ActiveKickTarget,0.f,2.f);
     ResetShotWaitUC682(nullptr);
-    // The original handler still validates physical contact, aim and match rules.
-    PerformPendingKickImpact();
+    ApplyPendingImpactUC6878(bExtend78);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (Side78!=INDEX_NONE)
+    {
+        const bool bHit78=Ball686.IsValid() && Ball686->GetChargedLaunchCountUC6861()==ChargedBefore6861+1u;
+        SOCCER_TRACE_EVENT83(this,0,Instance686,TEXT("HUMAN_UC6878_RESULT"),
+            FString::Printf(TEXT("attempt=%u reason=%s foot=%s ageS=%.6f liveKick=%.3f extended=%d launched=%d"),
+            Attempt73,Why682,Side78?TEXT("R"):TEXT("L"),Age682,Live78,int32(bExtend78),int32(bHit78)));
+    }
+#endif
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     if (Used73>0.f && SoccerTraceBridge83::Active())
     {
@@ -15446,6 +15537,11 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
 }
 
 void AThirdPersonCppCharacter::PerformPendingKickImpact()
+{
+    ApplyPendingImpactUC6878(false);
+}
+
+void AThirdPersonCppCharacter::ApplyPendingImpactUC6878(bool bSideReach78)
 {
 	if (ControlledBall == nullptr)
 	{
@@ -15476,7 +15572,7 @@ void AThirdPersonCppCharacter::PerformPendingKickImpact()
             bUC11ImpactRejected ||
 			!IsBallWithinHumanFootPhysicalContact(ControlledBall) ||
 			(
-				bActiveKickUsesChargedTrajectory &&
+				bActiveKickUsesChargedTrajectory && !bSideReach78 &&
 				!IsChargedKickBallPositionAligned(
 					ControlledBall->GetActorLocation(), ActiveKickTarget
 				)
@@ -17324,7 +17420,7 @@ bool AThirdPersonCppCharacter::IsChargedKickBallPositionAligned(
 }
 
 bool AThirdPersonCppCharacter::IsFreeShotContactAtPose6AO5(
-	const FVector& BallLocation, const FVector& Pose, const FVector& Aim, float MarginCm) const
+	const FVector& BallLocation, const FVector& Pose, const FVector& Aim, float MarginCm, float SideAllowance78) const
 {
 	// Keep the ball ahead of the striking body and within a compact foot zone.
 	// Checking distance alone allowed balls behind the human to be kicked.
@@ -17363,7 +17459,9 @@ bool AThirdPersonCppCharacter::IsFreeShotContactAtPose6AO5(
 		Forward >= -FMath::Max(0.0f, ChargedKickAlignedRearTolerance - Margin) &&
 		Lateral <= FMath::Max(
 			1.0f,
-			FMath::Min(ChargedKickAlignedMaxLateralOffset, MaxDistance) - Margin
+			SideAllowance78>0.f
+                ? FMath::Min(MaxDistance,ChargedKickAlignedMaxLateralOffset+FMath::Min(SideAllowance78,2.f))
+                : FMath::Min(ChargedKickAlignedMaxLateralOffset, MaxDistance) - Margin
 		);
 }
 

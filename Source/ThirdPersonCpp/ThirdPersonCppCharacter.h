@@ -430,6 +430,8 @@ protected:
         TWeakObjectPtr<UAnimMontage> Montage;
         int32 Instance=INDEX_NONE;
         uint32 Serial=0;
+        float ReachCursor78=-1.f;
+        int32 ReachSide78=INDEX_NONE;
         float StandCursor77=-1.f;
         float FootAge75=-1.f;
         float ReserveAge73=-1.f, ReserveGap73=-999.f, ReserveCm73=0.f;
@@ -440,6 +442,8 @@ protected:
     bool BeginShotWaitUC682(UAnimMontage* Montage682);
     int32 FootTimingUC6875(UAnimMontage* Clip75,const float* Gaps75,float Age75,float Step75,bool bStart75) const;
     float ReserveUC6873(UAnimMontage* Clip73,float Gap73,float Age73,float Step73,bool bStart73) const;
+    bool CanWaitForSideUC6878(const FVector& Next78) const;
+    void ApplyPendingImpactUC6878(bool bSideReach78);
     bool CanWaitForShotUC682(float Step682) const;
     void PollShotUC682();
     void ResolveShotUC682(bool bFinishing682);
@@ -475,7 +479,7 @@ protected:
 	bool BuildFreeShotPlan6AO5(float Now);
 	bool PredictFreeShotBall6AO5(float Seconds, FVector& OutLocation) const;
 	bool IsFreeShotContactAtPose6AO5(const FVector& BallLocation, const FVector& Pose,
-		const FVector& Aim, float Margin) const;
+		const FVector& Aim, float Margin, float SideAllowance78=0.f) const;
 	UAnimMontage* SelectKickMontageForPose6AO5(const FVector& TargetLocation,
 		const FVector& BallLocation, const FVector& Forward, bool bMoving, float& OutHorizontalSpeed) const;
 	float ResolveKickImpactDelay6AO5(float AuthoredDelay, float AuthoredLength, float PlayRate) const;
