@@ -441,7 +441,9 @@ protected:
     };
     FShotWaitUC682 ShotWaitUC682;
     bool BeginShotWaitUC682(UAnimMontage* Montage682);
-    int32 FootTimingUC6875(UAnimMontage* Clip75,const float* Gaps75,float Age75,float Step75,bool bStart75) const;
+    int32 FootTimingUC6875(UAnimMontage* Clip75,const float* Gaps75,float Age75,float Step75,bool bStart75,
+        bool bAfterRisk7811=false) const;
+    void ArmSideReachUC687811(UAnimMontage* Clip7811,float Cursor7811,float Age7811);
     float ReserveUC6873(UAnimMontage* Clip73,float Gap73,float Age73,float Step73,bool bStart73) const;
     bool CanWaitForSideUC6878(const FVector& Next78) const;
     void ApplyPendingImpactUC6878(bool bSideReach78);
