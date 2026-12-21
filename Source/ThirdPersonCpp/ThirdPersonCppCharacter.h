@@ -430,6 +430,7 @@ protected:
         TWeakObjectPtr<UAnimMontage> Montage;
         int32 Instance=INDEX_NONE;
         uint32 Serial=0;
+        FVector ReachBall781=FVector::ZeroVector;
         float ReachCursor78=-1.f;
         int32 ReachSide78=INDEX_NONE;
         float StandCursor77=-1.f;
