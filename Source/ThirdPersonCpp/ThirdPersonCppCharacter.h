@@ -444,7 +444,7 @@ protected:
     };
     FShotWaitUC682 ShotWaitUC682;
     const TCHAR* CheckWindowUC68785(UAnimMontage* Clip85,int32 Leg85,float Initial85,float Live85,
-        float Age85,float Step85,float& First85,float& Last85) const;
+        float Age85,float Step85,float& First85,float& Last85,float TrialMargin851=-1.f) const;
     bool BeginShotWaitUC682(UAnimMontage* Montage682);
     int32 FootTimingUC6875(UAnimMontage* Clip75,const float* Gaps75,float Age75,float Step75,bool bStart75,
         bool bAfterRisk7811=false) const;
@@ -452,7 +452,7 @@ protected:
     float ReserveUC6873(UAnimMontage* Clip73,float Gap73,float Age73,float Step73,bool bStart73) const;
     bool CanWaitForSideUC6878(const FVector& Next78) const;
     void ApplyPendingImpactUC6878(bool bSideReach78);
-    bool CanWaitForShotUC682(float Step682) const;
+    bool CanWaitForShotUC682(float Step682,float TrialMargin851=-1.f) const;
     void PollShotUC682();
     void ResolveShotUC682(bool bFinishing682);
     void ResetShotWaitUC682(const TCHAR* Reason682);
@@ -537,7 +537,7 @@ protected:
 	bool CanHumanChargedKickContactBallAtImpact(
 		const ASoccerBall* SoccerBall,
 		const FVector& KickTarget,
-		float ImpactDelaySeconds
+		float ImpactDelaySeconds, float TrialMargin851=-1.f
 	) const;
 
 	float BuildHumanKickMontagePhysicalPlayRate(
@@ -1475,6 +1475,9 @@ private:
     void BeginBlendUC684(UAnimMontage* Clip684);
     void ObserveBlendUC684(bool bContact684);
     void TrialUC684(float Age684,const FFeetUC684& Seen684);
+    void AuditMarginsUC687851(UAnimMontage* Clip851,int32 Instance851,int32 Leg851,
+        float Initial851,float Live851,float Age851,float Step851,bool bPoll851,bool bEligible851,
+        const TCHAR* Actual851);
     void MarginsUC684(float Gap684,float Speed684,float Age684,float Step684,bool bWait684);
     // Editor-only shot forecasts. No references from the impact decision.
     struct FShotForecastUC683
