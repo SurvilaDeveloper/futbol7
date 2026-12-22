@@ -451,7 +451,8 @@ protected:
     int32 FootTimingUC6875(UAnimMontage* Clip75,const float* Gaps75,float Age75,float Step75,bool bStart75,
         bool bAfterRisk7811=false) const;
     void ArmSideReachUC687811(UAnimMontage* Clip7811,float Cursor7811,float Age7811);
-    float ReserveUC6873(UAnimMontage* Clip73,float Gap73,float Age73,float Step73,bool bStart73) const;
+    float ReserveUC6873(UAnimMontage* Clip73,float Gap73,float Age73,float Step73,bool bStart73,
+        const FVector* PreviewAim73=nullptr) const;
     bool CanWaitForSideUC6878(const FVector& Next78) const;
     bool SideExitUC687853(float Step853,bool bRecheck853) const;
     void ApplyPendingImpactUC6878(bool bSideReach78);
