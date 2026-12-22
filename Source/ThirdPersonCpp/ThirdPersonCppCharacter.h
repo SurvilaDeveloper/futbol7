@@ -432,6 +432,9 @@ protected:
         uint32 Serial=0;
         FVector ReachBall781=FVector::ZeroVector;
         float ReachCursor78=-1.f;
+        int32 WindowLeg85=INDEX_NONE;
+        float First85=-1.f, Last85=-1.f, InitialKick85=-999.f;
+        FVector Origin85=FVector::ZeroVector;
         int32 ReachSide78=INDEX_NONE;
         float StandCursor77=-1.f;
         float FootAge75=-1.f;
@@ -440,6 +443,8 @@ protected:
         bool Active=false;
     };
     FShotWaitUC682 ShotWaitUC682;
+    const TCHAR* CheckWindowUC68785(UAnimMontage* Clip85,int32 Leg85,float Initial85,float Live85,
+        float Age85,float Step85,float& First85,float& Last85) const;
     bool BeginShotWaitUC682(UAnimMontage* Montage682);
     int32 FootTimingUC6875(UAnimMontage* Clip75,const float* Gaps75,float Age75,float Step75,bool bStart75,
         bool bAfterRisk7811=false) const;
