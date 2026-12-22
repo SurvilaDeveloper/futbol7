@@ -453,6 +453,7 @@ protected:
     void ArmSideReachUC687811(UAnimMontage* Clip7811,float Cursor7811,float Age7811);
     float ReserveUC6873(UAnimMontage* Clip73,float Gap73,float Age73,float Step73,bool bStart73) const;
     bool CanWaitForSideUC6878(const FVector& Next78) const;
+    bool SideExitUC687853(float Step853,bool bRecheck853) const;
     void ApplyPendingImpactUC6878(bool bSideReach78);
     bool CanWaitForShotUC682(float Step682,float TrialMargin851=-1.f,bool bLateral852=false) const;
     void PollShotUC682();
