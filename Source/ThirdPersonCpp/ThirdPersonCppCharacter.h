@@ -1436,6 +1436,19 @@ private:
         FVector P[4]={FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector};
         float Time=-1.f;
     };
+    struct FApproachUC6879
+    {
+        FFeetUC684 Feet;
+        FTransform Body;
+        FVector Velocity, Center, BallVelocity;
+        uint32 Serial=0, Charged=0;
+        int32 Revision=0;
+        uint64 Frame=0;
+    };
+    TArray<FApproachUC6879> ApproachUC6879;
+    TWeakObjectPtr<ASoccerBall> ApproachBallUC6879;
+    void RecordApproachUC6879(const FFeetUC684& Feet79);
+    void AuditApproachUC6879(UAnimMontage* Clip79,int32 Family79,int32 Leg79,float Rate79,const FVector& Target79);
     // First high-confidence start recommendation, frozen before knowing the outcome.
     struct FLeadUC687
     {

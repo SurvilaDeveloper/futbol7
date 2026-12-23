@@ -89,6 +89,8 @@ namespace
         TEXT("Compare calibrated feet with raw poses in UC683/684 traces. Editor only."));
     TAutoConsoleVariable<int32> CVarSteerAuditUC6842(TEXT("Soccer.UC6842.Audit"),1,
         TEXT("Trace human ground shot steering in editor."));
+    TAutoConsoleVariable<int32> CVarApproachUC6879(TEXT("Soccer.UC6879.Audit"),1,
+        TEXT("Editor trace: last 150 ms of human approach and hypothetical earlier montage starts."));
     TAutoConsoleVariable<int32> CVarBlendAuditUC684(TEXT("Soccer.UC684.Audit"),1,
         TEXT("Editor shot blend and safety margin comparison. Requires active trace and UC683."));
     TAutoConsoleVariable<int32> CVarShotAuditUC683(TEXT("Soccer.UC683.Audit"),1,
@@ -3250,6 +3252,12 @@ void AThirdPersonCppCharacter::PostShotUC684(UWorld* World684,ELevelTick,float)
             WindowUC6872=FWindowUC6872();
         }
     }
+    if (!LiveAuditUC684() || !CVarApproachUC6879.GetValueOnGameThread() ||
+        !IsValid(ControlledBall) || ApproachBallUC6879.Get()!=ControlledBall)
+    {
+        ApproachUC6879.Reset();
+        ApproachBallUC6879.Reset();
+    }
     if (!LiveAuditUC684())
     {
         if (BlendUC684.Attempt) BlendUC684=FBlendUC684();
@@ -3262,6 +3270,8 @@ void AThirdPersonCppCharacter::PostShotUC684(UWorld* World684,ELevelTick,float)
     {
         PrevFeetUC684=LastFeetUC684;
         LastFeetUC684=Fresh684;
+        if (CVarApproachUC6879.GetValueOnGameThread() && IsValid(ControlledBall))
+            RecordApproachUC6879(Fresh684);
     }
 }
 
@@ -4173,6 +4183,128 @@ void AThirdPersonCppCharacter::AuditWindowUC68784(const FShotForecastUC683& Scan
         Reach84,Samples84,GetWorld()->GetDeltaSeconds()*1000.f));
 }
 
+void AThirdPersonCppCharacter::RecordApproachUC6879(const FFeetUC684& Feet79)
+{
+    ApproachBallUC6879=ControlledBall;
+    int32 Drop79=0;
+    while (Drop79<ApproachUC6879.Num() &&
+        (Feet79.Time-ApproachUC6879[Drop79].Feet.Time>.15001f || ApproachUC6879.Num()-Drop79>=96))
+        ++Drop79;
+    if (Drop79) ApproachUC6879.RemoveAt(0,Drop79,false);
+    FApproachUC6879 S79;
+    S79.Feet=Feet79;
+    S79.Body=GetActorTransform();
+    S79.Velocity=GetVelocity();
+    S79.Center=ControlledBall->GetActorLocation();
+    S79.BallVelocity=ControlledBall->GetBallPhysicsVelocity();
+    S79.Serial=ControlledBall->GetTargetKickLaunchSerial();
+    S79.Charged=ControlledBall->GetChargedLaunchCountUC6861();
+    S79.Revision=ControlledBall->GetTrajectoryRevision();
+    S79.Frame=GFrameCounter;
+    ApproachUC6879.Add(S79);
+}
+
+// Replay at the actual arm time. Hold the start orientation and compare a
+// stop with half/full observed displacement. Never apply a pose or move an actor.
+void AThirdPersonCppCharacter::AuditApproachUC6879(UAnimMontage* Clip79,int32 Family79,
+    int32 Leg79,float Rate79,const FVector& Target79)
+{
+    const float Now79=GetWorld()->GetTimeSeconds();
+    const FVector At79=ControlledBall->GetActorLocation();
+    const FVector Body79=GetActorLocation();
+    const float Radius79=ControlledBall->GetBallRadiusCm();
+    const float Blend79=Clip79->BlendIn.GetBlendTime();
+    const auto* Profile79=Family79==4?nullptr:(Family79==2?
+        FrontProfileUC6877(Clip79,Blend79,Rate79):ProfileUC685(Clip79,Blend79,Rate79));
+    const uint32 Id79=ShotAuditUC683.Attempt;
+    int32 Rows79=0,Trusted79=0;
+    float Span79=0.f;
+    FFeetUC684 Armed79;
+    const bool bLive79=CaptureFeetUC684(Armed79);
+    for (int32 I79=0;I79<ApproachUC6879.Num();++I79)
+    {
+        const FApproachUC6879& S79=ApproachUC6879[I79];
+        const float Lead79=Now79-S79.Feet.Time;
+        if (ApproachBallUC6879.Get()!=ControlledBall || Lead79<=0.f || Lead79>.15001f) continue;
+        ++Rows79;
+        Span79=FMath::Max(Span79,Lead79);
+        const bool bSame79=S79.Serial==ControlledBall->GetTargetKickLaunchSerial() &&
+            S79.Charged==ControlledBall->GetChargedLaunchCountUC6861();
+        const FVector From79=S79.Body.GetLocation();
+        const FVector Travel79=Body79-From79;
+        const FVector Local79=S79.Body.InverseTransformPosition(S79.Center);
+        const auto Gap79=[&](const FVector* Bones79,const FVector& Ball79,const FVector& Delta79)
+        {
+            return SoccerTurnPlanner3422::SegmentDistance(Ball79,
+                S79.Body.TransformPosition(Bones79[0])+Delta79,
+                S79.Body.TransformPosition(Bones79[1])+Delta79)-Radius79;
+        };
+        const float L79=Gap79(S79.Feet.P,S79.Center,FVector::ZeroVector);
+        const float R79=Gap79(S79.Feet.P+2,S79.Center,FVector::ZeroVector);
+        const FVector Drift79=S79.Center+S79.BallVelocity*Lead79;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC6879_APPROACH"),
+            FString::Printf(TEXT("attempt=%u src=%llu leadMs=%.3f same=%d rev=%d pos=%s yaw=%.2f vel=%s ball=%s bv=%s local=%s L=%.3f R=%.3f footL=%s toeL=%s footR=%s toeR=%s travel=%s playerErr=%.2f ballErr=%.2f"),
+            Id79,static_cast<unsigned long long>(S79.Frame),Lead79*1000.f,int32(bSame79),S79.Revision,
+            *From79.ToString(),S79.Body.Rotator().Yaw,*S79.Velocity.ToString(),*S79.Center.ToString(),
+            *S79.BallVelocity.ToString(),*Local79.ToString(),L79,R79,*S79.Feet.P[0].ToString(),
+            *S79.Feet.P[1].ToString(),*S79.Feet.P[2].ToString(),*S79.Feet.P[3].ToString(),
+            *Travel79.ToString(),FVector::Dist2D(From79+S79.Velocity*Lead79,Body79),FVector::Dist2D(Drift79,At79)));
+        // Short local gait extrapolation. Use actual arm transform to isolate
+        // bone prediction error from heading and movement errors.
+        if (bSame79 && bLive79 && I79>0 && Lead79<=.05001f)
+        {
+            const auto& Prev79=ApproachUC6879[I79-1];
+            const float Dt79=S79.Feet.Time-Prev79.Feet.Time;
+            if (Prev79.Frame+1==S79.Frame && Dt79>.001f && Dt79<=.060f &&
+                Now79-Prev79.Feet.Time<=.15001f && Prev79.Serial==S79.Serial && Prev79.Charged==S79.Charged)
+            {
+                FVector Pred79[4];
+                float Err79[2]={};
+                for (int32 B79=0;B79<4;++B79)
+                {
+                    const FVector LocalPred79=S79.Feet.P[B79]+(S79.Feet.P[B79]-Prev79.Feet.P[B79])*(Lead79/Dt79);
+                    Err79[B79/2]=FMath::Max(Err79[B79/2],FVector::Dist(LocalPred79,Armed79.P[B79]));
+                    Pred79[B79]=GetActorTransform().TransformPosition(LocalPred79);
+                }
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC6879_GAIT"),
+                    FString::Printf(TEXT("attempt=%u src=%llu leadMs=%.3f dt=%.6f predL=%s toeL=%s predR=%s toeR=%s errL=%.3f errR=%.3f"),
+                    Id79,static_cast<unsigned long long>(S79.Frame),Lead79*1000.f,Dt79,*Pred79[0].ToString(),
+                    *Pred79[1].ToString(),*Pred79[2].ToString(),*Pred79[3].ToString(),Err79[0],Err79[1]));
+            }
+        }
+        if (!bSame79 || !Profile79 || !(Rate79>0.f)) continue;
+        const auto Pose79=SoccerShotPoseUC685::Predict(Profile79,Lead79*Rate79);
+        if (!Pose79.bValid) continue;
+        const bool bHigh79=Family79==2?(Pose79.Count>=6 && Pose79.Spread<=2.f):Pose79.IsHigh();
+        if (bHigh79) ++Trusted79;
+        // First sampled displacement along the actual path chord giving a
+        // gap <=10 cm AND normal geometric alignment. -1 means none found.
+        float Need79=-1.f;
+        int32 Mask79=0;
+        float G79[3][2]={};
+        for (int32 J79=0;J79<=20;++J79)
+        {
+            const FVector D79=Travel79*(float(J79)/20.f);
+            const bool bZone79=IsFreeShotContactAtPose6AO5(At79,From79+D79,Target79,0.f);
+            const float Kick79=Gap79(Pose79.Feet+2*Leg79,At79,D79);
+            if (Need79<0.f && bZone79 && Kick79<=10.f) Need79=D79.Size2D();
+            if (J79%10!=0) continue;
+            const int32 K79=J79/10;
+            if (bZone79) Mask79|=1<<K79;
+            G79[K79][Leg79]=Kick79;
+            G79[K79][1-Leg79]=Gap79(Pose79.Feet+2*(1-Leg79),At79,D79);
+        }
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC6879_EARLY"),
+            FString::Printf(TEXT("attempt=%u src=%llu leadMs=%.3f high=%d n=%d spread=%.3f zoneMask=%d needXY=%.3f stopL=%.3f stopR=%.3f halfL=%.3f halfR=%.3f fullL=%.3f fullR=%.3f"),
+            Id79,static_cast<unsigned long long>(S79.Frame),Lead79*1000.f,int32(bHigh79),Pose79.Count,
+            Pose79.Spread,Mask79,Need79,G79[0][0],G79[0][1],G79[1][0],G79[1][1],G79[2][0],G79[2][1]));
+    }
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC6879_ARM"),
+        FString::Printf(TEXT("attempt=%u clip=%s leg=%d samples=%d spanMs=%.3f trusted=%d rev=%d pos=%s ball=%s target=%s"),
+        Id79,*GetNameSafe(Clip79),Leg79,Rows79,Span79*1000.f,Trusted79,ControlledBall->GetTrajectoryRevision(),
+        *Body79.ToString(),*At79.ToString(),*Target79.ToString()));
+}
+
 // Editor-only snapshot before PlayAnimMontage. The two clips share the same
 // stopped body, ball trajectory and play rate. Never feed this back into selection.
 void AThirdPersonCppCharacter::AuditLegsUC68783(const FShotForecastUC683& Scan83,
@@ -4195,6 +4327,8 @@ void AThirdPersonCppCharacter::AuditLegsUC68783(const FShotForecastUC683& Scan83
                 Chosen83=J83;
             }
     if (Family83==INDEX_NONE) return;
+    if (CVarApproachUC6879.GetValueOnGameThread() && LiveAuditUC684())
+        AuditApproachUC6879(Selected83,Family83,Chosen83,PlayRate83*Selected83->RateScale,AimTarget83);
     const uint32 Attempt83=ShotAuditUC683.Attempt;
     const FVector Ball83=ControlledBall->GetActorLocation();
     const float Radius83=ControlledBall->GetBallRadiusCm();
@@ -10560,6 +10694,16 @@ void AThirdPersonCppCharacter::RecordHumanCollisionUC63(bool bMoveBlocked,UPrimi
     AActor* OtherActorUC63,UPrimitiveComponent* OtherCompUC63,bool bSelfMovedUC63,
     const FVector& HitLocationUC63,const FVector& HitNormalUC63,const FVector& ImpulseUC63,const FHitResult& HitUC63)
 {
+    // Link by source frame/time even when no turn is active. Callbacks may overlap.
+    if (CVarApproachUC6879.GetValueOnGameThread() && LiveAuditUC684() && IsLocallyControlled() &&
+        (bMoveBlocked || FMath::Abs(HitNormalUC63.Z)<.75f))
+    {
+        const AActor* Obstacle79=IsValid(OtherActorUC63)?OtherActorUC63:HitUC63.GetActor();
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC6879_HIT"),
+            FString::Printf(TEXT("blocked=%d actor=%s bot=%d normal=%s point=%s"),
+            int32(bMoveBlocked),*GetNameSafe(Obstacle79),int32(Cast<ASoccerAICharacter>(Obstacle79)!=nullptr),
+            *HitNormalUC63.ToString(),*HitLocationUC63.ToString()));
+    }
     if (!CanAuditHumanCollisionUC63()) return;
     UpdateHumanCollisionFrameUC63();
     if (!IsValid(SelfCompUC63)) SelfCompUC63=nullptr;
