@@ -467,6 +467,23 @@ protected:
 	// Immediate right-button foot strike: actual live contact, not a prepared pose.
 	void MoveTowardImmediateChargedShot6AO54(const FVector& PursuitLocation, bool bCanKick);
 	bool CanExecuteImmediateChargedFootShot6AO54() const;
+    struct FLeadUC68791
+    {
+        TWeakObjectPtr<ASoccerBall> Ball;
+        TWeakObjectPtr<UAnimMontage> Clip;
+        FVector Aim=FVector::ZeroVector,Center=FVector::ZeroVector,V=FVector::ZeroVector;
+        FVector Start=FVector::ZeroVector,Run=FVector::ZeroVector;
+        float Time=0.f,Lead=0.f,Limit=0.f;
+        int32 Instance=INDEX_NONE,Revision=0,Leg=0;
+        uint32 Serial=0,Charged=0;
+    };
+    FLeadUC68791 Early91;
+    float BlockUntil91=-1.f;
+    void UpdateLeadUC68791(bool bReady91,bool bAllowed91);
+    void EndLeadUC68791(const TCHAR* Why91);
+    bool ValidLeadUC68791() const;
+    bool bEarlyBlocked91=false;
+    uint64 CheckedFrame91=0;
     struct FShotSteerUC6842
     {
         TWeakObjectPtr<ASoccerBall> Ball;
