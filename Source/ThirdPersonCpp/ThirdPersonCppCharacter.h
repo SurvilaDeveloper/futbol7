@@ -474,9 +474,24 @@ protected:
         FVector Aim=FVector::ZeroVector,Center=FVector::ZeroVector,V=FVector::ZeroVector;
         FVector Start=FVector::ZeroVector,Run=FVector::ZeroVector;
         float Time=0.f,Lead=0.f,Limit=0.f;
+        float Base92=0.f,Estimate92=0.f;
         int32 Instance=INDEX_NONE,Revision=0,Leg=0;
         uint32 Serial=0,Charged=0;
     };
+    struct FStrideSample92
+    {
+        float Time=-1.f,RightMinusLeft=0.f;
+        uint64 Frame=0;
+        TWeakObjectPtr<ASoccerBall> Ball;
+    };
+    FStrideSample92 Stride92;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    int32 PostInstance92=INDEX_NONE;
+    uint64 PostFrame92=0;
+    float PostCursor92=-1.f;
+    FVector PostLocal92=FVector::ZeroVector;
+    void TraceStrideClock92(bool Post92);
+#endif
     FLeadUC68791 Early91;
     float BlockUntil91=-1.f;
     void UpdateLeadUC68791(bool bReady91,bool bAllowed91);

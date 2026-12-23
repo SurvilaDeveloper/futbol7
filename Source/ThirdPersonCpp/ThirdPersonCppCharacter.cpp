@@ -110,13 +110,39 @@ namespace
         TEXT("Selective kicking foot timing on human Stand shots. Zero restores UC6.8.7.6."));
     TAutoConsoleVariable<int32> CVarSafeSideUC687853(TEXT("Soccer.UC687853.Enabled"),1,
         TEXT("Recheck the projected normal impact zone before a one-step lateral wait."));
+    TAutoConsoleVariable<int32> CVarStrideUC68792(TEXT("Soccer.UC68792.Enabled"),1,
+        TEXT("Filter early running shots by foot separation and local stride. Zero restores UC68791."));
+    // Positive lag means that the striking foot trails the support foot.
+    // A calibrated profile already includes blend-in. Add only a bounded
+    // residual for a trailing stride, not a second blend of the entire pose.
+    struct FStrideRisk92
+    {
+        float LagAtBlend=0.f;
+        float Adjusted=0.f;
+        bool Reject=false;
+    };
+
+    FStrideRisk92 EvaluateStride92(float Lead92,float Blend92,float Base92,
+        float GapDiff92,float Lag92,float LagRate92,bool History92)
+    {
+        FStrideRisk92 R92;
+        const float Horizon92=FMath::Min(Lead92,.020f);
+        const float Delta92=History92?FMath::Clamp(LagRate92*Horizon92,-20.f,20.f):0.f;
+        R92.LagAtBlend=Lag92+Delta92;
+        const float Remaining92=1.f-FMath::Clamp(Lead92/FMath::Max(.001f,Blend92),0.f,1.f);
+        const float Residual92=.5f*Remaining92*FMath::Max(0.f,R92.LagAtBlend);
+        R92.Adjusted=Base92+Residual92;
+        R92.Reject=(GapDiff92>=50.f && Lag92>=40.f) ||
+            (History92 && GapDiff92>=25.f && Lag92>=25.f && R92.Adjusted>20.f);
+        return R92;
+    }
     TAutoConsoleVariable<int32> CVarEarlyUC68791(TEXT("Soccer.UC68791.Enabled"),1,
         TEXT("Start a running shot montage early without advancing physical contact."));
     TAutoConsoleVariable<int32> CVarWaitLegUC687861(TEXT("Soccer.UC687861.Enabled"),1,
         TEXT("Allow a same-side foot within 25 cm only when waiting is unsafe. Zero restores UC68786."));
     TAutoConsoleVariable<int32> CVarOutsideUC68786(TEXT("Soccer.UC68786.Enabled"),1,
         TEXT("Allow a closer same-side foot on immediate human passes within 45 degrees."));
-    bool ReadShotGapUC682(USkeletalMeshComponent*,const ASoccerBall*,float&,float (&)[2]);
+    bool ReadShotGapUC682(USkeletalMeshComponent*,const ASoccerBall*,float&,float (&)[2],FVector* = nullptr);
 
     // Use live contact only when a normal wait is unnecessary or speed forbids it.
     // Keep the original foot when it may still reach a better pose during a wait.
@@ -3248,6 +3274,7 @@ AThirdPersonCppCharacter::FFeetUC684 AThirdPersonCppCharacter::FootDriftUC684() 
 void AThirdPersonCppCharacter::PostShotUC684(UWorld* World684,ELevelTick,float)
 {
     if (!World684 || World684!=GetWorld()) return;
+    TraceStrideClock92(true);
     if (WindowUC6872.Attempt)
     {
         MarkShotUC6872(TEXT("POST"),WindowUC6872.Closed?TEXT("CLOSED"):TEXT("ACTIVE"));
@@ -4916,6 +4943,37 @@ bool AThirdPersonCppCharacter::SteerRearShotUC6842(const FVector& Aim6842, bool 
     return S.bActive;
 }
 
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+void AThirdPersonCppCharacter::TraceStrideClock92(bool Post92)
+{
+    if (Early91.Instance==INDEX_NONE || !SoccerTraceBridge83::Active() || !GetMesh() ||
+        !IsValid(ControlledBall) || !Early91.Clip.IsValid() || !GetWorld()) return;
+    UAnimInstance* Anim92=GetMesh()->GetAnimInstance();
+    UAnimMontage* Clip92=Early91.Clip.Get();
+    auto* Inst92=Anim92?Anim92->GetActiveInstanceForMontage(Clip92):nullptr;
+    if (!Inst92 || Inst92->GetInstanceID()!=Early91.Instance) return;
+    float Nearest92=-999.f,Gap92[2]={};
+    FVector Mid92[2];
+    if (!ReadShotGapUC682(GetMesh(),ControlledBall,Nearest92,Gap92,Mid92)) return;
+    const float Age92=GetWorld()->GetTimeSeconds()-Early91.Time;
+    const float Cursor92=Anim92->Montage_GetPosition(Clip92);
+    const FVector Local92=GetActorTransform().InverseTransformPosition(Mid92[Early91.Leg]);
+    const bool Prev92=PostInstance92==Early91.Instance && PostFrame92+1==GFrameCounter;
+    const float Drift92=Prev92?FVector::Dist(Local92,PostLocal92):-1.f;
+    SOCCER_TRACE_EVENT83(this,0,Early91.Instance,TEXT("HUMAN_UC68792_CLOCK"),
+        FString::Printf(TEXT("phase=%s ageS=%.6f cursorS=%.6f lagMs=%.3f weight=%.4f prevCursorS=%.6f midDelta=%.3f gap=%.3f mid=%s profile=%.3f adjusted=%.3f"),
+        Post92?TEXT("POST"):TEXT("CHECK"),Age92,Cursor92,1000.f*(Age92-Cursor92),Inst92->GetWeight(),
+        Prev92?PostCursor92:-1.f,Drift92,Gap92[Early91.Leg],*Local92.ToString(),Early91.Base92,Early91.Estimate92));
+    if (Post92)
+    {
+        PostInstance92=Early91.Instance;
+        PostFrame92=GFrameCounter;
+        PostCursor92=Cursor92;
+        PostLocal92=Local92;
+    }
+}
+#endif
+
 void AThirdPersonCppCharacter::EndLeadUC68791(const TCHAR* Why91)
 {
     if (Early91.Instance==INDEX_NONE) return;
@@ -4964,6 +5022,9 @@ void AThirdPersonCppCharacter::UpdateLeadUC68791(bool bReady91,bool bAllowed91)
          (!IsValid(MatchManager->GetPossessingCharacter()) || MatchManager->GetPossessingCharacter()==this)));
     if (Early91.Instance!=INDEX_NONE)
     {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        TraceStrideClock92(false);
+#endif
         if (!bAllowed91 || !ValidLeadUC68791())
             EndLeadUC68791(bEarlyBlocked91?TEXT("BLOCKED"):!bAllowed91?TEXT("RULE_OR_TURN"):TEXT("RECHECK"));
         return;
@@ -4985,6 +5046,23 @@ void AThirdPersonCppCharacter::UpdateLeadUC68791(bool bReady91,bool bAllowed91)
         FMath::Abs(V91.Z)>10.f || FVector::Dist2D(Body91,Ball91)>200.f ||
         FVector::DotProduct(Face91,Run91.GetSafeNormal2D())<.985f ||
         FVector::DotProduct(Face91,(Ball91-Body91).GetSafeNormal2D())<.97f) return;
+    const bool Filter92=CVarStrideUC68792.GetValueOnGameThread()!=0;
+    float Near92=-999.f,Gaps92[2]={};
+    FVector Mid92[2];
+    const bool HasPose92=ReadShotGapUC682(GetMesh(),ControlledBall,Near92,Gaps92,Mid92);
+    const float Now92=GetWorld()->GetTimeSeconds();
+    const float Diff92=HasPose92?FVector::DotProduct(Mid92[1]-Mid92[0],Face91):0.f;
+    const float Step92=Now92-Stride92.Time;
+    const bool History92=HasPose92 && Stride92.Frame+1==GFrameCounter &&
+        Stride92.Ball.Get()==ControlledBall && Step92>.001f && Step92<=.0501f;
+    const float Rate92=History92?(Diff92-Stride92.RightMinusLeft)/Step92:0.f;
+    if (HasPose92)
+    {
+        Stride92.Time=Now92;
+        Stride92.RightMinusLeft=Diff92;
+        Stride92.Frame=GFrameCounter;
+        Stride92.Ball=ControlledBall;
+    }
     for (int32 N91=1;N91<=90;++N91)
     {
         const float T91=N91*Dt91;
@@ -5010,6 +5088,18 @@ void AThirdPersonCppCharacter::UpdateLeadUC68791(bool bReady91,bool bAllowed91)
         const float Gap91=SoccerTurnPlanner3422::SegmentDistance(Next91,
             Future91.TransformPosition(Bones91[0]),Future91.TransformPosition(Bones91[1]))-ControlledBall->GetBallRadiusCm();
         if (!FMath::IsFinite(Gap91) || Gap91>10.f) return;
+        const int32 Leg92=bLeft91?0:1;
+        const float Sign92=bLeft91?1.f:-1.f;
+        const float GapDiff92=Gaps92[Leg92]-Gaps92[1-Leg92];
+        const FStrideRisk92 Risk92=EvaluateStride92(T91,Clip91->BlendIn.GetBlendTime(),Gap91,
+            GapDiff92,Sign92*Diff92,Sign92*Rate92,History92);
+        const bool Skip92=Filter92 && HasPose92 && Risk92.Reject;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC68792_PHASE"),
+            FString::Printf(TEXT("clip=%s enabled=%d pose=%d history=%d leadS=%.6f kick=%.3f support=%.3f lag=%.3f lagRate=%.3f projected=%.3f base=%.3f adjusted=%.3f risk=%d skip=%d"),
+            *GetNameSafe(Clip91),int32(Filter92),int32(HasPose92),int32(History92),T91,
+            Gaps92[Leg92],Gaps92[1-Leg92],Sign92*Diff92,Sign92*Rate92,Risk92.LagAtBlend,
+            Gap91,Risk92.Adjusted,int32(Risk92.Reject),int32(Skip92)));
+        if (Skip92) return; // Keep pursuing. A new stride may qualify next tick.
         if (PlayAnimMontage(Clip91,1.f)<=0.f) return;
         auto* Inst91=Anim91->GetActiveInstanceForMontage(Clip91);
         if (!Inst91) return;
@@ -5026,6 +5116,8 @@ void AThirdPersonCppCharacter::UpdateLeadUC68791(bool bReady91,bool bAllowed91)
         Early91.Time=GetWorld()->GetTimeSeconds();
         Early91.Limit=Limit91;
         Early91.Lead=T91;
+        Early91.Base92=Gap91;
+        Early91.Estimate92=Risk92.Adjusted;
         Early91.Serial=ControlledBall->GetTargetKickLaunchSerial();
         Early91.Charged=ControlledBall->GetChargedLaunchCountUC6861();
         Early91.Revision=ControlledBall->GetTrajectoryRevision();
@@ -15732,7 +15824,7 @@ namespace
             Age682>=0.f && Age682<.120f && Step682>0.f && Age682+Step682<=.12001f;
     }
 
-    bool ReadShotGapUC682(USkeletalMeshComponent* Mesh682,const ASoccerBall* Ball682,float& Gap682,float (&Gaps75)[2])
+    bool ReadShotGapUC682(USkeletalMeshComponent* Mesh682,const ASoccerBall* Ball682,float& Gap682,float (&Gaps75)[2],FVector* Centers92)
     {
         Gap682=-999.f;
         if (!IsValid(Mesh682) || !IsValid(Ball682)) return false;
@@ -15748,6 +15840,7 @@ namespace
             const FVector A682=Mesh682->GetBoneLocation(Foot682);
             const FVector B682=Mesh682->GetBoneLocation(Toe682);
             if (A682.ContainsNaN() || B682.ContainsNaN() || FVector::DistSquared(A682,B682)<.01f) return false;
+            if (Centers92) Centers92[Side682]=(A682+B682)*.5f;
             const float Distance75=SoccerTurnPlanner3422::SegmentDistance(Center682,A682,B682);
             Gaps75[Side682]=Distance75-Ball682->GetBallRadiusCm();
             Nearest682=FMath::Min(Nearest682,Distance75);
