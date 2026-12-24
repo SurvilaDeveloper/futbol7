@@ -1,6 +1,9 @@
 ﻿// ThirdPersonCppCharacter.cpp
 #include "ThirdPersonCppCharacter.h"
 #include "SoccerShotPoseUC685.h"
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+#include "SoccerLastStepUC74.h"
+#endif
 #include "SoccerTraceBridge83.h"
 #include "Rondo/SoccerRondoGameMode.h"
 #include "HeadMountedDisplayFunctionLibrary.h"
@@ -3546,6 +3549,7 @@ namespace
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarLastStepUC74(TEXT("Soccer.UC74.Audit"),1,TEXT("Passive human step planning. Requires UC731."));
     TAutoConsoleVariable<int32> CVarStepAuditUC731(TEXT("Soccer.UC731.Audit"),1, TEXT("Passive dynamic step audit. Requires UC73."));
     TAutoConsoleVariable<int32> CVarStepAuditUC73(TEXT("Soccer.UC73.Audit"),1,
         TEXT("Passive next two footfalls. Requires UC7, UC71 and active trace."));
@@ -3589,11 +3593,73 @@ void AThirdPersonCppCharacter::TraceStepUC73(const SoccerStrideAuditUC71::FSampl
         if (I73.BallId && Ball73->GetRollingDribbleModel34391(Scale731,Damping731))
             Stop731=Ball73->GetRollingStopSpeed34393();
         else Damping731=-1.f;
-        StepAuditUC731.Push(I73,Damping731,Stop731,[this](const SoccerStepAuditUC731::FShot& Shot731,
+        StepAuditUC731.Push(I73,Damping731,Stop731,[this,Ball73,Damping731,Stop731](const SoccerStepAuditUC731::FShot& Shot731,
             int Status731,const SoccerStepAuditUC731::Input& Before731,const SoccerStepAuditUC731::Input& Now731)
         {
             const auto& L731=Shot731.Linear;
             const auto& D731=Shot731.Dynamic;
+            if (CVarLastStepUC74.GetValueOnGameThread() && SoccerLastStepUC74::Near(Shot731))
+            {
+                const int32 Intent74=PendingKickMode==ESoccerPendingKickMode::KickAndRelease?1:
+                    (PendingKickMode==ESoccerPendingKickMode::KickAndFollow?2:0);
+                if (!Status731)
+                {
+                    SoccerLastStepUC74::FContext Context74;
+                    Context74.Intent=Intent74;
+                    Context74.Radius=IsValid(Ball73)?Ball73->GetBallRadiusCm():0.f;
+                    Context74.Damping=Damping731;
+                    Context74.Stop=Stop731;
+                    if (Intent74 && !PendingKickTarget.IsNearlyZero() && !PendingKickTarget.ContainsNaN())
+                    {
+                        Context74.Target={PendingKickTarget.X,PendingKickTarget.Y,PendingKickTarget.Z};
+                        const float Rad74=D731.Yaw*.01745329252f;
+                        const FVector Forward74(std::cos(Rad74),std::sin(Rad74),0.f);
+                        const FVector Ball74(D731.Ball.X,D731.Ball.Y,D731.Ball.Z);
+                        float Dummy74=0.f;
+                        UAnimMontage* Clip74=SelectKickMontageForPose6AO5(PendingKickTarget,Ball74,
+                            Forward74,D731.Speed>=RunningKickMinSpeed,Dummy74);
+                        if (IsValid(Clip74))
+                        {
+                            const bool Left74=Clip74==RunningLeftLegPassMontage || Clip74==RunningLeftLegSidePassMontage ||
+                                Clip74==StandLeftLegPassMontage || Clip74==StandLeftLegSidePassMontage || Clip74==StrikeLeftLegForwardJogMontage;
+                            const bool Right74=Clip74==RunningRightLegPassMontage || Clip74==RunningRightLegSidePassMontage ||
+                                Clip74==StandRightLegPassMontage || Clip74==StandRightLegSidePassMontage || Clip74==StrikeRightLegForwardJogMontage;
+                            if (Left74!=Right74) Context74.Selected=Left74?0:1;
+                        }
+                    }
+                    else Context74.Intent=0;
+                    const auto P74=SoccerLastStepUC74::Plan(Shot731,Now731,Context74);
+                    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC74_PLAN"),
+                        FString::Printf(TEXT("src=%u leg=%d bin=%d kick=%d intent=%d selected=%d angle=%.2f steps=%d flags=%u confidence=%d radius=%.2f want=%.2f/%.2f need=%.2f side=%.2f closing=%.2f length=%.2f cut=%.2f scale=%.5f rate=%.5f advanceMs=%.2f residual=%.2f sideAfter=%.2f adjusted=%.2f/%.2f target=%.2f/%.2f"),
+                        D731.Source,D731.Leg,Shot731.Bin,1-D731.Leg,Context74.Intent,Context74.Selected,P74.Angle,
+                        P74.Steps,P74.Flags,P74.Confidence,Context74.Radius,P74.Desired.X,P74.Desired.Y,P74.Need,P74.Side,
+                        P74.Closing,P74.Length,P74.Cut,P74.Scale,P74.Rate,P74.Advance*1000.f,P74.Residual,P74.SideAfter,
+                        P74.Adjusted.X,P74.Adjusted.Y,Context74.Target.X,Context74.Target.Y));
+                }
+                else
+                {
+                    SoccerStepPredictionUC73::FScore Score74;
+                    Score74.Plan=D731;
+                    if (Status731==1) SoccerStepPredictionUC73::Compare(Score74,Before731,Now731);
+                    const bool Valid74=Score74.Status==1 && !Shot731.Changed && Score74.Ball>=0.f;
+                    float Along74=0.f,Side74=0.f;
+                    if (Valid74)
+                    {
+                        const int32 Toe74=2*D731.Leg+1;
+                        const auto Actual74=SoccerStepPredictionUC73::Mix(Before731.Pose.Bones[Toe74],Now731.Pose.Bones[Toe74],Score74.Fraction);
+                        const auto Center74=SoccerStepPredictionUC73::Mix(Before731.Ball,Now731.Ball,Score74.Fraction);
+                        const auto Error74=SoccerLastStepUC74::Diff(SoccerLastStepUC74::Diff(Actual74,Center74),
+                            SoccerLastStepUC74::Diff(D731.Toe,D731.Ball));
+                        const float Rad74=D731.Yaw*.01745329252f;
+                        Along74=SoccerLastStepUC74::Forward(Error74,std::cos(Rad74),std::sin(Rad74));
+                        Side74=SoccerLastStepUC74::Right(Error74,std::cos(Rad74),std::sin(Rad74));
+                    }
+                    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC74_RESULT"),
+                        FString::Printf(TEXT("src=%u leg=%d bin=%d sample=%u status=%d valid=%d intentNow=%d errAlong=%.2f errSide=%.2f targetNow=%.2f/%.2f"),
+                        D731.Source,D731.Leg,Shot731.Bin,Now731.Id,Status731==1?Score74.Status:Status731,
+                        int(Valid74),Intent74,Along74,Side74,PendingKickTarget.X,PendingKickTarget.Y));
+                }
+            }
             if (!Status731)
             {
                 const float Gap731=L731.BallId?SoccerStepPredictionUC73::XY(D731.Toe,D731.Ball):-1.f;
