@@ -736,6 +736,7 @@ protected:
     FString DribbleComparisonMode6F;
 
 private:
+    void UpdateCadenceUC72(float Dt72);
 
 	/** Camera boom positioning the camera behind the character */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Camera, meta = (AllowPrivateAccess = "true"))
@@ -1563,6 +1564,8 @@ private:
     FFlightProbeUC7 FlightProbeUC7;
     SoccerStrideAuditUC71::FTracker TrackerUC71;
     float BlockedUntilUC71=-1.f;
+    float CadenceTargetUC72=1.f, CadenceCheckStartUC72=-1.f, CadenceSampleTimeUC72=-1.f;
+    int32 CadenceReasonUC72=7, CadenceCheckLastUC72=-1, CadenceReportedUC72=-1;
     void TraceStrideUC71(const FVector* Bones71,float GroundZ71,int32 Left71,int32 Right71,bool bAction71);
     void TracePostUC7();
     FDelegateHandle PostHandleUC684;

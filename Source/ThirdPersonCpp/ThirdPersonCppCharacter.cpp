@@ -983,6 +983,67 @@ void AThirdPersonCppCharacter::MoveBlockedBy(const FHitResult& ImpactUC63)
     Super::MoveBlockedBy(ImpactUC63);
 }
 
+namespace SoccerCadenceUC72
+{
+    static TAutoConsoleVariable<int32> Enabled72(TEXT("Soccer.UC72.Enabled"),1,
+        TEXT("Scale human locomotion cadence only. Zero restores the UC7.1 rate."));
+    static TAutoConsoleVariable<float> Strength72(TEXT("Soccer.UC72.Strength"),1.f,
+        TEXT("Fraction of the extra cadence, clamped to 0..1. Does not scale movement."));
+
+    // Physical horizontal speed, not the selected speed limit or Blend Space grid.
+    static float Target72(float Speed72,float Mix72)
+    {
+        if (!FMath::IsFinite(Speed72) || !FMath::IsFinite(Mix72) || Speed72<=0.f) return 1.f;
+        static const float Anchors72[]={0.f,216.f,420.f,720.f,960.f};
+        static const float Extra72[]={0.f,.08f,.15f,.12f,.18f};
+        int32 End72=1;
+        while (End72<4 && Speed72>Anchors72[End72]) ++End72;
+        const float Lo72=Anchors72[End72-1];
+        const float T72=FMath::Clamp((Speed72-Lo72)/(Anchors72[End72]-Lo72),0.f,1.f);
+        const float Alpha72=T72*T72*(3.f-2.f*T72);
+        const float Delta72=Extra72[End72-1]+(Extra72[End72]-Extra72[End72-1])*Alpha72;
+        return FMath::Min(1.18f,1.f+FMath::Clamp(Mix72,0.f,1.f)*Delta72);
+    }
+
+    static float Smooth72(float Previous72,float Goal72,float Dt72)
+    {
+        if (!FMath::IsFinite(Previous72) || !FMath::IsFinite(Goal72) ||
+            !FMath::IsFinite(Dt72) || Dt72<0.f) return 1.f;
+        const float Weight72=1.f-FMath::Exp(-12.f*FMath::Min(Dt72,.1f));
+        const float Value72=Previous72+(Goal72-Previous72)*Weight72;
+        return FMath::Clamp(FMath::Abs(Value72-Goal72)<.0005f?Goal72:Value72,1.f,1.18f);
+    }
+}
+
+void AThirdPersonCppCharacter::UpdateCadenceUC72(float Dt72)
+{
+    // Called once per tick, including the tackle and aerial early returns.
+    // The AnimBP reads the resulting scalar on its EventGraph only.
+    const UCharacterMovementComponent* Move72=GetCharacterMovement();
+    UAnimInstance* Anim72=GetMesh()?GetMesh()->GetAnimInstance():nullptr;
+    int32 Why72=0;
+    if (!SoccerCadenceUC72::Enabled72.GetValueOnGameThread()) Why72=1;
+    else if (!IsPlayerControlled() || !IsValid(Anim72) || !IsValid(Move72)) Why72=2;
+    else if (!Move72->IsMovingOnGround() || IsPlayingRootMotion()) Why72=3;
+    else if (bHumanTurnPhysicsActive341 || ShouldForceDribbleTurnLocomotion() ||
+        SoccerControlState==ESoccerPlayerControlState::DribbleTurning) Why72=4;
+    else if (IsKicking() || bIsChargingKickRelease || bIsHumanStealAttemptActive ||
+        IsTackleActive() || IsTackleFallReactionActive() || IsAerialActionQueuedOrPlaying() ||
+        IsAerialActionLocked() || IsAerialActionApproaching() || IsAerialActionWaitingToStart()) Why72=5;
+    else if (Anim72->IsAnyMontagePlaying() || Anim72->GetCurrentActiveMontage()) Why72=6;
+    const float Mix72=SoccerCadenceUC72::Strength72.GetValueOnGameThread();
+    const float Speed72=GetVelocity().Size2D();
+    if (Why72==0 && (!FMath::IsFinite(Mix72) || Mix72<=0.f || !FMath::IsFinite(Speed72) ||
+        Speed72<1.f)) Why72=7;
+    const float Goal72=Why72==0?SoccerCadenceUC72::Target72(Speed72,Mix72):1.f;
+    // Never carry a locomotion multiplier across a montage, tackle or disable.
+    HumanCadenceUC72=Why72==0?SoccerCadenceUC72::Smooth72(HumanCadenceUC72,Goal72,Dt72):1.f;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    CadenceReasonUC72=Why72;
+    CadenceTargetUC72=Goal72;
+#endif
+}
+
 void AThirdPersonCppCharacter::Tick(float DeltaTime)
 {
     ReleaseSteeringUC6842();
@@ -1098,6 +1159,7 @@ void AThirdPersonCppCharacter::Tick(float DeltaTime)
 		UpdateCameraQuickView(DeltaTime);
 		UpdatePossessionIndicator();
 
+		UpdateCadenceUC72(DeltaTime);
 		SetSoccerAnimationState(
 			false,
 			false,
@@ -1118,6 +1180,7 @@ void AThirdPersonCppCharacter::Tick(float DeltaTime)
 		UpdateCameraQuickView(DeltaTime);
 		UpdatePossessionIndicator();
 
+		UpdateCadenceUC72(DeltaTime);
 		SetSoccerAnimationState(
 			false,
 			false,
@@ -1182,6 +1245,7 @@ void AThirdPersonCppCharacter::Tick(float DeltaTime)
 
 	UpdatePossessionIndicator();
 	
+	UpdateCadenceUC72(DeltaTime);
 	SetSoccerAnimationState(
 		IsPossessingBall(),
 		IsChasingBall(),
@@ -3423,8 +3487,10 @@ namespace
         return FMath::IsFinite(Value71)?Value71:-1.f;
     }
 
-    FString ReadBlendUC71(UAnimInstance* Anim71,float& OutBlend71)
+    FString ReadBlendUC71(UAnimInstance* Anim71,float& OutBlend71,float& OutRate72)
     {
+        OutRate72=-1.f;
+        float Best72=0.f;
         OutBlend71=-1.f;
         if (!IsValid(Anim71)) return TEXT("bp=-1 blend=-1 nodes=0");
         UClass* Type71=Anim71->GetClass();
@@ -3442,6 +3508,11 @@ namespace
             const float Rate71=ReadFloatUC71(Field71->Struct,Address71,TEXT("PlayRate"));
             const float Clock71=ReadFloatUC71(Field71->Struct,Address71,TEXT("InternalTimeAccumulator"));
             const float Weight71=ReadFloatUC71(Field71->Struct,Address71,TEXT("BlendWeight"));
+            if (Weight71>Best72 && Rate71>=0.f)
+            {
+                Best72=Weight71;
+                OutRate72=Rate71;
+            }
             Detail71+=FString::Printf(TEXT(" node%d=%.2f/%.3f/%.5f/%.4f"),Count71,X71,Rate71,Clock71,Weight71);
             ++Count71;
         }
@@ -3476,6 +3547,8 @@ void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float Grou
 {
     if (!CVarStrideAuditUC71.GetValueOnGameThread())
     {
+        CadenceReportedUC72=-1;
+        CadenceCheckStartUC72=-1.f;
         if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();
         return;
     }
@@ -3494,13 +3567,42 @@ void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float Grou
     for (int32 J71=0;J71<4;++J71) S71.Bones[J71]=Point71(Bones71[J71<2?J71+3:J71+5]);
     const bool Forced71=ShouldForceDribbleTurnLocomotion() || GetSoccerShouldForceDribbleTurnLocomotion();
     float Blend71=-1.f;
-    const FString BP71=ReadBlendUC71(GetMesh()->GetAnimInstance(),Blend71);
+    UAnimInstance* Anim72=GetMesh()->GetAnimInstance();
+    float Actual72=-1.f;
+    FString BP71=ReadBlendUC71(Anim72,Blend71,Actual72);
     if (S71.Speed<100.f) S71.Mask|=2u;
     if (!GetCharacterMovement()->IsMovingOnGround() || IsPlayingRootMotion()) S71.Mask|=4u;
     if (bAction71 || IsKicking() || bHumanTurnPhysicsActive341 || IsTackleFallReactionActive()) S71.Mask|=8u;
     if (Forced71) S71.Mask|=16u;
     if (S71.Time<=BlockedUntilUC71) S71.Mask|=32u;
     if (Blend71>=0.f && FMath::Abs(Blend71-S71.Speed)>25.f) S71.Mask|=2048u;
+    const float Graph72=IsValid(Anim72)?
+        ReadFloatUC71(Anim72->GetClass(),Anim72,TEXT("UC72Rate")):-1.f;
+    const float Requested72=GetSoccerLocomotionRateUC72();
+    const bool Stable72=CadenceReasonUC72==0 && Requested72>1.02f &&
+        FMath::Abs(Requested72-CadenceTargetUC72)<.004f && S71.Mask==0;
+    const int32 Match72=!Stable72?-1:
+        (Actual72>0.f && FMath::Abs(Actual72-Requested72)<.01f?1:0);
+    BP71+=FString::Printf(TEXT(" uc72=%d goal72=%.4f req72=%.4f bp72=%.4f actual72=%.4f ok72=%d"),
+        CadenceReasonUC72,CadenceTargetUC72,Requested72,Graph72,Actual72,Match72);
+    if (Match72<0)
+    {
+        CadenceCheckStartUC72=-1.f;
+    }
+    else
+    {
+        if (CadenceCheckStartUC72<0.f || CadenceCheckLastUC72!=Match72 ||
+            S71.Time-CadenceSampleTimeUC72>.1f)
+            CadenceCheckStartUC72=S71.Time;
+        CadenceCheckLastUC72=Match72;
+        CadenceSampleTimeUC72=S71.Time;
+        if (S71.Time-CadenceCheckStartUC72>=.4f && CadenceReportedUC72!=Match72)
+        {
+            CadenceReportedUC72=Match72;
+            UE_LOG(LogTemp,Display,TEXT("[UC72] %s requested=%.3f UC72Rate=%.3f node=%.3f"),
+                Match72?TEXT("RATE_OK"):TEXT("CHECK_ANIMBP"),Requested72,Graph72,Actual72);
+        }
+    }
     const uint32 Id71=StrideTraceUC7.Sample;
     const auto R71=TrackerUC71.Push(S71,Id71);
     SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC71_SAMPLE"),
@@ -3540,6 +3642,8 @@ void AThirdPersonCppCharacter::TracePostUC7()
     if (!CVarStrideAuditUC7.GetValueOnGameThread() || !SoccerTraceBridge83::Active() ||
         !IsValid(M7) || !IsValid(GetCapsuleComponent()) || !IsValid(GetCharacterMovement()))
     {
+        CadenceReportedUC72=-1;
+        CadenceCheckStartUC72=-1.f;
         if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();
         BlockedUntilUC71=-1.f;
         if (S7.Last>=0.f) S7=FStrideTraceUC7();

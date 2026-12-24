@@ -166,6 +166,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Soccer|Animation", meta = (DisplayName = "Get Forced Dribble Turn Locomotion Speed"))
 		float GetSoccerForcedDribbleTurnLocomotionSpeed() const;
 
+    // Shared AnimBP. Only the controlled human writes a rate other than one.
+    UFUNCTION(BlueprintPure, Category = "Soccer|Animation", meta = (DisplayName = "Get Soccer Locomotion Rate UC72"))
+    float GetSoccerLocomotionRateUC72() const { return HumanCadenceUC72; }
+
 	/*
 	 * Instant replay writes only the visual animation flags that are already
 	 * sampled by the recorder. The live values are restored from the resume
@@ -495,6 +499,8 @@ public:
 	ESoccerTackleFallSide GetTackleFallSide() const;
 
 protected:
+    float HumanCadenceUC72 = 1.0f;
+
 	virtual void BeginPlay() override;
 
 	// Stage 3 player-profile physical tuning. Derived human/AI classes keep
