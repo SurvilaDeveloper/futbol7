@@ -3546,6 +3546,7 @@ namespace
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarStepAuditUC731(TEXT("Soccer.UC731.Audit"),1, TEXT("Passive dynamic step audit. Requires UC73."));
     TAutoConsoleVariable<int32> CVarStepAuditUC73(TEXT("Soccer.UC73.Audit"),1,
         TEXT("Passive next two footfalls. Requires UC7, UC71 and active trace."));
 }
@@ -3555,6 +3556,7 @@ void AThirdPersonCppCharacter::TraceStepUC73(const SoccerStrideAuditUC71::FSampl
 {
     if (!CVarStepAuditUC73.GetValueOnGameThread())
     {
+        if (StepAuditUC731.Prev.Id) StepAuditUC731=SoccerStepAuditUC731::FTracker();
         if (StepTrackerUC73.Prev.Id) StepTrackerUC73=SoccerStepPredictionUC73::FTracker();
         return;
     }
@@ -3581,6 +3583,44 @@ void AThirdPersonCppCharacter::TraceStepUC73(const SoccerStrideAuditUC71::FSampl
             I73.BallVelocity={Vel73.X,Vel73.Y,Vel73.Z};
         }
     }
+    if (CVarStepAuditUC731.GetValueOnGameThread())
+    {
+        float Scale731=0.f,Damping731=0.f,Stop731=0.f;
+        if (I73.BallId && Ball73->GetRollingDribbleModel34391(Scale731,Damping731))
+            Stop731=Ball73->GetRollingStopSpeed34393();
+        else Damping731=-1.f;
+        StepAuditUC731.Push(I73,Damping731,Stop731,[this](const SoccerStepAuditUC731::FShot& Shot731,
+            int Status731,const SoccerStepAuditUC731::Input& Before731,const SoccerStepAuditUC731::Input& Now731)
+        {
+            const auto& L731=Shot731.Linear;
+            const auto& D731=Shot731.Dynamic;
+            if (!Status731)
+            {
+                const float Gap731=L731.BallId?SoccerStepPredictionUC73::XY(D731.Toe,D731.Ball):-1.f;
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC731_PLAN"),
+                    FString::Printf(TEXT("src=%u leg=%d bin=%d etaMs=%.2f mask=%u speed=%.1f endSpeed=%.1f yaw=%.1f endYaw=%.1f period=%.4f rev=%d roll=%d gap=%.2f toe=%.2f/%.2f ball=%.2f/%.2f"),
+                    L731.Source,L731.Leg,Shot731.Bin,L731.Eta*1000.f,Shot731.Flags,L731.Speed,D731.Speed,
+                    L731.Yaw,D731.Yaw,L731.Period,L731.Revision,int(Shot731.Ground),Gap731,D731.Toe.X,D731.Toe.Y,D731.Ball.X,D731.Ball.Y));
+                return;
+            }
+            SoccerStepPredictionUC73::FScore A731,B731;
+            A731.Plan=L731;
+            B731.Plan=D731;
+            if (Status731==1)
+            {
+                if (Shot731.Changed) A731.Plan.BallId=B731.Plan.BallId=0;
+                SoccerStepPredictionUC73::Compare(A731,Before731,Now731);
+                SoccerStepPredictionUC73::Compare(B731,Before731,Now731);
+                Status731=B731.Status;
+            }
+            const float Lead731=Status731==1?1000.f*L731.Eta+B731.ErrorMs:-1.f;
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC731_RESULT"),
+                FString::Printf(TEXT("src=%u leg=%d bin=%d sample=%u status=%d mask=%u leadMs=%.2f errMs=%.2f root0=%.2f root1=%.2f toe0=%.2f toe1=%.2f along=%.2f across=%.2f changed=%d ball0=%.2f ball1=%.2f gap=%.2f gapZ=%.2f"),
+                L731.Source,L731.Leg,Shot731.Bin,Now731.Id,Status731,Shot731.Flags,Lead731,B731.ErrorMs,
+                A731.Root,B731.Root,A731.Toe,B731.Toe,B731.Along,B731.Across,int(Shot731.Changed),A731.Ball,B731.Ball,B731.Gap,B731.GapZ));
+        });
+    }
+    else if (StepAuditUC731.Prev.Id) StepAuditUC731=SoccerStepAuditUC731::FTracker();
     const auto Batch73=StepTrackerUC73.Push(I73);
     for (int32 N73=0;N73<Batch73.Count;++N73)
     {
@@ -3619,6 +3659,7 @@ void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float Grou
     {
         CadenceReportedUC72=-1;
         CadenceCheckStartUC72=-1.f;
+        if (StepAuditUC731.Prev.Id) StepAuditUC731=SoccerStepAuditUC731::FTracker();
         if (StepTrackerUC73.Prev.Id) StepTrackerUC73=SoccerStepPredictionUC73::FTracker();
         if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();
         return;
@@ -3717,6 +3758,7 @@ void AThirdPersonCppCharacter::TracePostUC7()
     {
         CadenceReportedUC72=-1;
         CadenceCheckStartUC72=-1.f;
+        if (StepAuditUC731.Prev.Id) StepAuditUC731=SoccerStepAuditUC731::FTracker();
         if (StepTrackerUC73.Prev.Id) StepTrackerUC73=SoccerStepPredictionUC73::FTracker();
         if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();
         BlockedUntilUC71=-1.f;
