@@ -89,6 +89,8 @@ namespace
         TEXT("Compare calibrated feet with raw poses in UC683/684 traces. Editor only."));
     TAutoConsoleVariable<int32> CVarSteerAuditUC6842(TEXT("Soccer.UC6842.Audit"),1,
         TEXT("Trace human ground shot steering in editor."));
+    TAutoConsoleVariable<int32> CVarPoseClock93(TEXT("Soccer.UC68793.Audit"),1,
+        TEXT("Editor-only comparison of pre-contact feet with same-frame post tick poses."));
     TAutoConsoleVariable<int32> CVarApproachUC6879(TEXT("Soccer.UC6879.Audit"),1,
         TEXT("Editor trace: last 150 ms of human approach and hypothetical earlier montage starts."));
     TAutoConsoleVariable<int32> CVarBlendAuditUC684(TEXT("Soccer.UC684.Audit"),1,
@@ -3271,9 +3273,137 @@ AThirdPersonCppCharacter::FFeetUC684 AThirdPersonCppCharacter::FootDriftUC684() 
     return V684;
 }
 
+// Editor-only observer. Freeze both endpoints of the spatial comparison
+// before the launch. Never refresh bones or change the montage clock.
+void AThirdPersonCppCharacter::SamplePose93(UAnimMontage* Clip93,const TCHAR* Phase93,uint32 Attempt93,uint32 Order93)
+{
+    if (!CVarPoseClock93.GetValueOnGameThread() || !SoccerTraceBridge83::Active() ||
+        !GetWorld() || !IsValid(ControlledBall) || !IsValid(Clip93) || !GetMesh()) return;
+    auto* Anim93=GetMesh()->GetAnimInstance();
+    auto* Inst93=Anim93?Anim93->GetActiveInstanceForMontage(Clip93):nullptr;
+    if (!Inst93) return;
+    FComparison93 Q93;
+    auto& S93=Q93.Before;
+    if (!CaptureFeetUC684(S93.Feet)) return;
+    S93.Frame=GFrameCounter;
+    S93.Id=Inst93->GetInstanceID();
+    S93.Cursor=Anim93->Montage_GetPosition(Clip93);
+    if (!FMath::IsFinite(S93.Cursor) || S93.Cursor<0.f) return;
+    Q93.Clip=Clip93;
+    Q93.Body=GetActorTransform();
+    Q93.Center=ControlledBall->GetActorLocation();
+    Q93.Radius=ControlledBall->GetBallRadiusCm();
+    Q93.Step=GetWorld()->GetDeltaSeconds();
+    Q93.Phase=Phase93;
+    Q93.Attempt=Attempt93;
+    Q93.Order=Order93;
+    Q93.Method=TEXT("NONE");
+    Q93.Estimate=S93.Feet;
+    const bool Left93=Clip93==RunningLeftLegPassMontage || Clip93==RunningLeftLegSidePassMontage ||
+        Clip93==StandLeftLegPassMontage || Clip93==StandLeftLegSidePassMontage || Clip93==StrikeLeftLegForwardJogMontage;
+    const bool Right93=Clip93==RunningRightLegPassMontage || Clip93==RunningRightLegSidePassMontage ||
+        Clip93==StandRightLegPassMontage || Clip93==StandRightLegSidePassMontage || Clip93==StrikeRightLegForwardJogMontage;
+    if (Left93!=Right93) Q93.Leg=Left93?0:1;
+    const bool Front93=Clip93==StandLeftLegPassMontage || Clip93==StandRightLegPassMontage;
+    const float Rate93=Inst93->GetPlayRate()*Clip93->RateScale;
+    const auto* Profile93=Front93?FrontProfileUC6877(Clip93,Inst93->GetBlendTime(),Rate93):
+        ProfileUC685(Clip93,Inst93->GetBlendTime(),Rate93);
+    const bool Prev93=Last93.Id==S93.Id && Last93.Frame+1==S93.Frame;
+    if (Prev93) Q93.Previous=Last93.Cursor;
+    const float Lead93=S93.Cursor-Q93.Previous;
+    const auto Reliable93=[Front93](const SoccerShotPoseUC685::FEstimate& P93)
+    {
+        return Front93?(P93.bValid && P93.Count>=6 && P93.Spread<=2.f):P93.IsHigh();
+    };
+    const auto Now93=SoccerShotPoseUC685::Predict(Profile93,S93.Cursor);
+    const auto Old93=SoccerShotPoseUC685::Predict(Profile93,Q93.Previous);
+    const float PriorStep93=Last93.Cursor-Older93.Cursor;
+    bool Stale93=Prev93;
+    for (int32 B93=0;B93<4 && Stale93;++B93)
+        Stale93=FVector::Dist(S93.Feet.P[B93],Last93.Feet.P[B93])<=.1f;
+    if (Prev93 && !Stale93) Q93.Method=TEXT("UPDATED");
+    if (Stale93 && Lead93>.0001f && Lead93<=.060f)
+    {
+        const bool Delta93=Reliable93(Now93) && Reliable93(Old93);
+        const bool Motion93=Older93.Id==S93.Id && Older93.Frame+1==Last93.Frame &&
+            PriorStep93>.001f && PriorStep93<=.060f && Lead93<=1.5f*PriorStep93;
+        if (Reliable93(Now93) || Motion93)
+        {
+            Q93.Method=Delta93?TEXT("DELTA"):Reliable93(Now93)?TEXT("PROFILE"):TEXT("VELOCITY");
+            for (int32 J93=0;J93<4;++J93)
+            {
+                const FVector& Raw93=S93.Feet.P[J93];
+                const FVector Shift93=Delta93?Now93.Feet[J93]-Old93.Feet[J93]:
+                    Reliable93(Now93)?Now93.Feet[J93]-Raw93:
+                    (Last93.Feet.P[J93]-Older93.Feet.P[J93])*(Lead93/PriorStep93);
+                Q93.Estimate.P[J93]=Raw93+Shift93.GetClampedToMaxSize(60.f);
+            }
+        }
+    }
+    Pending93.Add(Q93);
+}
+
+void AThirdPersonCppCharacter::ComparePose93()
+{
+    if (!CVarPoseClock93.GetValueOnGameThread() || !SoccerTraceBridge83::Active())
+    {
+        Pending93.Reset();
+        Last93=FPoseClock93();
+        Older93=FPoseClock93();
+        return;
+    }
+    if (!Pending93.Num() && Early91.Instance==INDEX_NONE && !WindowUC6872.Attempt) return;
+    FPoseClock93 Post93;
+    Post93.Frame=GFrameCounter;
+    auto* Anim93=GetMesh()?GetMesh()->GetAnimInstance():nullptr;
+    UAnimMontage* Active93=Anim93?Anim93->GetCurrentActiveMontage():nullptr;
+    auto* Inst93=Active93?Anim93->GetActiveInstanceForMontage(Active93):nullptr;
+    if (Inst93 && CaptureFeetUC684(Post93.Feet))
+    {
+        Post93.Id=Inst93->GetInstanceID();
+        Post93.Cursor=Anim93->Montage_GetPosition(Active93);
+    }
+    for (const FComparison93& Q93:Pending93)
+    {
+        const auto& S93=Q93.Before;
+        const bool Same93=S93.Frame==Post93.Frame && Post93.Id==S93.Id &&
+            Q93.Clip.IsValid() && Q93.Clip.Get()==Active93;
+        const bool Clock93=Same93 && FMath::Abs(Post93.Cursor-S93.Cursor)<=.001f;
+        const bool Pred93=Q93.Method!=TEXT("NONE") && Q93.Method!=TEXT("UPDATED");
+        const auto Gap93=[&](const FFeetUC684& Feet93,int32 J93)
+        {
+            return SoccerTurnPlanner3422::SegmentDistance(Q93.Center,
+                Q93.Body.TransformPosition(Feet93.P[J93]),Q93.Body.TransformPosition(Feet93.P[J93+1]))-Q93.Radius;
+        };
+        for (int32 L93=0;L93<2;++L93)
+        {
+            const int32 J93=2*L93;
+            const float Raw93=Gap93(S93.Feet,J93);
+            const float Est93=Pred93?Gap93(Q93.Estimate,J93):-999.f;
+            const float Ref93=Same93?Gap93(Post93.Feet,J93):-999.f;
+            const auto BoneErr93=[&](const FFeetUC684& X93)
+            {
+                return .5f*(FVector::Dist(X93.P[J93],Post93.Feet.P[J93])+
+                    FVector::Dist(X93.P[J93+1],Post93.Feet.P[J93+1]));
+            };
+            SOCCER_TRACE_EVENT83(this,0,S93.Id,TEXT("HUMAN_UC68793_COMPARE"),
+                FString::Printf(TEXT("attempt=%u order=%u phase=%s src=%llu clip=%s leg=%d chosen=%d method=%s dt=%.6f prevS=%.6f cursorS=%.6f postS=%.6f same=%d clockOK=%d raw=%.3f est=%.3f ref=%.3f rawErr=%.3f estErr=%.3f rawBone=%.3f estBone=%.3f"),
+                Q93.Attempt,Q93.Order,*Q93.Phase,static_cast<unsigned long long>(S93.Frame),
+                *GetNameSafe(Q93.Clip.Get()),L93,Q93.Leg,*Q93.Method,Q93.Step,Q93.Previous,S93.Cursor,
+                Post93.Cursor,int32(Same93),int32(Clock93),Raw93,Est93,Ref93,
+                Clock93?FMath::Abs(Raw93-Ref93):-1.f,Clock93 && Pred93?FMath::Abs(Est93-Ref93):-1.f,
+                Clock93?BoneErr93(S93.Feet):-1.f,Clock93 && Pred93?BoneErr93(Q93.Estimate):-1.f));
+        }
+    }
+    Pending93.Reset();
+    Older93=Last93;
+    Last93=Post93;
+}
+
 void AThirdPersonCppCharacter::PostShotUC684(UWorld* World684,ELevelTick,float)
 {
     if (!World684 || World684!=GetWorld()) return;
+    ComparePose93();
     TraceStrideClock92(true);
     if (WindowUC6872.Attempt)
     {
@@ -3989,6 +4119,8 @@ void AThirdPersonCppCharacter::MarkShotUC6872(const TCHAR* Phase72,const TCHAR* 
     const bool bGate74=FCString::Strcmp(Phase72,TEXT("GATE"))==0;
     const bool bLaunch74=FCString::Strcmp(Phase72,TEXT("PRE_LAUNCH"))==0;
     const bool bFinish74=FCString::Strcmp(Phase72,TEXT("FINISH"))==0;
+    if (!W72.Closed && (bGate74 || bPoll74 || bLaunch74 || bFinish74))
+        SamplePose93(Clip72,Phase72,W72.Attempt,Order72);
     if (!W72.Closed && CVarFootAuditUC6874.GetValueOnGameThread() &&
         (bGate74 || bPoll74 || bLaunch74 || bFinish74) && Clip72 && bFeet72)
     {
@@ -4956,6 +5088,7 @@ void AThirdPersonCppCharacter::TraceStrideClock92(bool Post92)
     FVector Mid92[2];
     if (!ReadShotGapUC682(GetMesh(),ControlledBall,Nearest92,Gap92,Mid92)) return;
     const float Age92=GetWorld()->GetTimeSeconds()-Early91.Time;
+    if (!Post92) SamplePose93(Clip92,TEXT("CHECK"),ShotAuditUC683.Attempt,0);
     const float Cursor92=Anim92->Montage_GetPosition(Clip92);
     const FVector Local92=GetActorTransform().InverseTransformPosition(Mid92[Early91.Leg]);
     const bool Prev92=PostInstance92==Early91.Instance && PostFrame92+1==GFrameCounter;

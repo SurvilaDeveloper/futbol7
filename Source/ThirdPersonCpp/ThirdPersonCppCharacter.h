@@ -1468,6 +1468,29 @@ private:
         FVector P[4]={FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector};
         float Time=-1.f;
     };
+    struct FPoseClock93
+    {
+        uint64 Frame=0;
+        int32 Id=INDEX_NONE;
+        float Cursor=-1.f;
+        FFeetUC684 Feet;
+    };
+    struct FComparison93
+    {
+        FPoseClock93 Before;
+        FFeetUC684 Estimate;
+        FTransform Body=FTransform::Identity;
+        FVector Center=FVector::ZeroVector;
+        TWeakObjectPtr<UAnimMontage> Clip;
+        FString Phase,Method;
+        uint32 Attempt=0,Order=0;
+        float Radius=0.f,Step=0.f,Previous=-1.f;
+        int32 Leg=INDEX_NONE;
+    };
+    FPoseClock93 Older93,Last93;
+    TArray<FComparison93> Pending93;
+    void SamplePose93(UAnimMontage* Clip93,const TCHAR* Phase93,uint32 Attempt93,uint32 Order93);
+    void ComparePose93();
     struct FApproachUC6879
     {
         FFeetUC684 Feet;
