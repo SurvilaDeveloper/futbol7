@@ -1539,6 +1539,28 @@ private:
     };
     FFeetUC684 PrevFeetUC684, LastFeetUC684, StartPoseUC684;
     FBlendUC684 BlendUC684;
+    // UC7 editor-only, passive measurements. No animation or movement inputs.
+    struct FStrideTraceUC7
+    {
+        float Next=-1.f, Last=-1.f, RigTime=-1.f;
+        bool RigOK=false;
+        FName Bones[9];
+        uint32 Sample=0;
+    };
+    FStrideTraceUC7 StrideTraceUC7;
+    struct FFlightProbeUC7
+    {
+        uint32 Attempt=0;
+        uint64 Frame=0;
+        int32 Instance=INDEX_NONE;
+        float Start=0.f, Radius=0.f;
+        FVector Center=FVector::ZeroVector, Velocity=FVector::ZeroVector;
+        FVector Aim=FVector::ZeroVector, Body=FVector::ZeroVector;
+        float Yaw=0.f;
+        TWeakObjectPtr<UAnimMontage> Clip;
+    };
+    FFlightProbeUC7 FlightProbeUC7;
+    void TracePostUC7();
     FDelegateHandle PostHandleUC684;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     void PostShotUC684(UWorld* World684,ELevelTick Tick684,float Dt684);

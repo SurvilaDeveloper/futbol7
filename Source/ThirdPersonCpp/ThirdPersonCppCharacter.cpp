@@ -3400,11 +3400,147 @@ void AThirdPersonCppCharacter::ComparePose93()
     Last93=Post93;
 }
 
+namespace
+{
+    TAutoConsoleVariable<int32> CVarStrideAuditUC7(TEXT("Soccer.UC7.Audit"),1,
+        TEXT("Observe the human rig, gait and immediate shots during active editor traces."));
+    TAutoConsoleVariable<float> CVarStrideHzUC7(TEXT("Soccer.UC7.Hz"),30.f,
+        TEXT("Target gait samples per game second (10-60). Shot probes run every frame."));
+}
+
+void AThirdPersonCppCharacter::TracePostUC7()
+{
+    auto& S7=StrideTraceUC7;
+    auto& Q7=FlightProbeUC7;
+    USkeletalMeshComponent* M7=GetMesh();
+    if (!CVarStrideAuditUC7.GetValueOnGameThread() || !SoccerTraceBridge83::Active() ||
+        !IsValid(M7) || !IsValid(GetCapsuleComponent()) || !IsValid(GetCharacterMovement()))
+    {
+        if (S7.Last>=0.f) S7=FStrideTraceUC7();
+        Q7.Attempt=0;
+        return;
+    }
+    const float Now7=GetWorld()->GetTimeSeconds();
+    const FVector Here7=GetActorLocation();
+    const float Yaw7=GetActorRotation().Yaw;
+    const float Floor7=Here7.Z-GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    UAnimInstance* Anim7=M7->GetAnimInstance();
+    UAnimMontage* Clip7=Anim7?Anim7->GetCurrentActiveMontage():nullptr;
+    const FTransform Body7=GetActorTransform();
+
+    // Independent of gait sampling. Keep pre-impulse ball velocity, observe the
+    // actual post-kick body. This is a geometric proxy, not a physics replay.
+    if (Q7.Attempt)
+    {
+        const uint64 N7=GFrameCounter-Q7.Frame;
+        const float Age7=Now7-Q7.Start;
+        if (N7<=2 && Age7>=0.f && Age7<=.25f)
+        {
+            const FVector Ball7=Q7.Center+Q7.Velocity*Age7;
+            const float Height7=Ball7.Z-Floor7;
+            const bool HighOK7=Height7>=HumanFootContactMinimumHeight && Height7<=HumanFootContactMaximumHeight;
+            const bool Plain7=IsChargedKickBallPositionAligned(Ball7,Q7.Aim);
+            const bool Safe7=IsChargedKickBallPositionAligned(Ball7,Q7.Aim,ChargedKickPredictionSafetyMargin);
+            auto* I7=Anim7 && Q7.Clip.IsValid()?Anim7->GetActiveInstanceForMontage(Q7.Clip.Get()):nullptr;
+            const bool Same7=I7 && I7->GetInstanceID()==Q7.Instance && Clip7==Q7.Clip.Get();
+            FFeetUC684 P7;
+            const bool Valid7=CaptureFeetUC684(P7);
+            float Gap7[2]={-999.f,-999.f};
+            if (Valid7)
+                for (int32 J7=0;J7<2;++J7)
+                    Gap7[J7]=SoccerTurnPlanner3422::SegmentDistance(Ball7,
+                        Body7.TransformPosition(P7.P[2*J7]),Body7.TransformPosition(P7.P[2*J7+1]))-Q7.Radius;
+            float Other7=-1.f;
+            for (TActorIterator<ACharacter> It7(GetWorld());It7;++It7)
+            {
+                if (*It7==this || !IsValid(*It7) || !It7->GetActorEnableCollision()) continue;
+                const float D7=FVector::Dist2D(It7->GetActorLocation(),Ball7);
+                if (Other7<0.f || D7<Other7) Other7=D7;
+            }
+            SOCCER_TRACE_EVENT83(this,0,Q7.Instance,TEXT("HUMAN_UC7_IMMEDIATE"),
+                FString::Printf(TEXT("attempt=%u n=%d ms=%.3f same=%d pose=%d left=%.2f right=%.2f height=%.2f heightOK=%d aligned=%d marginOK=%d otherXY=%.2f bodyXY=%.2f dyaw=%.2f projected=%s"),
+                Q7.Attempt,int32(N7),Age7*1000.f,int32(Same7),int32(Valid7),Gap7[0],Gap7[1],Height7,
+                int32(HighOK7),int32(Plain7),int32(Safe7),Other7,FVector::Dist2D(Here7,Q7.Body),
+                FMath::FindDeltaAngleDegrees(Q7.Yaw,Yaw7),*Ball7.ToString()));
+        }
+        if (N7>=2 || Age7<0.f || Age7>.25f) Q7.Attempt=0;
+    }
+
+    if (Now7==S7.Last) return;
+    const bool Rig7=S7.RigTime<0.f || Now7<S7.RigTime || Now7-S7.RigTime>=10.f;
+    if (Rig7)
+    {
+        S7.RigTime=Now7;
+        S7.Next=Now7;
+        static const FName Names7[9]={TEXT("Hips"),TEXT("LeftUpLeg"),TEXT("LeftLeg"),TEXT("LeftFoot"),TEXT("LeftToeBase"),
+            TEXT("RightUpLeg"),TEXT("RightLeg"),TEXT("RightFoot"),TEXT("RightToeBase")};
+        static const FName Alt7[9]={TEXT("pelvis"),TEXT("thigh_l"),TEXT("calf_l"),TEXT("foot_l"),TEXT("ball_l"),
+            TEXT("thigh_r"),TEXT("calf_r"),TEXT("foot_r"),TEXT("ball_r")};
+        int32 Missing7=0,Direct7=0;
+        FString Map7;
+        for (int32 B7=0;B7<9;++B7)
+        {
+            const FName Name7=M7->GetBoneIndex(Names7[B7])!=INDEX_NONE?Names7[B7]:Alt7[B7];
+            S7.Bones[B7]=Name7;
+            const bool Found7=M7->GetBoneIndex(Name7)!=INDEX_NONE;
+            if (!Found7) Missing7|=1<<B7;
+            const FName Parent7=Found7?M7->GetParentBone(Name7):NAME_None;
+            if (B7 && Found7 && Parent7==S7.Bones[B7==5?0:B7-1]) Direct7|=1<<B7;
+            Map7+=FString::Printf(TEXT(" b%d=%s/%s"),B7,Found7?*Name7.ToString():TEXT("MISSING"),*Parent7.ToString());
+        }
+        S7.RigOK=Missing7==0;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7_RIG"),
+            FString::Printf(TEXT("anim=%s missing=%d direct=%d scale=%s%s"),*GetNameSafe(Anim7),
+            Missing7,Direct7,*M7->GetComponentScale().ToString(),*Map7));
+    }
+    if (Now7<S7.Next) return;
+    const float Interval7=1.f/FMath::Clamp(CVarStrideHzUC7.GetValueOnGameThread(),10.f,60.f);
+    S7.Next=(S7.Next+Interval7>Now7?S7.Next:Now7)+Interval7;
+    const float Dt7=S7.Last>=0.f?Now7-S7.Last:0.f;
+    if (!S7.RigOK) { S7.Last=Now7; return; }
+    const FVector V7=GetVelocity();
+    if (!Rig7 && V7.Size2D()<1.f && !Clip7 && !bIsChargingKickRelease && !WindowUC6872.Attempt) return;
+    FVector Point7[9];
+    FString Pose7;
+    for (int32 B7=0;B7<9;++B7)
+    {
+        Point7[B7]=M7->GetBoneLocation(S7.Bones[B7]);
+        if (Point7[B7].ContainsNaN()) return;
+        const FVector Local7=Body7.InverseTransformPositionNoScale(Point7[B7]);
+        Pose7+=FString::Printf(TEXT(" p%d=%.2f/%.2f/%.2f"),B7,Local7.X,Local7.Y,Point7[B7].Z-Floor7);
+    }
+    if (Rig7)
+    {
+        for (int32 H7=1;H7<=5;H7+=4)
+        {
+            const float Upper7=FVector::Dist(Point7[H7],Point7[H7+1]);
+            const float Lower7=FVector::Dist(Point7[H7+1],Point7[H7+2]);
+            const float Shoe7=FVector::Dist(Point7[H7+2],Point7[H7+3]);
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7_LEG"),
+                FString::Printf(TEXT("leg=%d upper=%.2f lower=%.2f footToe=%.2f reach=%.2f"),
+                H7==1?0:1,Upper7,Lower7,Shoe7,Upper7+Lower7));
+        }
+    }
+    int32 L7=-1,R7=-1;
+    if (IsValid(LocomotionContact34223)) LocomotionContact34223->ReadWindowEvidence34223(L7,R7);
+    float Charge7=0.f;
+    const bool Charging7=GetKickChargePercent(Charge7);
+    const int32 Ground7=GetCharacterMovement()->IsMovingOnGround()?1:0;
+    const int32 Root7=IsPlayingRootMotion()?1:0;
+    S7.Last=Now7;
+    ++S7.Sample;
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7_GAIT"),
+        FString::Printf(TEXT("sample=%u dt=%.5f pos=%.2f/%.2f/%.2f yaw=%.2f v=%.2f/%.2f speed=%.2f max=%.2f ground=%d root=%d clip=%s ageL=%d ageR=%d charging=%d charge=%.3f attempt=%u%s"),
+        S7.Sample,Dt7,Here7.X,Here7.Y,Floor7,Yaw7,V7.X,V7.Y,V7.Size2D(),GetCharacterMovement()->MaxWalkSpeed,
+        Ground7,Root7,*GetNameSafe(Clip7),L7,R7,int32(Charging7),Charge7,WindowUC6872.Attempt,*Pose7));
+}
+
 void AThirdPersonCppCharacter::PostShotUC684(UWorld* World684,ELevelTick,float)
 {
     if (!World684 || World684!=GetWorld()) return;
     ComparePose93();
     TraceStrideClock92(true);
+    TracePostUC7();
     if (WindowUC6872.Attempt)
     {
         MarkShotUC6872(TEXT("POST"),WindowUC6872.Closed?TEXT("CLOSED"):TEXT("ACTIVE"));
@@ -4107,6 +4243,22 @@ void AThirdPersonCppCharacter::MarkShotUC6872(const TCHAR* Phase72,const TCHAR* 
     const bool bFeet72=CaptureFeetUC684(Feet72);
     const float Seen72=bFeet72?PoseGapUC687(Feet72.P,GetActorTransform(),At72,
         ControlledBall->GetBallRadiusCm()):-999.f;
+    if (CVarStrideAuditUC7.GetValueOnGameThread() && Inst72 && Cursor72>=0.f && Cursor72<=.0001f &&
+        FCString::Strcmp(Phase72,TEXT("PRE_LAUNCH"))==0)
+    {
+        auto& Probe7=FlightProbeUC7;
+        Probe7.Attempt=W72.Attempt;
+        Probe7.Frame=GFrameCounter;
+        Probe7.Start=GetWorld()->GetTimeSeconds();
+        Probe7.Clip=Clip72;
+        Probe7.Instance=Inst72->GetInstanceID();
+        Probe7.Radius=ControlledBall->GetBallRadiusCm();
+        Probe7.Center=At72;
+        Probe7.Velocity=V72;
+        Probe7.Aim=W72.Aim;
+        Probe7.Body=Body72;
+        Probe7.Yaw=GetActorRotation().Yaw;
+    }
     const uint32 Order72=++W72.Order;
     SOCCER_TRACE_EVENT83(this,0,Inst72?Inst72->GetInstanceID():INDEX_NONE,TEXT("HUMAN_UC6872_STEP"),
         FString::Printf(TEXT("attempt=%u order=%u phase=%s reason=%s ageS=%.6f cursorS=%.6f offsetMs=%.3f weight=%.4f gateGap=%.3f seenGap=%.3f player=%s yaw=%.2f ball=%s ballV=%s relXY=%.2f closing=%.2f launches=%u"),
