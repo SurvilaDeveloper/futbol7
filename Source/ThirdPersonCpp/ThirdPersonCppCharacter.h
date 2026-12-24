@@ -9,6 +9,7 @@
 #include "SoccerAutoPassDestination34310535.h"
 #include "SoccerTurnFramePredictionUC55.h"
 #include "SoccerHumanCollisionAuditUC63.h"
+#include "SoccerStrideAuditUC71.h"
 #include "ThirdPersonCppCharacter.generated.h"
 
 class ASoccerBall;
@@ -1560,6 +1561,9 @@ private:
         TWeakObjectPtr<UAnimMontage> Clip;
     };
     FFlightProbeUC7 FlightProbeUC7;
+    SoccerStrideAuditUC71::FTracker TrackerUC71;
+    float BlockedUntilUC71=-1.f;
+    void TraceStrideUC71(const FVector* Bones71,float GroundZ71,int32 Left71,int32 Right71,bool bAction71);
     void TracePostUC7();
     FDelegateHandle PostHandleUC684;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

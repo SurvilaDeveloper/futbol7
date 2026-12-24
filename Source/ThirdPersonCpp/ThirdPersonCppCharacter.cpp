@@ -3408,6 +3408,130 @@ namespace
         TEXT("Target gait samples per game second (10-60). Shot probes run every frame."));
 }
 
+namespace
+{
+    TAutoConsoleVariable<int32> CVarStrideAuditUC71(TEXT("Soccer.UC71.Audit"),1,
+        TEXT("UC7.1 editor diagnostics only. Requires UC7.Audit and an active trace."));
+
+    // Read reflected properties only. Blueprint recompile may replace the class.
+    float ReadFloatUC71(const UStruct* Type71,const void* Data71,FName Key71)
+    {
+        if (!Type71 || !Data71) return -1.f;
+        const FFloatProperty* Float71=FindFProperty<FFloatProperty>(Type71,Key71);
+        if (!Float71) return -1.f;
+        const float Value71=Float71->GetPropertyValue_InContainer(Data71);
+        return FMath::IsFinite(Value71)?Value71:-1.f;
+    }
+
+    FString ReadBlendUC71(UAnimInstance* Anim71,float& OutBlend71)
+    {
+        OutBlend71=-1.f;
+        if (!IsValid(Anim71)) return TEXT("bp=-1 blend=-1 nodes=0");
+        UClass* Type71=Anim71->GetClass();
+        const float BP71=ReadFloatUC71(Type71,Anim71,TEXT("Speed"));
+        OutBlend71=ReadFloatUC71(Type71,Anim71,TEXT("LocomotionBlendSpeed"));
+        FString Detail71;
+        int32 Count71=0;
+        static const FName Player71(TEXT("AnimNode_BlendSpacePlayer"));
+        for (TFieldIterator<FStructProperty> It71(Type71);It71;++It71)
+        {
+            FStructProperty* Field71=*It71;
+            if (!Field71->Struct || Field71->Struct->GetFName()!=Player71) continue;
+            const void* Address71=Field71->ContainerPtrToValuePtr<void>(Anim71);
+            const float X71=ReadFloatUC71(Field71->Struct,Address71,TEXT("X"));
+            const float Rate71=ReadFloatUC71(Field71->Struct,Address71,TEXT("PlayRate"));
+            const float Clock71=ReadFloatUC71(Field71->Struct,Address71,TEXT("InternalTimeAccumulator"));
+            const float Weight71=ReadFloatUC71(Field71->Struct,Address71,TEXT("BlendWeight"));
+            Detail71+=FString::Printf(TEXT(" node%d=%.2f/%.3f/%.5f/%.4f"),Count71,X71,Rate71,Clock71,Weight71);
+            ++Count71;
+        }
+        // Nominal weights from the verified UC7 Speed grid, NOT live sequence weights.
+        // Values at each grid point in Idle/Walk/Jog/Run/Fast sample-index space.
+        if (OutBlend71>=0.f)
+        {
+            static const float Grid71[11]={0.f,100.f/180.f,1.f+20.f/170.f,1.f+120.f/170.f,
+                2.2f,2.6f,3.f,3.f+100.f/150.f,4.f,4.f,4.f};
+            const float Cell71=FMath::Clamp(OutBlend71*.01f,0.f,10.f);
+            const int32 K71=FMath::Min(9,FMath::FloorToInt(Cell71));
+            const float Fraction71=Cell71-float(K71);
+            float Weights71[5]={};
+            for (int32 U71=0;U71<2;++U71)
+            {
+                const float Sample71=Grid71[K71+U71];
+                const int32 Index71=FMath::Min(3,FMath::FloorToInt(Sample71));
+                const float Alpha71=Sample71-float(Index71);
+                const float W71=U71?Fraction71:1.f-Fraction71;
+                Weights71[Index71]+=W71*(1.f-Alpha71);
+                Weights71[Index71+1]+=W71*Alpha71;
+            }
+            Detail71+=FString::Printf(TEXT(" gridEst=%.3f/%.3f/%.3f/%.3f/%.3f"),
+                Weights71[0],Weights71[1],Weights71[2],Weights71[3],Weights71[4]);
+        }
+        return FString::Printf(TEXT("bp=%.2f blend=%.2f nodes=%d%s"),BP71,OutBlend71,Count71,*Detail71);
+    }
+}
+
+void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float GroundZ71,
+    int32 Left71,int32 Right71,bool bAction71)
+{
+    if (!CVarStrideAuditUC71.GetValueOnGameThread())
+    {
+        if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();
+        return;
+    }
+    const auto Point71=[](const FVector& V71)
+    {
+        return SoccerStrideAuditUC71::FPoint{V71.X,V71.Y,V71.Z};
+    };
+    SoccerStrideAuditUC71::FSample S71;
+    S71.Time=GetWorld()->GetTimeSeconds();
+    S71.Speed=GetVelocity().Size2D();
+    S71.Yaw=GetActorRotation().Yaw;
+    S71.Floor=GroundZ71;
+    S71.Body=Point71(GetActorLocation());
+    S71.Pelvis=Point71(Bones71[0]);
+    S71.Notify=(Left71==0?1u:0u)|(Right71==0?2u:0u);
+    for (int32 J71=0;J71<4;++J71) S71.Bones[J71]=Point71(Bones71[J71<2?J71+3:J71+5]);
+    const bool Forced71=ShouldForceDribbleTurnLocomotion() || GetSoccerShouldForceDribbleTurnLocomotion();
+    float Blend71=-1.f;
+    const FString BP71=ReadBlendUC71(GetMesh()->GetAnimInstance(),Blend71);
+    if (S71.Speed<100.f) S71.Mask|=2u;
+    if (!GetCharacterMovement()->IsMovingOnGround() || IsPlayingRootMotion()) S71.Mask|=4u;
+    if (bAction71 || IsKicking() || bHumanTurnPhysicsActive341 || IsTackleFallReactionActive()) S71.Mask|=8u;
+    if (Forced71) S71.Mask|=16u;
+    if (S71.Time<=BlockedUntilUC71) S71.Mask|=32u;
+    if (Blend71>=0.f && FMath::Abs(Blend71-S71.Speed)>25.f) S71.Mask|=2048u;
+    const uint32 Id71=StrideTraceUC7.Sample;
+    const auto R71=TrackerUC71.Push(S71,Id71);
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC71_SAMPLE"),
+        FString::Printf(TEXT("sample=%u mask=%u dt=%.5f dx=%.2f dy=%.2f yawD=%.2f forced=%d nt=%u low=%u flat=%u %s aL=%.1f/%.1f/%.1f/%.1f tL=%.1f/%.1f/%.1f/%.1f aR=%.1f/%.1f/%.1f/%.1f tR=%.1f/%.1f/%.1f/%.1f"),
+        Id71,R71.Mask,R71.Dt,R71.Forward,R71.Lateral,R71.Turn,int32(Forced71),S71.Notify,R71.Low,R71.Flat,*BP71,
+        R71.X[0],R71.Y[0],R71.Z[0],R71.Rel[0],R71.X[1],R71.Y[1],R71.Z[1],R71.Rel[1],
+        R71.X[2],R71.Y[2],R71.Z[2],R71.Rel[2],R71.X[3],R71.Y[3],R71.Z[3],R71.Rel[3]));
+    if (R71.Land>=0)
+    {
+        const bool Regular71=R71.Step>=.14f && R71.Step<=.85f && R71.Cycle>0.f &&
+            FMath::Abs(R71.Cycle-2.f*R71.Step)<.25f*R71.Cycle;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC71_STEP"),
+            FString::Printf(TEXT("sample=%u leg=%d speed=%.2f step=%.5f cm=%.2f hz=%.3f cycle=%.5f swing=%.5f regular=%d"),
+            Id71,R71.Land,S71.Speed,R71.Step,R71.Length,R71.Step>0.f?1.f/R71.Step:-1.f,
+            R71.Cycle,R71.Swing,int32(Regular71)));
+    }
+    for (int32 Leg71=0;Leg71<2;++Leg71)
+    {
+        const auto& W71=R71.Closed[Leg71];
+        if (!W71.Active) continue;
+        const float Ratio71=W71.Factor();
+        const bool Candidate71=Ratio71>0.f && W71.Dual==0 && W71.Count>=3 &&
+            FMath::Abs(W71.Side)<.2f*W71.Travel+1.f && W71.End-W71.Start<.8f;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC71_SUPPORT"),
+            FString::Printf(TEXT("first=%u last=%u leg=%d speed=%.2f sec=%.5f count=%d seen=%d dual=%d travel=%.2f ankle=%.2f toe=%.2f lateral=%.2f path=%.2f flatN=%d flatSec=%.5f flatTravel=%.2f flatSlip=%.2f factorEst=%.4f candidate=%d"),
+            W71.First,Id71-1,Leg71,S71.Speed,W71.End-W71.Start,W71.Count,W71.Seen,W71.Dual,
+            W71.Travel,W71.Ankle,W71.Toe,W71.Side,W71.Path,W71.Flat,W71.FlatTime,W71.FlatTravel,
+            W71.FlatToe,Ratio71,int32(Candidate71)));
+    }
+}
+
 void AThirdPersonCppCharacter::TracePostUC7()
 {
     auto& S7=StrideTraceUC7;
@@ -3416,6 +3540,8 @@ void AThirdPersonCppCharacter::TracePostUC7()
     if (!CVarStrideAuditUC7.GetValueOnGameThread() || !SoccerTraceBridge83::Active() ||
         !IsValid(M7) || !IsValid(GetCapsuleComponent()) || !IsValid(GetCharacterMovement()))
     {
+        if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();
+        BlockedUntilUC71=-1.f;
         if (S7.Last>=0.f) S7=FStrideTraceUC7();
         Q7.Attempt=0;
         return;
@@ -3529,6 +3655,7 @@ void AThirdPersonCppCharacter::TracePostUC7()
     const int32 Root7=IsPlayingRootMotion()?1:0;
     S7.Last=Now7;
     ++S7.Sample;
+    TraceStrideUC71(Point7,Floor7,L7,R7,Clip7!=nullptr || Charging7 || WindowUC6872.Attempt!=0);
     SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7_GAIT"),
         FString::Printf(TEXT("sample=%u dt=%.5f pos=%.2f/%.2f/%.2f yaw=%.2f v=%.2f/%.2f speed=%.2f max=%.2f ground=%d root=%d clip=%s ageL=%d ageR=%d charging=%d charge=%.3f attempt=%u%s"),
         S7.Sample,Dt7,Here7.X,Here7.Y,Floor7,Yaw7,V7.X,V7.Y,V7.Size2D(),GetCharacterMovement()->MaxWalkSpeed,
@@ -11197,6 +11324,8 @@ void AThirdPersonCppCharacter::RecordHumanCollisionUC63(bool bMoveBlocked,UPrimi
     AActor* OtherActorUC63,UPrimitiveComponent* OtherCompUC63,bool bSelfMovedUC63,
     const FVector& HitLocationUC63,const FVector& HitNormalUC63,const FVector& ImpulseUC63,const FHitResult& HitUC63)
 {
+    if ((bMoveBlocked || FMath::Abs(HitNormalUC63.Z)<.75f) && GetWorld() && TrackerUC71.Ready)
+        BlockedUntilUC71=GetWorld()->GetTimeSeconds()+.12f;
     // Link by source frame/time even when no turn is active. Callbacks may overlap.
     if (CVarApproachUC6879.GetValueOnGameThread() && LiveAuditUC684() && IsLocallyControlled() &&
         (bMoveBlocked || FMath::Abs(HitNormalUC63.Z)<.75f))
@@ -11277,6 +11406,8 @@ void AThirdPersonCppCharacter::TraceHumanBodyContestUC63(const ASoccerCharacterB
     float OwnDrive,float OtherDrive,float NetTowardOther,bool bRearPressure,bool bRearSurprise,
     const FVector& PushDirection,float RequestedSpeedChange,float RequestedPersistence,float PushAlpha)
 {
+    if (IsValid(OtherPlayer) && GetWorld() && TrackerUC71.Ready)
+        BlockedUntilUC71=GetWorld()->GetTimeSeconds()+.12f;
     if (!CanAuditHumanCollisionUC63() || !IsValid(OtherPlayer)) return;
     auto& H=HumanPositionUC6;
     const bool bTurn=bHumanTurnPhysicsActive341 && HumanTurnId34!=0;
