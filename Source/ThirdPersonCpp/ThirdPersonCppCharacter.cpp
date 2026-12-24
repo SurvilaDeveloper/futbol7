@@ -3487,9 +3487,10 @@ namespace
         return FMath::IsFinite(Value71)?Value71:-1.f;
     }
 
-    FString ReadBlendUC71(UAnimInstance* Anim71,float& OutBlend71,float& OutRate72)
+    FString ReadBlendUC71(UAnimInstance* Anim71,float& OutBlend71,float& OutRate72,float& OutClock73)
     {
         OutRate72=-1.f;
+        OutClock73=-1.f;
         float Best72=0.f;
         OutBlend71=-1.f;
         if (!IsValid(Anim71)) return TEXT("bp=-1 blend=-1 nodes=0");
@@ -3512,6 +3513,7 @@ namespace
             {
                 Best72=Weight71;
                 OutRate72=Rate71;
+                OutClock73=Clock71;
             }
             Detail71+=FString::Printf(TEXT(" node%d=%.2f/%.3f/%.5f/%.4f"),Count71,X71,Rate71,Clock71,Weight71);
             ++Count71;
@@ -3542,6 +3544,74 @@ namespace
     }
 }
 
+namespace
+{
+    TAutoConsoleVariable<int32> CVarStepAuditUC73(TEXT("Soccer.UC73.Audit"),1,
+        TEXT("Passive next two footfalls. Requires UC7, UC71 and active trace."));
+}
+
+void AThirdPersonCppCharacter::TraceStepUC73(const SoccerStrideAuditUC71::FSample& In73,
+    const SoccerStrideAuditUC71::FResult& Step73,float Clock73,float Rate73,int32 Match73)
+{
+    if (!CVarStepAuditUC73.GetValueOnGameThread())
+    {
+        if (StepTrackerUC73.Prev.Id) StepTrackerUC73=SoccerStepPredictionUC73::FTracker();
+        return;
+    }
+    SoccerStepPredictionUC73::FInput I73;
+    I73.Id=StrideTraceUC7.Sample;
+    I73.Pose=In73;
+    I73.Land=Step73.Land;
+    I73.Phase=Clock73;
+    I73.Rate=Rate73;
+    I73.Mask=Step73.Mask|(Match73==1?0u:32768u);
+    const FVector Move73=GetVelocity();
+    I73.Velocity={Move73.X,Move73.Y,0.f};
+    ASoccerBall* Ball73=IsValid(ControlledBall)?ControlledBall:nullptr;
+    if (!Ball73 && IsValid(MatchManager)) Ball73=MatchManager->GetSoccerBall();
+    if (IsValid(Ball73))
+    {
+        const FVector Pos73=Ball73->GetActorLocation();
+        const FVector Vel73=Ball73->GetBallPhysicsVelocity();
+        if (!Pos73.ContainsNaN() && !Vel73.ContainsNaN())
+        {
+            I73.BallId=Ball73->GetUniqueID();
+            I73.Revision=Ball73->GetTrajectoryRevision();
+            I73.Ball={Pos73.X,Pos73.Y,Pos73.Z};
+            I73.BallVelocity={Vel73.X,Vel73.Y,Vel73.Z};
+        }
+    }
+    const auto Batch73=StepTrackerUC73.Push(I73);
+    for (int32 N73=0;N73<Batch73.Count;++N73)
+    {
+        const auto& E73=Batch73.Scores[N73];
+        const auto& Plan73=E73.Plan;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC73_RESULT"),
+            FString::Printf(TEXT("src=%u h=%d sample=%u status=%d mask=%u expected=%d observed=%d speed=%.2f etaMs=%.2f errMs=%.3f interp=%.4f rootXY=%.3f pelvisXY=%.3f ankleXY=%.3f toeXY=%.3f along=%.3f across=%.3f ballXY=%.2f actualGapXY=%.2f gapZ=%.2f"),
+            Plan73.Source,Plan73.Horizon,I73.Id,E73.Status,Batch73.Mask,Plan73.Leg,I73.Land,
+            Plan73.Speed,Plan73.Eta*1000.f,E73.ErrorMs,E73.Fraction,E73.Root,E73.Hip,E73.Ankle,
+            E73.Toe,E73.Along,E73.Across,E73.Ball,E73.Gap,E73.GapZ));
+    }
+    for (int32 N73=0;N73<Batch73.NewCount;++N73)
+    {
+        const auto& Plan73=Batch73.Issued[N73];
+        const float Gap73=Plan73.BallId?SoccerStepPredictionUC73::XY(Plan73.Toe,Plan73.Ball):-1.f;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC73_PLAN"),
+            FString::Printf(TEXT("src=%u h=%d landed=%d expect=%d freeLeg=%d low=%u speed=%.2f yaw=%.2f phase=%.6f rate=%.4f cycle=%.6f etaMs=%.2f root=%.2f/%.2f pelvis=%.2f/%.2f/%.2f ankle=%.2f/%.2f/%.2f toe=%.2f/%.2f/%.2f ballId=%u rev=%d ball=%.2f/%.2f/%.2f gapXY=%.2f"),
+            Plan73.Source,Plan73.Horizon,I73.Land,Plan73.Leg,1-Plan73.Leg,Step73.Low,Plan73.Speed,
+            Plan73.Yaw,Plan73.Phase,Rate73,Plan73.Period,Plan73.Eta*1000.f,Plan73.Root.X,Plan73.Root.Y,
+            Plan73.Hip.X,Plan73.Hip.Y,Plan73.Hip.Z,Plan73.Ankle.X,Plan73.Ankle.Y,Plan73.Ankle.Z,
+            Plan73.Toe.X,Plan73.Toe.Y,Plan73.Toe.Z,Plan73.BallId,Plan73.Revision,Plan73.Ball.X,
+            Plan73.Ball.Y,Plan73.Ball.Z,Gap73));
+    }
+    if (I73.Land>=0 && !Batch73.NewCount)
+    {
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC73_SKIP"),
+            FString::Printf(TEXT("sample=%u landed=%d mask=%u phase=%.6f rate=%.4f"),
+                I73.Id,I73.Land,Batch73.Mask,I73.Phase,I73.Rate));
+    }
+}
+
 void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float GroundZ71,
     int32 Left71,int32 Right71,bool bAction71)
 {
@@ -3549,6 +3619,7 @@ void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float Grou
     {
         CadenceReportedUC72=-1;
         CadenceCheckStartUC72=-1.f;
+        if (StepTrackerUC73.Prev.Id) StepTrackerUC73=SoccerStepPredictionUC73::FTracker();
         if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();
         return;
     }
@@ -3569,7 +3640,8 @@ void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float Grou
     float Blend71=-1.f;
     UAnimInstance* Anim72=GetMesh()->GetAnimInstance();
     float Actual72=-1.f;
-    FString BP71=ReadBlendUC71(Anim72,Blend71,Actual72);
+    float Clock73=-1.f;
+    FString BP71=ReadBlendUC71(Anim72,Blend71,Actual72,Clock73);
     if (S71.Speed<100.f) S71.Mask|=2u;
     if (!GetCharacterMovement()->IsMovingOnGround() || IsPlayingRootMotion()) S71.Mask|=4u;
     if (bAction71 || IsKicking() || bHumanTurnPhysicsActive341 || IsTackleFallReactionActive()) S71.Mask|=8u;
@@ -3605,6 +3677,7 @@ void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float Grou
     }
     const uint32 Id71=StrideTraceUC7.Sample;
     const auto R71=TrackerUC71.Push(S71,Id71);
+    TraceStepUC73(S71,R71,Clock73,Actual72,Match72);
     SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC71_SAMPLE"),
         FString::Printf(TEXT("sample=%u mask=%u dt=%.5f dx=%.2f dy=%.2f yawD=%.2f forced=%d nt=%u low=%u flat=%u %s aL=%.1f/%.1f/%.1f/%.1f tL=%.1f/%.1f/%.1f/%.1f aR=%.1f/%.1f/%.1f/%.1f tR=%.1f/%.1f/%.1f/%.1f"),
         Id71,R71.Mask,R71.Dt,R71.Forward,R71.Lateral,R71.Turn,int32(Forced71),S71.Notify,R71.Low,R71.Flat,*BP71,
@@ -3644,6 +3717,7 @@ void AThirdPersonCppCharacter::TracePostUC7()
     {
         CadenceReportedUC72=-1;
         CadenceCheckStartUC72=-1.f;
+        if (StepTrackerUC73.Prev.Id) StepTrackerUC73=SoccerStepPredictionUC73::FTracker();
         if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();
         BlockedUntilUC71=-1.f;
         if (S7.Last>=0.f) S7=FStrideTraceUC7();

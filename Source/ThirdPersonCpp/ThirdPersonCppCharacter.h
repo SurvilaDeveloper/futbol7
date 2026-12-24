@@ -10,6 +10,7 @@
 #include "SoccerTurnFramePredictionUC55.h"
 #include "SoccerHumanCollisionAuditUC63.h"
 #include "SoccerStrideAuditUC71.h"
+#include "SoccerStepPredictionUC73.h"
 #include "ThirdPersonCppCharacter.generated.h"
 
 class ASoccerBall;
@@ -1563,6 +1564,9 @@ private:
     };
     FFlightProbeUC7 FlightProbeUC7;
     SoccerStrideAuditUC71::FTracker TrackerUC71;
+    SoccerStepPredictionUC73::FTracker StepTrackerUC73;
+    void TraceStepUC73(const SoccerStrideAuditUC71::FSample& In73,
+        const SoccerStrideAuditUC71::FResult& Step73,float Clock73,float Rate73,int32 Match73);
     float BlockedUntilUC71=-1.f;
     float CadenceTargetUC72=1.f, CadenceCheckStartUC72=-1.f, CadenceSampleTimeUC72=-1.f;
     int32 CadenceReasonUC72=7, CadenceCheckLastUC72=-1, CadenceReportedUC72=-1;
