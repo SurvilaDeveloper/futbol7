@@ -55,7 +55,7 @@ class THIRDPERSONCPP_API AThirdPersonCppCharacter : public ASoccerCharacterBase
 public:
 	AThirdPersonCppCharacter();
     // Called only from the AnimInstance game-thread pre-update.
-    float ReadStrideNodeUC75() { Stride75.Seen=true; return Stride75.Amount; }
+    float ReadStrideNodeUC75(bool& bBody752) { bBody752=Stride75.Mode==1; Stride75.Seen=true; return Stride75.Amount; }
 	void BindRondoBall(ASoccerBall* NewBall);
 
 	virtual void Tick(float DeltaTime) override;

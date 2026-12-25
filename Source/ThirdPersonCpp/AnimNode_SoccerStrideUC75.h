@@ -20,8 +20,13 @@ struct THIRDPERSONCPP_API FAnimNode_SoccerStrideUC75 : public FAnimNode_Base
     virtual bool HasPreUpdate() const override { return true; }
     virtual void PreUpdate(const UAnimInstance* InAnimInstance) override;
 private:
-    FBoneReference Bones75[6];
+    // Legs, arms, toe bases. All component data is captured on the game thread.
+    FBoneReference Bones75[14];
+    FVector Up752=FVector::UpVector;
+    FVector Floor752=FVector::ZeroVector;
+    bool bBody752=false;
     FVector Forward75=FVector::ForwardVector;
     FVector Center75=FVector::ZeroVector;
+    float Speed7521=0.f;
     float Cut75=0.f;
 };

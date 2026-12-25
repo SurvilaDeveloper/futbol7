@@ -1025,7 +1025,7 @@ namespace SoccerDriveConfig75
     TAutoConsoleVariable<int32> Mode(TEXT("Soccer.UC75.Mode"),0,
         TEXT("0 natural, 1 fixed test, 2 editor automatic running shots."));
     TAutoConsoleVariable<float> Percent(TEXT("Soccer.UC75.Percent"),5.f,
-        TEXT("Fixed shortening percent, clamped to 0..10."));
+        TEXT("Fixed shortening percent, clamped to 0..50 in mode 1 only."));
     TAutoConsoleVariable<int32> Sync(TEXT("Soccer.UC75.Sync"),1,
         TEXT("1 match cadence to stride, 0 spatial test only."));
 }
@@ -4235,6 +4235,26 @@ void AThirdPersonCppCharacter::TracePostUC7()
             FString::Printf(TEXT("sample=%u mode=%d node=%d why=%d speed=%.2f goal=%.4f cut=%.4f base=%.5f extra=%.5f rate=%.5f order=%u active=%d"),
             S7.Sample,Stride75.Mode,int(Stride75.Connected),CadenceReasonUC72,V7.Size2D(),Stride75.Goal,
             Stride75.Amount,Stride75.Base,Stride75.Extra,HumanCadenceUC72,OrderUC741,int(Stride75.Until>=0.f)));
+    }
+    if (Stride75.Mode==1 && SoccerTraceBridge83::Active())
+    {
+        static const FName UpperNames752[6]={TEXT("LeftArm"),TEXT("LeftForeArm"),TEXT("LeftHand"),
+            TEXT("RightArm"),TEXT("RightForeArm"),TEXT("RightHand")};
+        FString Arms752;
+        int32 Valid752=0;
+        for (int32 J752=0;J752<6;++J752)
+        {
+            const FName Bone752=UpperNames752[J752];
+            if (M7->GetBoneIndex(Bone752)==INDEX_NONE) continue;
+            const FVector W752=M7->GetBoneLocation(Bone752);
+            if (W752.ContainsNaN()) continue;
+            const FVector P752=Body7.InverseTransformPositionNoScale(W752);
+            Valid752|=1<<J752;
+            Arms752+=FString::Printf(TEXT(" a%d=%.2f/%.2f/%.2f"),J752,P752.X,P752.Y,W752.Z-Floor7);
+        }
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC752_BODY"),
+            FString::Printf(TEXT("sample=%u valid=%d cut=%.5f goal=%.5f%s"),
+                S7.Sample,Valid752,Stride75.Amount,Stride75.Goal,*Arms752));
     }
     TraceStrideUC71(Point7,Floor7,L7,R7,Clip7!=nullptr || Charging7 || WindowUC6872.Attempt!=0);
     SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7_GAIT"),
