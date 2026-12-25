@@ -3551,6 +3551,7 @@ namespace
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarChoiceUC743(TEXT("Soccer.UC743.Audit"),1,TEXT("Passive protected stride choice. Requires UC742."));
     TAutoConsoleVariable<int32> CVarPhaseUC742(TEXT("Soccer.UC742.Audit"),1,TEXT("Passive stride phase alternatives. Requires UC741."));
     TAutoConsoleVariable<int32> CVarPreKickUC741(TEXT("Soccer.UC741.Audit"),1,TEXT("Pre-kick observations, requires active human trace."));
     TAutoConsoleVariable<int32> CVarLastStepUC74(TEXT("Soccer.UC74.Audit"),1,TEXT("Passive human step planning. Requires UC731."));
@@ -3564,6 +3565,7 @@ void AThirdPersonCppCharacter::TraceStepUC73(const SoccerStrideAuditUC71::FSampl
 {
     if (!CVarStepAuditUC73.GetValueOnGameThread())
     {
+        ChoiceUC743=SoccerStrideChoiceUC743::FTracker();
         if (StepAuditUC731.Prev.Id) StepAuditUC731=SoccerStepAuditUC731::FTracker();
         if (StepTrackerUC73.Prev.Id) StepTrackerUC73=SoccerStepPredictionUC73::FTracker();
         return;
@@ -3751,6 +3753,18 @@ void AThirdPersonCppCharacter::TraceBoundaryUC741(int32 Stage741,UAnimMontage* C
             ControlledBall->GetTrajectoryRevision(),Clock742,X742,Rate742));
     }
     const auto& P741=Feet741.P;
+    if (CVarChoiceUC743.GetValueOnGameThread())
+    {
+        const float Radius743=ControlledBall->GetBallRadiusCm();
+        const float L743=Valid741?SoccerTurnPlanner3422::SegmentDistance(Local741,P741[0],P741[1])-Radius743:999.f;
+        const float R743=Valid741?SoccerTurnPlanner3422::SegmentDistance(Local741,P741[2],P741[3])-Radius743:999.f;
+        const int32 Near743=Valid741?SoccerStrideChoiceUC743::Nearest(L743,R743,3.f,15.f):-1;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC743_FOOT"),
+            FString::Printf(TEXT("order=%u sample=%u stage=%d rev=%d valid=%d nearLeg=%d gapL=%.2f gapR=%.2f"),
+            Stage741==4?ActiveOrderUC741:OrderUC741,StrideTraceUC7.Sample,Stage741,
+            ControlledBall->GetTrajectoryRevision(),int(Valid741),Near743,L743,R743));
+        ChoiceUC743=SoccerStrideChoiceUC743::FTracker();
+    }
     SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC741_BOUNDARY"),
         FString::Printf(TEXT("order=%u sample=%u stage=%d ballId=%u rev=%d clip=%s kick=%d delayMs=%.2f valid=%d aim=%.2f/%.2f body=%.2f/%.2f/%.2f yaw=%.3f ball=%.2f/%.2f/%.2f local=%.2f/%.2f/%.2f ankleL=%.2f/%.2f/%.2f toeL=%.2f/%.2f/%.2f ankleR=%.2f/%.2f/%.2f toeR=%.2f/%.2f/%.2f"),
         Stage741==4?ActiveOrderUC741:OrderUC741,StrideTraceUC7.Sample,Stage741,ControlledBall->GetUniqueID(),ControlledBall->GetTrajectoryRevision(),
@@ -3851,6 +3865,50 @@ void AThirdPersonCppCharacter::PlanUC741(const SoccerStepPredictionUC73::FInput&
                 Local742,Radius741,I741.Mask,F741.Ground);
             const int32 Pick742=Kick741>=0 && !Set742.Flags && Set742.Gain[Kick741]>=3.f?
                 Set742.Best[Kick741]:0;
+            if (CVarChoiceUC743.GetValueOnGameThread())
+            {
+                // The optional UC6 lead remains a separate scenario. Project
+                // the body AND ball again at the ordinary start when needed.
+                const float Normal743=FMath::Max(0.f,T741-Delay741);
+                const auto At743=Early741>0.f?Pre741::Audit::Forecast(I741,A741,P741,Normal743,
+                    0,0,Damping741,Stop741).Dynamic:At742;
+                const auto Delta743=Pre741::Last::Diff(At743.Ball,At743.Root);
+                const float Rad743=At743.Yaw*.01745329252f;
+                const float C743=std::cos(Rad743),S743=std::sin(Rad743);
+                const Pre741::Point Local743={Pre741::Last::Forward(Delta743,C743,S743),
+                    Pre741::Last::Right(Delta743,C743,S743),At743.Ball.Z-I741.Pose.Floor};
+                const auto Set743=Early741>0.f?SoccerPhaseUC742::Compare(I741.Phase,P741,At743.Speed,Normal743,
+                    Local743,Radius741,I741.Mask,F741.Ground):Set742;
+                const auto& Base743=Set743.Options[0];
+                const bool Direct743=!Shot741 && !Clip741;
+                const int32 Guess743=Direct743?SoccerStrideChoiceUC743::Nearest(
+                    Base743.GapCm[0],Base743.GapCm[1],8.f,45.f):-1;
+                const int32 Leg743=Direct743?Guess743:Kick741;
+                auto D743=SoccerStrideChoiceUC743::Evaluate(Set743,Leg743);
+                const auto Alt743=SoccerStrideChoiceUC743::Evaluate(Set742,Leg743);
+                const float Side743=Aim741.Y*C743-Aim741.X*S743;
+                const float Ahead743=Aim741.X*C743+Aim741.Y*S743;
+                if (Direct743 && (Ahead743<0.f || (std::fabs(Side743)>Ahead743 &&
+                    Leg743==(Side743<0.f?0:1)))) D743.Flags|=512u;
+                SoccerStrideChoiceUC743::FKey K743;
+                K743.Order=OrderUC741; K743.Sample=I741.Id; K743.Ball=I741.BallId;
+                K743.Rev=I741.Revision; K743.Intent=Shot741?1:2;
+                K743.X=PendingKickTarget.X; K743.Y=PendingKickTarget.Y;
+                K743.Time=I741.Pose.Time; K743.Start=K743.Time+Normal743;
+                const int32 Stable743=ChoiceUC743.Push(K743,D743);
+                // Primary reason for retaining natural cadence; flags and bitsets
+                // retain simultaneous exclusions. No effect on the selector.
+                const int32 Reason743=Stable743?0:Leg743<0?1:D743.Flags?2:
+                    D743.Raw?3:!(D743.Safe&30u)?4:5;
+                const auto& O743=Set743.Options[Stable743];
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC743_CHOICE"),
+                    FString::Printf(TEXT("order=%u src=%u rev=%d intent=%d direct=%d leg=%d notify=%u normalMs=%.2f altMs=%.2f flags=%u safe=%u lost=%u raw=%d stable=%d reason=%d best10=%d best15=%d altRaw=%d altFlags=%u old=%d phase=%.6f chosenPhase=%.6f low=%d chosenLow=%d gapL=%.2f gapR=%.2f chosenL=%.2f chosenR=%.2f gains=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f"),
+                    OrderUC741,I741.Id,I741.Revision,K743.Intent,int(Direct743),Leg743,I741.Pose.Notify,
+                    Normal743*1000.f,Early741>0.f?Start741*1000.f:-1.f,D743.Flags,D743.Safe,D743.Lost,
+                    D743.Raw,Stable743,Reason743,D743.Best,D743.Ceiling,Early741>0.f?Alt743.Raw:-1,Alt743.Flags,
+                    Pick742,Base743.Phase,O743.Phase,Base743.Low,O743.Low,Base743.GapCm[0],Base743.GapCm[1],
+                    O743.GapCm[0],O743.GapCm[1],D743.Gain[1],D743.Gain[2],D743.Gain[3],D743.Gain[4],D743.Gain[5],D743.Gain[6]));
+            }
             SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC742_PHASE"),
                 FString::Printf(TEXT("order=%u src=%u rev=%d kick=%d flags=%u startMs=%.2f phase=%.6f period=%.6f speed=%.2f yaw=%.2f origin=%.2f/%.2f/%.2f local=%.2f/%.2f/%.2f radius=%.2f bestL=%d bestR=%d gainL=%.2f gainR=%.2f pick=%d"),
                 OrderUC741,I741.Id,I741.Revision,Kick741,Set742.Flags,Start741*1000.f,I741.Phase,P741,
@@ -3910,6 +3968,7 @@ void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float Grou
     {
         CadenceReportedUC72=-1;
         CadenceCheckStartUC72=-1.f;
+        ChoiceUC743=SoccerStrideChoiceUC743::FTracker();
         if (StepAuditUC731.Prev.Id) StepAuditUC731=SoccerStepAuditUC731::FTracker();
         if (StepTrackerUC73.Prev.Id) StepTrackerUC73=SoccerStepPredictionUC73::FTracker();
         if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();
@@ -4009,6 +4068,7 @@ void AThirdPersonCppCharacter::TracePostUC7()
     {
         CadenceReportedUC72=-1;
         CadenceCheckStartUC72=-1.f;
+        ChoiceUC743=SoccerStrideChoiceUC743::FTracker();
         if (StepAuditUC731.Prev.Id) StepAuditUC731=SoccerStepAuditUC731::FTracker();
         if (StepTrackerUC73.Prev.Id) StepTrackerUC73=SoccerStepPredictionUC73::FTracker();
         if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();

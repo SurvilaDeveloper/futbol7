@@ -12,6 +12,7 @@
 #include "SoccerStrideAuditUC71.h"
 #include "SoccerStepPredictionUC73.h"
 #include "SoccerStepAuditUC731.h"
+#include "SoccerStrideChoiceUC743.h"
 #include "ThirdPersonCppCharacter.generated.h"
 
 class ASoccerBall;
@@ -1573,6 +1574,7 @@ private:
     float CadenceTargetUC72=1.f, CadenceCheckStartUC72=-1.f, CadenceSampleTimeUC72=-1.f;
     int32 CadenceReasonUC72=7, CadenceCheckLastUC72=-1, CadenceReportedUC72=-1;
     void TraceStrideUC71(const FVector* Bones71,float GroundZ71,int32 Left71,int32 Right71,bool bAction71);
+    SoccerStrideChoiceUC743::FTracker ChoiceUC743;
     uint32 OrderUC741=0, ActiveOrderUC741=0;
     int32 LegUC741(UAnimMontage* Clip741) const;
     void PlanUC741(const SoccerStepPredictionUC73::FInput& I741,float Damping741,float Stop741);
