@@ -1573,6 +1573,10 @@ private:
     float CadenceTargetUC72=1.f, CadenceCheckStartUC72=-1.f, CadenceSampleTimeUC72=-1.f;
     int32 CadenceReasonUC72=7, CadenceCheckLastUC72=-1, CadenceReportedUC72=-1;
     void TraceStrideUC71(const FVector* Bones71,float GroundZ71,int32 Left71,int32 Right71,bool bAction71);
+    uint32 OrderUC741=0, ActiveOrderUC741=0;
+    int32 LegUC741(UAnimMontage* Clip741) const;
+    void PlanUC741(const SoccerStepPredictionUC73::FInput& I741,float Damping741,float Stop741);
+    void TraceBoundaryUC741(int32 Stage741,UAnimMontage* Clip741,const FVector& Aim741,float Delay741);
     void TracePostUC7();
     FDelegateHandle PostHandleUC684;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

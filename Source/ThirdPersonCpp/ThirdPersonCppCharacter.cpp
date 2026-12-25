@@ -2,6 +2,7 @@
 #include "ThirdPersonCppCharacter.h"
 #include "SoccerShotPoseUC685.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+#include "SoccerPreKickUC741.h"
 #include "SoccerLastStepUC74.h"
 #endif
 #include "SoccerTraceBridge83.h"
@@ -3549,6 +3550,7 @@ namespace
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarPreKickUC741(TEXT("Soccer.UC741.Audit"),1,TEXT("Pre-kick observations, requires active human trace."));
     TAutoConsoleVariable<int32> CVarLastStepUC74(TEXT("Soccer.UC74.Audit"),1,TEXT("Passive human step planning. Requires UC731."));
     TAutoConsoleVariable<int32> CVarStepAuditUC731(TEXT("Soccer.UC731.Audit"),1, TEXT("Passive dynamic step audit. Requires UC73."));
     TAutoConsoleVariable<int32> CVarStepAuditUC73(TEXT("Soccer.UC73.Audit"),1,
@@ -3593,6 +3595,7 @@ void AThirdPersonCppCharacter::TraceStepUC73(const SoccerStrideAuditUC71::FSampl
         if (I73.BallId && Ball73->GetRollingDribbleModel34391(Scale731,Damping731))
             Stop731=Ball73->GetRollingStopSpeed34393();
         else Damping731=-1.f;
+        PlanUC741(I73,Damping731,Stop731);
         StepAuditUC731.Push(I73,Damping731,Stop731,[this,Ball73,Damping731,Stop731](const SoccerStepAuditUC731::FShot& Shot731,
             int Status731,const SoccerStepAuditUC731::Input& Before731,const SoccerStepAuditUC731::Input& Now731)
         {
@@ -3716,6 +3719,137 @@ void AThirdPersonCppCharacter::TraceStepUC73(const SoccerStrideAuditUC71::FSampl
             FString::Printf(TEXT("sample=%u landed=%d mask=%u phase=%.6f rate=%.4f"),
                 I73.Id,I73.Land,Batch73.Mask,I73.Phase,I73.Rate));
     }
+}
+
+int32 AThirdPersonCppCharacter::LegUC741(UAnimMontage* Clip741) const
+{
+    if (!IsValid(Clip741)) return -1;
+    const bool L741=Clip741==RunningLeftLegPassMontage || Clip741==RunningLeftLegSidePassMontage ||
+        Clip741==StandLeftLegPassMontage || Clip741==StandLeftLegSidePassMontage || Clip741==StrikeLeftLegForwardJogMontage;
+    const bool R741=Clip741==RunningRightLegPassMontage || Clip741==RunningRightLegSidePassMontage ||
+        Clip741==StandRightLegPassMontage || Clip741==StandRightLegSidePassMontage || Clip741==StrikeRightLegForwardJogMontage;
+    return L741==R741?-1:(L741?0:1);
+}
+
+void AThirdPersonCppCharacter::TraceBoundaryUC741(int32 Stage741,UAnimMontage* Clip741,const FVector& Aim741,float Delay741)
+{
+    if (!CVarPreKickUC741.GetValueOnGameThread() || !SoccerTraceBridge83::Active() || !IsValid(ControlledBall)) return;
+    FFeetUC684 Feet741;
+    const bool Valid741=CaptureFeetUC684(Feet741);
+    const FVector Center741=ControlledBall->GetActorLocation();
+    const FVector Local741=GetActorTransform().InverseTransformPosition(Center741);
+    const FVector Body741=GetActorLocation();
+    const auto& P741=Feet741.P;
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC741_BOUNDARY"),
+        FString::Printf(TEXT("order=%u sample=%u stage=%d ballId=%u rev=%d clip=%s kick=%d delayMs=%.2f valid=%d aim=%.2f/%.2f body=%.2f/%.2f/%.2f yaw=%.3f ball=%.2f/%.2f/%.2f local=%.2f/%.2f/%.2f ankleL=%.2f/%.2f/%.2f toeL=%.2f/%.2f/%.2f ankleR=%.2f/%.2f/%.2f toeR=%.2f/%.2f/%.2f"),
+        Stage741==4?ActiveOrderUC741:OrderUC741,StrideTraceUC7.Sample,Stage741,ControlledBall->GetUniqueID(),ControlledBall->GetTrajectoryRevision(),
+        *GetNameSafe(Clip741),LegUC741(Clip741),Delay741*1000.f,int(Valid741),Aim741.X,Aim741.Y,
+        Body741.X,Body741.Y,Body741.Z,GetActorRotation().Yaw,Center741.X,Center741.Y,Center741.Z,Local741.X,Local741.Y,Local741.Z,
+        P741[0].X,P741[0].Y,P741[0].Z,P741[1].X,P741[1].Y,P741[1].Z,
+        P741[2].X,P741[2].Y,P741[2].Z,P741[3].X,P741[3].Y,P741[3].Z));
+}
+
+void AThirdPersonCppCharacter::PlanUC741(const SoccerStepPredictionUC73::FInput& I741,float Damping741,float Stop741)
+{
+    namespace Pre741=SoccerPreKickUC741;
+    if (!CVarPreKickUC741.GetValueOnGameThread() || !IsValid(ControlledBall) || !I741.BallId ||
+        I741.BallId!=ControlledBall->GetUniqueID() || PendingKickTarget.ContainsNaN() || PendingKickTarget.IsNearlyZero() ||
+        (I741.Pose.Mask&(2u|4u|8u|16u)) || (I741.Mask&512u) || I741.Pose.Speed<190.f ||
+        I741.Pose.Speed>985.f || Pre741::Base::XY(I741.Pose.Body,I741.Ball)>650.f) return;
+    const bool Shot741=PendingKickMode==ESoccerPendingKickMode::KickAndRelease;
+    if (!Shot741 && PendingKickMode!=ESoccerPendingKickMode::KickAndFollow) return;
+    const auto& A741=StepAuditUC731.Prev;
+    const float P741=Pre741::Period(I741,A741);
+    if (P741<=0.f) return;
+    const float Reach741=GetHumanFootImpactMaxDistance3432();
+    const float Radius741=ControlledBall->GetBallRadiusCm();
+    const bool Immediate741=Shot741?(bImmediateChargedFootShot6AO54 && !bIsChargingKickRelease &&
+        bHasPendingKickHorizontalSpeedOverride):bImmediatePassKickImpact6AO55;
+    // Earliest geometric opportunity. No calls to rule registration, montage
+    // execution or mutable trajectory builders. Search in 10 ms increments.
+    for (int N741=0;N741<=45;++N741)
+    {
+        const float T741=.01f*N741;
+        auto F741=Pre741::Audit::Forecast(I741,A741,P741,N741?T741:.0001f,0,0,Damping741,Stop741);
+        auto& Q741=F741.Dynamic;
+        if (!N741) {Q741.Ball=I741.Ball;Q741.Root=I741.Pose.Body;Q741.Yaw=I741.Pose.Yaw;}
+        const float H741=Q741.Ball.Z-I741.Pose.Floor;
+        if (H741<HumanFootContactMinimumHeight || H741>HumanFootContactMaximumHeight ||
+            Pre741::Base::XY(Q741.Root,Q741.Ball)>Reach741) continue;
+        const FVector B741(Q741.Ball.X,Q741.Ball.Y,Q741.Ball.Z);
+        const FVector From741(Q741.Root.X,Q741.Root.Y,Q741.Root.Z);
+        const float Rad741=Q741.Yaw*.01745329252f;
+        const FVector Face741(std::cos(Rad741),std::sin(Rad741),0.f);
+        const FVector Aim741=(PendingKickTarget-B741).GetSafeNormal2D();
+        if (Aim741.IsNearlyZero() || FVector::DotProduct(Aim741,Face741)<0.f ||
+            (Shot741 && !IsFreeShotContactAtPose6AO5(B741,From741,PendingKickTarget,0.f))) continue;
+        float Dummy741=0.f;
+        UAnimMontage* Clip741=SelectKickMontageForPose6AO5(PendingKickTarget,B741,Face741,
+            Q741.Speed>=RunningKickMinSpeed,Dummy741);
+        const int32 Kick741=LegUC741(Clip741);
+        float Delay741=0.f,Rate741=1.f;
+        if (IsValid(Clip741) && !Immediate741)
+        {
+            const float Len741=Clip741->GetPlayLength();
+            const float Raw741=GetKickImpactDelayForMontage(Clip741,Len741);
+            Rate741=BuildHumanKickMontagePhysicalPlayRate(ControlledBall,Raw741,false);
+            Delay741=ResolveKickImpactDelay6AO5(Raw741,Len741,Rate741);
+        }
+        const bool Front741=Clip741 && (Clip741==StandLeftLegPassMontage || Clip741==StandRightLegPassMontage);
+        const auto* Profile741=!IsValid(Clip741)?nullptr:(Front741?
+            FrontProfileUC6877(Clip741,Clip741->BlendIn.GetBlendTime(),Clip741->RateScale*Rate741):
+            ProfileUC685(Clip741,Clip741->BlendIn.GetBlendTime(),Clip741->RateScale*Rate741));
+        const bool Side741=Clip741 && (Clip741==RunningLeftLegSidePassMontage || Clip741==RunningRightLegSidePassMontage);
+        const bool Run741=Clip741 && (Side741 || Clip741==RunningLeftLegPassMontage || Clip741==RunningRightLegPassMontage);
+        float Early741=0.f;
+        if (Shot741 && Immediate741 && Run741 && Kick741>=0 && CVarEarlyUC68791.GetValueOnGameThread())
+        {
+            // Conservative bound for an optional UC6 early start, not a commitment.
+            for (int J741=Side741?55:90;J741>=(Side741?20:45);J741-=5)
+            {
+                const float Lead741=.001f*J741;
+                if (Lead741>T741) continue;
+                const auto Pose741=SoccerShotPoseUC685::Predict(Profile741,Lead741);
+                if (!Pose741.IsHigh()) continue;
+                FTransform Transform741=GetActorTransform();
+                Transform741.SetLocation(From741);
+                Transform741.SetRotation(FRotator(0.f,Q741.Yaw,0.f).Quaternion());
+                const FVector* Pair741=Pose741.Feet+2*Kick741;
+                if (SoccerTurnPlanner3422::SegmentDistance(B741,Transform741.TransformPosition(Pair741[0]),
+                    Transform741.TransformPosition(Pair741[1]))<=Radius741+10.f) {Early741=Lead741;break;}
+            }
+        }
+        const float Start741=FMath::Max(0.f,T741-Delay741-Early741);
+        const auto W741=Pre741::Before(I741.Phase,I741.Pose.Speed,P741,Start741);
+        const float Age741=(Delay741+Early741)*Rate741;
+        const auto Ref741=SoccerShotPoseUC685::Predict(Profile741,Age741>0.f?Age741:.035f);
+        const bool Cal741=Kick741>=0 && Ref741.IsHigh();
+        Pre741::FFit Fit741;
+        Pre741::Point Toe741,Offset741;
+        if (W741.Leg>=0)
+        {
+            const auto Foot741=Pre741::Audit::Forecast(I741,A741,P741,W741.Landing,W741.Leg,0,Damping741,Stop741);
+            Toe741=Foot741.Dynamic.Toe;
+            if (Cal741 && Kick741!=W741.Leg)
+            {
+                const FVector Delta741=Ref741.Feet[2*W741.Leg+1]-Ref741.Feet[2*Kick741+1];
+                Offset741={Delta741.X,Delta741.Y,0.f};
+                Fit741=Pre741::Fit(Foot741.Dynamic,Q741.Ball,Offset741,Radius741,Aim741.X,Aim741.Y);
+            }
+        }
+        const bool FitValid741=W741.Leg>=0 && Cal741 && Kick741!=W741.Leg && F741.Ground && Radius741>0.f;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC741_PLAN"),
+            FString::Printf(TEXT("order=%u src=%u ballId=%u rev=%d intent=%d mask=%u roll=%d clip=%s kick=%d hitMs=%.2f startMs=%.2f earlyMs=%.2f delayMs=%.2f steps=%d leg=%d landMs=%.2f spareMs=%.2f nextMs=%.2f aim=%.2f/%.2f bodyHit=%.2f/%.2f ballHit=%.2f/%.2f toe=%.2f/%.2f profile=%d refMs=%.2f proxy=%d offset=%.2f/%.2f fit=%d flags=%u along=%.2f side=%.2f cut=%.2f rate=%.5f residual=%.2f"),
+            OrderUC741,I741.Id,I741.BallId,I741.Revision,Shot741?1:2,I741.Mask,int(F741.Ground),*GetNameSafe(Clip741),
+            Kick741,T741*1000.f,Start741*1000.f,Early741*1000.f,Delay741*1000.f,W741.Count,W741.Leg,
+            W741.Landing*1000.f,W741.Spare*1000.f,W741.Next*1000.f,PendingKickTarget.X,PendingKickTarget.Y,
+            Q741.Root.X,Q741.Root.Y,Q741.Ball.X,Q741.Ball.Y,Toe741.X,Toe741.Y,int(Cal741),Age741>0.f?Age741*1000.f:35.f,
+            int(Age741<=0.f),Offset741.X,Offset741.Y,int(FitValid741),Fit741.Flags,Fit741.Along,Fit741.Side,
+            Fit741.Cut,Fit741.Rate,Fit741.Residual));
+        return;
+    }
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC741_NO_WINDOW"),
+        FString::Printf(TEXT("order=%u src=%u rev=%d intent=%d"),OrderUC741,I741.Id,I741.Revision,Shot741?1:2));
 }
 
 void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float GroundZ71,
@@ -5798,6 +5932,9 @@ void AThirdPersonCppCharacter::UpdateLeadUC68791(bool bReady91,bool bAllowed91)
             Gaps92[Leg92],Gaps92[1-Leg92],Sign92*Diff92,Sign92*Rate92,Risk92.LagAtBlend,
             Gap91,Risk92.Adjusted,int32(Risk92.Reject),int32(Skip92)));
         if (Skip92) return; // Keep pursuing. A new stride may qualify next tick.
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        TraceBoundaryUC741(1,Clip91,PendingKickTarget,T91);
+#endif
         if (PlayAnimMontage(Clip91,1.f)<=0.f) return;
         auto* Inst91=Anim91->GetActiveInstanceForMontage(Clip91);
         if (!Inst91) return;
@@ -15444,6 +15581,9 @@ void AThirdPersonCppCharacter::StoreKickTarget(ESoccerPendingKickMode KickMode)
 
 	PendingKickTarget = FieldLocation;
 	PendingKickMode = KickMode;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    ++OrderUC741;
+#endif
     SOCCER_TRACE_EVENT83(this,ChainedAutoPassSequence3439,INDEX_NONE,TEXT("HUMAN_INTENT"),FString::Printf(TEXT("chain=%u mode=%d target=%s velocity=%s"),ChainedAutoPassSequence3439,static_cast<int32>(KickMode),*FieldLocation.ToString(),*GetVelocity().ToString()));
     CaptureLateralAutoPass3431053853();
     if (!IsUC11ReverseOrder(PendingKickTarget) && IsFirstReverseAutoPass34310538521())
@@ -16079,6 +16219,9 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 			}
 			if (!RegisterDirect34392()) return;
 		}
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (!bHumanRestartExecution) TraceBoundaryUC741(5,nullptr,IntendedTarget34393,0.f);
+#endif
 		AutoPassGeometryWait34392 = AutoPassGeometryLast34392 = -1.f;
 		if (!bHumanRestartExecution && !bDirectAuto3434)
 			CheckHumanFootGeometry3433(bImmediateAutoPass6AO55 ? TEXT("DIRECT_IMMEDIATE") : TEXT("DIRECT"), false);
@@ -16278,6 +16421,10 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
             EndLeadUC68791(TEXT("FALLBACK"));
         }
     }
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (!bHumanRestartExecution)
+        TraceBoundaryUC741(Elapsed91>0.f?3:2,KickMontage,PendingKickTarget,ImpactDelay);
+#endif
 	ActiveKickTarget = PendingKickTarget;
 	ActiveKickHorizontalSpeed = HorizontalSpeedToUse;
 	// Keep the ORIGINAL charging value, not the distance-adjusted speed,
@@ -16326,6 +16473,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	}
 
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    ActiveOrderUC741=OrderUC741;
     if (bImmediateChargedShot6AO54 && bActiveKickUsesChargedTrajectory && !bActiveKickWasHumanRestartExecution)
     {
         ScanShotUC683(ActiveKickTarget,KickMontage,true,true,MontagePlayRate);
@@ -16349,6 +16497,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	);
 
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (!bHumanRestartExecution && MontagePlayResult<=0.f) TraceBoundaryUC741(6,KickMontage,ActiveKickTarget,0.f);
     if (WindowUC6872.Attempt && WindowUC6872.Attempt==ShotAuditUC683.Attempt)
     {
         MarkShotUC6872(TEXT("PLAY"),MontagePlayResult>0.f?TEXT("START"):TEXT("FAILED"));
@@ -17678,6 +17827,13 @@ void AThirdPersonCppCharacter::ApplyPendingImpactUC6878(bool bSideReach78)
 		if (!bUseAutoPassDestination34393) ActiveKickTarget = ExecutedKickTarget;
 	}
 
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (!bActiveKickWasHumanRestartExecution)
+    {
+        UAnimInstance* Anim741=GetMesh()?GetMesh()->GetAnimInstance():nullptr;
+        TraceBoundaryUC741(4,Anim741?Anim741->GetCurrentActiveMontage():nullptr,ActiveKickTarget,0.f);
+    }
+#endif
     bool bUC41FinalLaunched=false;
 	if (bActiveKickUsesChargedTrajectory)
 	{
