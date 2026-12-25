@@ -2,6 +2,7 @@
 #include "ThirdPersonCppCharacter.h"
 #include "SoccerShotPoseUC685.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+#include "SoccerPhaseUC742.h"
 #include "SoccerPreKickUC741.h"
 #include "SoccerLastStepUC74.h"
 #endif
@@ -3550,6 +3551,7 @@ namespace
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarPhaseUC742(TEXT("Soccer.UC742.Audit"),1,TEXT("Passive stride phase alternatives. Requires UC741."));
     TAutoConsoleVariable<int32> CVarPreKickUC741(TEXT("Soccer.UC741.Audit"),1,TEXT("Pre-kick observations, requires active human trace."));
     TAutoConsoleVariable<int32> CVarLastStepUC74(TEXT("Soccer.UC74.Audit"),1,TEXT("Passive human step planning. Requires UC731."));
     TAutoConsoleVariable<int32> CVarStepAuditUC731(TEXT("Soccer.UC731.Audit"),1, TEXT("Passive dynamic step audit. Requires UC73."));
@@ -3739,6 +3741,15 @@ void AThirdPersonCppCharacter::TraceBoundaryUC741(int32 Stage741,UAnimMontage* C
     const FVector Center741=ControlledBall->GetActorLocation();
     const FVector Local741=GetActorTransform().InverseTransformPosition(Center741);
     const FVector Body741=GetActorLocation();
+    if (CVarPhaseUC742.GetValueOnGameThread() && IsValid(GetMesh()))
+    {
+        float X742=-1.f,Rate742=-1.f,Clock742=-1.f;
+        ReadBlendUC71(GetMesh()->GetAnimInstance(),X742,Rate742,Clock742);
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC742_CLOCK"),
+            FString::Printf(TEXT("order=%u sample=%u stage=%d rev=%d phase=%.6f blend=%.2f rate=%.4f"),
+            Stage741==4?ActiveOrderUC741:OrderUC741,StrideTraceUC7.Sample,Stage741,
+            ControlledBall->GetTrajectoryRevision(),Clock742,X742,Rate742));
+    }
     const auto& P741=Feet741.P;
     SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC741_BOUNDARY"),
         FString::Printf(TEXT("order=%u sample=%u stage=%d ballId=%u rev=%d clip=%s kick=%d delayMs=%.2f valid=%d aim=%.2f/%.2f body=%.2f/%.2f/%.2f yaw=%.3f ball=%.2f/%.2f/%.2f local=%.2f/%.2f/%.2f ankleL=%.2f/%.2f/%.2f toeL=%.2f/%.2f/%.2f ankleR=%.2f/%.2f/%.2f toeR=%.2f/%.2f/%.2f"),
@@ -3820,6 +3831,46 @@ void AThirdPersonCppCharacter::PlanUC741(const SoccerStepPredictionUC73::FInput&
             }
         }
         const float Start741=FMath::Max(0.f,T741-Delay741-Early741);
+        if (CVarPhaseUC742.GetValueOnGameThread())
+        {
+            // Evaluate every option at the same predicted start, before the
+            // montage. Keep the hit estimate and UC741 results independent.
+            auto At742=Pre741::Audit::Forecast(I741,A741,P741,Start741>0.f?Start741:.0001f,
+                0,0,Damping741,Stop741).Dynamic;
+            if (Start741<=0.f)
+            {
+                At742.Root=I741.Pose.Body; At742.Yaw=I741.Pose.Yaw;
+                At742.Ball=I741.Ball; At742.Speed=I741.Pose.Speed;
+            }
+            const auto Delta742=Pre741::Last::Diff(At742.Ball,At742.Root);
+            const float Radians742=At742.Yaw*.01745329252f;
+            const float C742=std::cos(Radians742),S742=std::sin(Radians742);
+            const Pre741::Point Local742={Pre741::Last::Forward(Delta742,C742,S742),
+                Pre741::Last::Right(Delta742,C742,S742),At742.Ball.Z-I741.Pose.Floor};
+            const auto Set742=SoccerPhaseUC742::Compare(I741.Phase,P741,At742.Speed,Start741,
+                Local742,Radius741,I741.Mask,F741.Ground);
+            const int32 Pick742=Kick741>=0 && !Set742.Flags && Set742.Gain[Kick741]>=3.f?
+                Set742.Best[Kick741]:0;
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC742_PHASE"),
+                FString::Printf(TEXT("order=%u src=%u rev=%d kick=%d flags=%u startMs=%.2f phase=%.6f period=%.6f speed=%.2f yaw=%.2f origin=%.2f/%.2f/%.2f local=%.2f/%.2f/%.2f radius=%.2f bestL=%d bestR=%d gainL=%.2f gainR=%.2f pick=%d"),
+                OrderUC741,I741.Id,I741.Revision,Kick741,Set742.Flags,Start741*1000.f,I741.Phase,P741,
+                At742.Speed,At742.Yaw,At742.Root.X,At742.Root.Y,I741.Pose.Floor,Local742.X,Local742.Y,Local742.Z,
+                Radius741,Set742.Best[0],Set742.Best[1],Set742.Gain[0],Set742.Gain[1],Pick742));
+            if (!(Set742.Flags&128u))
+            {
+                for (int32 J742=0;J742<7;++J742)
+                {
+                    const auto& O742=Set742.Options[J742];
+                    const auto& B742=O742.Pose.Feet;
+                    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC742_OPTION"),
+                        FString::Printf(TEXT("order=%u src=%u opt=%d scale=%.3f rate=%.5f phase=%.6f low=%d gapL=%.2f gapR=%.2f costL=%.2f costR=%.2f ankleL=%.2f/%.2f/%.2f toeL=%.2f/%.2f/%.2f ankleR=%.2f/%.2f/%.2f toeR=%.2f/%.2f/%.2f"),
+                        OrderUC741,I741.Id,J742,O742.Scale,O742.Rate,O742.Phase,O742.Low,
+                        O742.GapCm[0],O742.GapCm[1],O742.Cost[0],O742.Cost[1],
+                        B742[0].X,B742[0].Y,B742[0].Z,B742[1].X,B742[1].Y,B742[1].Z,
+                        B742[2].X,B742[2].Y,B742[2].Z,B742[3].X,B742[3].Y,B742[3].Z));
+                }
+            }
+        }
         const auto W741=Pre741::Before(I741.Phase,I741.Pose.Speed,P741,Start741);
         const float Age741=(Delay741+Early741)*Rate741;
         const auto Ref741=SoccerShotPoseUC685::Predict(Profile741,Age741>0.f?Age741:.035f);
