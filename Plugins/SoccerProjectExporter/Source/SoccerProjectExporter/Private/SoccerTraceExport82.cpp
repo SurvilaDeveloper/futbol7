@@ -32,6 +32,7 @@ namespace Detail82
 {
     constexpr int32 MaxRows = 120000;
     constexpr int32 MaxSeconds = 360;
+    constexpr int32 MaxTraceEvents841 = 120000;
     IConsoleObject* StartCommand = nullptr;
     IConsoleObject* StopCommand = nullptr;
     IConsoleObject* NotifyCommand = nullptr;
@@ -345,6 +346,7 @@ namespace Detail82
             Status,Reason,*FEngineVersion::Current().ToString(),*WorldPath,bAll?TEXT("all"):TEXT("human"),Seconds,FPlatformTime::Seconds()-Started,Rows,PreRows,PostRows,BeforeRows,AfterRows,BeforeRows>0?1:0,MissingNotifyMesh,bTraceSaved?1:0,bRowLimit?1:0);
         Manifest+=FString::Printf(TEXT("RawRows=%d\r\nRawUnsupported=%d\r\nEventRows=%d\r\nEventDropped=%d\r\nRawWritten=%d\r\nEventsWritten=%d\r\nBotSampling=Turn montage only; may lack PRE for first-frame notify\r\nPredictionSource=Game diagnostic hooks; SHADOW_PLAN is observational, not selected decision\r\n"),RawRows,RawUnsupported,EventRows,EventDropped,bRawSaved?1:0,bEventSaved?1:0);
         Manifest+=FString::Printf(TEXT("ManeuverIds=%d\r\nLinkRows=%d\r\nSweepRows=%d\r\nUnlinkedEvents=%d\r\nLinksWritten=%d\r\nIndexWritten=%d\r\nSweepWritten=%d\r\nSweepModel=Same-frame cached world-space endpoints, linear ball-relative interpolation, 32 intervals; no known notify impulse crossing; not a collision test\r\nIntentContext=Latest accepted human target event, contextual only\r\n"),NextLink84,LinkRows84,SweepRows84,UnlinkedEvents84,bLinks?1:0,bIndex?1:0,bSweep?1:0);
+        Manifest+=FString::Printf(TEXT("EventLimit=%d\r\n"),MaxTraceEvents841);
         const bool bManifest=Write(TEXT("ExportManifest.txt"),Manifest);
         UE_LOG(LogSoccerTrace82,Display,TEXT("[SoccerExporter84] %s rows=%d notifyBefore=%d notifyAfter=%d reason=%s folder=%s"),bManifest?Status:TEXT("MANIFEST_WRITE_FAILED"),Rows,BeforeRows,AfterRows,Reason,*Folder);
         Csv.Empty();RawCsv.Empty();EventCsv.Empty();TurnActorsThisFrame.Reset();TraceWorld.Reset();BallMesh.Reset();
@@ -396,7 +398,13 @@ namespace Detail82
         if(!bRecording||!IsInGameThread()||Args.Num()!=5)return;
         ACharacter* Player=FindObject<ACharacter>(nullptr,*Args[0]);
         if(!IsValid(Player)||Player->GetWorld()!=TraceWorld.Get()||!Selected(Player))return;
-        if(EventRows>=40000){++EventDropped;return;}
+        if(EventRows>=MaxTraceEvents841)
+        {
+            if(EventDropped==0)
+                UE_LOG(LogSoccerTrace82,Warning,TEXT("[SoccerExporter84] TurnEvents limit reached (%d). Further events will be dropped."),MaxTraceEvents841);
+            ++EventDropped;
+            return;
+        }
         USkeletalMeshComponent* Mesh=Player->GetMesh();UAnimInstance* Anim=IsValid(Mesh)?Mesh->GetAnimInstance():nullptr;
         TArray<FString> F;
         F.Add(Int(++EventRows));F.Add(Int(GFrameCounter));F.Add(Num(FPlatformTime::Seconds()-Started));F.Add(Num(Player->GetWorld()->GetTimeSeconds()));

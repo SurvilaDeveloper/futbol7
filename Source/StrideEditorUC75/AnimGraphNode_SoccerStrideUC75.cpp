@@ -1,0 +1,4 @@
+#include "AnimGraphNode_SoccerStrideUC75.h"
+#include "Modules/ModuleManager.h"
+
+IMPLEMENT_MODULE(FDefaultModuleImpl, StrideEditorUC75)

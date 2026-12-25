@@ -1020,6 +1020,16 @@ namespace SoccerCadenceUC72
     }
 }
 
+namespace SoccerDriveConfig75
+{
+    TAutoConsoleVariable<int32> Mode(TEXT("Soccer.UC75.Mode"),0,
+        TEXT("0 natural, 1 fixed test, 2 editor automatic running shots."));
+    TAutoConsoleVariable<float> Percent(TEXT("Soccer.UC75.Percent"),5.f,
+        TEXT("Fixed shortening percent, clamped to 0..10."));
+    TAutoConsoleVariable<int32> Sync(TEXT("Soccer.UC75.Sync"),1,
+        TEXT("1 match cadence to stride, 0 spatial test only."));
+}
+
 void AThirdPersonCppCharacter::UpdateCadenceUC72(float Dt72)
 {
     // Called once per tick, including the tackle and aerial early returns.
@@ -1042,10 +1052,26 @@ void AThirdPersonCppCharacter::UpdateCadenceUC72(float Dt72)
         Speed72<1.f)) Why72=7;
     const float Goal72=Why72==0?SoccerCadenceUC72::Target72(Speed72,Mix72):1.f;
     // Never carry a locomotion multiplier across a montage, tackle or disable.
-    HumanCadenceUC72=Why72==0?SoccerCadenceUC72::Smooth72(HumanCadenceUC72,Goal72,Dt72):1.f;
+    const int32 Mode75=SoccerDriveConfig75::Mode.GetValueOnGameThread();
+    bool Active75=false;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (Mode75==2 && Stride75.Until>=0.f && IsValid(ControlledBall) && GetWorld())
+    {
+        Active75=PendingKickMode==ESoccerPendingKickMode::KickAndRelease &&
+            OrderUC741==Stride75.Order && ControlledBall->GetUniqueID()==Stride75.Ball &&
+            ControlledBall->GetTrajectoryRevision()==Stride75.Revision &&
+            FMath::Abs(PendingKickTarget.X-Stride75.TargetX)<=1.f &&
+            FMath::Abs(PendingKickTarget.Y-Stride75.TargetY)<=1.f &&
+            GetWorld()->GetTimeSeconds()<=Stride75.Until;
+    }
+#endif
+    Stride75.Base=Why72==0?SoccerCadenceUC72::Smooth72(Stride75.Base,Goal72,Dt72):1.f;
+    Stride75.Tick(Mode75,SoccerDriveConfig75::Percent.GetValueOnGameThread(),
+        SoccerDriveConfig75::Sync.GetValueOnGameThread()!=0,Why72==0 && Speed72>=190.f,Dt72,Active75);
+    HumanCadenceUC72=Stride75.Base*Stride75.Extra;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     CadenceReasonUC72=Why72;
-    CadenceTargetUC72=Goal72;
+    CadenceTargetUC72=Goal72*Stride75.Extra;
 #endif
 }
 
@@ -3900,6 +3926,23 @@ void AThirdPersonCppCharacter::PlanUC741(const SoccerStepPredictionUC73::FInput&
                 // retain simultaneous exclusions. No effect on the selector.
                 const int32 Reason743=Stable743?0:Leg743<0?1:D743.Flags?2:
                     D743.Raw?3:!(D743.Safe&30u)?4:5;
+                if (Shot741 && Run741 && Stable743>0 && Leg743>=0 && Normal743>=.09f &&
+                    Stride75.ReadyToArm(OrderUC741,I741.Revision,PendingKickTarget.X,PendingKickTarget.Y))
+                {
+                    // Recheck the actual capped option. Eligibility of a larger
+                    // option does not guarantee safety of the smaller one.
+                    const int32 Pick75=Stable743>2?2:Stable743;
+                    const unsigned Bit75=1u<<Pick75;
+                    if ((D743.Safe&Bit75) && D743.Gain[Pick75]>=3.f &&
+                        (Early741<=0.f || !(Alt743.Lost&Bit75)))
+                    {
+                        Stride75.Arm(I741.BallId,OrderUC741,I741.Revision,PendingKickTarget.X,
+                            PendingKickTarget.Y,K743.Start,Pick75);
+                        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC75_ARM"),
+                            FString::Printf(TEXT("order=%u src=%u rev=%d kick=%d pick=%d ms=%.2f gain=%.2f"),
+                            OrderUC741,I741.Id,I741.Revision,Leg743,Pick75,Normal743*1000.f,D743.Gain[Pick75]));
+                    }
+                }
                 const auto& O743=Set743.Options[Stable743];
                 SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC743_CHOICE"),
                     FString::Printf(TEXT("order=%u src=%u rev=%d intent=%d direct=%d leg=%d notify=%u normalMs=%.2f altMs=%.2f flags=%u safe=%u lost=%u raw=%d stable=%d reason=%d best10=%d best15=%d altRaw=%d altFlags=%u old=%d phase=%.6f chosenPhase=%.6f low=%d chosenLow=%d gapL=%.2f gapR=%.2f chosenL=%.2f chosenR=%.2f gains=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f"),
@@ -4063,7 +4106,7 @@ void AThirdPersonCppCharacter::TracePostUC7()
     auto& S7=StrideTraceUC7;
     auto& Q7=FlightProbeUC7;
     USkeletalMeshComponent* M7=GetMesh();
-    if (!CVarStrideAuditUC7.GetValueOnGameThread() || !SoccerTraceBridge83::Active() ||
+    if (!CVarStrideAuditUC7.GetValueOnGameThread() || (!SoccerTraceBridge83::Active() && Stride75.Mode!=2) ||
         !IsValid(M7) || !IsValid(GetCapsuleComponent()) || !IsValid(GetCharacterMovement()))
     {
         CadenceReportedUC72=-1;
@@ -4186,6 +4229,13 @@ void AThirdPersonCppCharacter::TracePostUC7()
     const int32 Root7=IsPlayingRootMotion()?1:0;
     S7.Last=Now7;
     ++S7.Sample;
+    if (Stride75.Mode!=0 || Rig7)
+    {
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC75_DRIVE"),
+            FString::Printf(TEXT("sample=%u mode=%d node=%d why=%d speed=%.2f goal=%.4f cut=%.4f base=%.5f extra=%.5f rate=%.5f order=%u active=%d"),
+            S7.Sample,Stride75.Mode,int(Stride75.Connected),CadenceReasonUC72,V7.Size2D(),Stride75.Goal,
+            Stride75.Amount,Stride75.Base,Stride75.Extra,HumanCadenceUC72,OrderUC741,int(Stride75.Until>=0.f)));
+    }
     TraceStrideUC71(Point7,Floor7,L7,R7,Clip7!=nullptr || Charging7 || WindowUC6872.Attempt!=0);
     SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7_GAIT"),
         FString::Printf(TEXT("sample=%u dt=%.5f pos=%.2f/%.2f/%.2f yaw=%.2f v=%.2f/%.2f speed=%.2f max=%.2f ground=%d root=%d clip=%s ageL=%d ageR=%d charging=%d charge=%.3f attempt=%u%s"),

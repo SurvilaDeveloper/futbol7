@@ -10,5 +10,6 @@ public class ThirdPersonCppEditorTarget : TargetRules
 		Type = TargetType.Editor;
 		DefaultBuildSettings = BuildSettingsVersion.V2;
 		ExtraModuleNames.Add("ThirdPersonCpp");
+		ExtraModuleNames.Add("StrideEditorUC75");
 	}
 }
