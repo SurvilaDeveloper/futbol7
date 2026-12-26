@@ -1579,6 +1579,19 @@ private:
     int32 CadenceReasonUC72=7, CadenceCheckLastUC72=-1, CadenceReportedUC72=-1;
     void TraceStrideUC71(const FVector* Bones71,float GroundZ71,int32 Left71,int32 Right71,bool bAction71);
     SoccerStrideChoiceUC743::FTracker ChoiceUC743;
+    // Passive editor observations only. No references to actors or montages.
+    struct FCalibrationUC753
+    {
+        uint32 Flat=0,LandId=0,StartOrder=0,StartBall=0;
+        int32 LandLeg=-1,StartStage=0,StartLeg=-1;
+        float Previous=-1.f,LandTime=-1.f,StartTime=-1.f,Delay=0.f;
+        uint64 Frame=0;
+        uint32 ImpactOrder=0;
+        int32 ImpactStage=0,ImpactLeg=-1,ImpactRev=-1;
+        float Radius=0.f,ImpactTime=0.f;
+        FVector Center=FVector(0.f,0.f,0.f);
+    };
+    FCalibrationUC753 CalibrationUC753;
     uint32 OrderUC741=0, ActiveOrderUC741=0;
     int32 LegUC741(UAnimMontage* Clip741) const;
     void PlanUC741(const SoccerStepPredictionUC73::FInput& I741,float Damping741,float Stop741);

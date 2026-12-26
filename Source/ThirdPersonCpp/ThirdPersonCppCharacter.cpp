@@ -3577,6 +3577,7 @@ namespace
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarCalibrationUC753(TEXT("Soccer.UC753.Audit"),1,TEXT("Passive foot placement and timing during an active trace."));
     TAutoConsoleVariable<int32> CVarChoiceUC743(TEXT("Soccer.UC743.Audit"),1,TEXT("Passive protected stride choice. Requires UC742."));
     TAutoConsoleVariable<int32> CVarPhaseUC742(TEXT("Soccer.UC742.Audit"),1,TEXT("Passive stride phase alternatives. Requires UC741."));
     TAutoConsoleVariable<int32> CVarPreKickUC741(TEXT("Soccer.UC741.Audit"),1,TEXT("Pre-kick observations, requires active human trace."));
@@ -3761,6 +3762,26 @@ int32 AThirdPersonCppCharacter::LegUC741(UAnimMontage* Clip741) const
     return L741==R741?-1:(L741?0:1);
 }
 
+namespace
+{
+    struct FFootMeasureUC753
+    {
+        float T,X,Y,Z,Gap,Scale;
+    };
+    // Closest point on ankle-to-toe segment relative to ball center, actor axes.
+    // Report interior overlap separately to avoid reversing direction inside.
+    FFootMeasureUC753 MeasureFootUC753(const FVector& A,const FVector& B,const FVector& Center,float Radius)
+    {
+        const FVector D=B-A;
+        const FVector R=A-Center;
+        const float Len2=D.X*D.X+D.Y*D.Y+D.Z*D.Z;
+        const float T=Len2>0.f?FMath::Clamp(-(R.X*D.X+R.Y*D.Y+R.Z*D.Z)/Len2,0.f,1.f):0.f;
+        const float X=R.X+D.X*T,Y=R.Y+D.Y*T,Z=R.Z+D.Z*T;
+        const float Dist=FMath::Sqrt(X*X+Y*Y+Z*Z);
+        return {T,X,Y,Z,Dist-Radius,Dist>Radius?(Dist-Radius)/Dist:0.f};
+    }
+}
+
 void AThirdPersonCppCharacter::TraceBoundaryUC741(int32 Stage741,UAnimMontage* Clip741,const FVector& Aim741,float Delay741)
 {
     if (!CVarPreKickUC741.GetValueOnGameThread() || !SoccerTraceBridge83::Active() || !IsValid(ControlledBall)) return;
@@ -3798,6 +3819,67 @@ void AThirdPersonCppCharacter::TraceBoundaryUC741(int32 Stage741,UAnimMontage* C
         Body741.X,Body741.Y,Body741.Z,GetActorRotation().Yaw,Center741.X,Center741.Y,Center741.Z,Local741.X,Local741.Y,Local741.Z,
         P741[0].X,P741[0].Y,P741[0].Z,P741[1].X,P741[1].Y,P741[1].Z,
         P741[2].X,P741[2].Y,P741[2].Z,P741[3].X,P741[3].Y,P741[3].Z));
+    if (CVarCalibrationUC753.GetValueOnGameThread())
+    {
+        auto& Cal753=CalibrationUC753;
+        const float Now753=GetWorld()->GetTimeSeconds();
+        const uint32 Order753=Stage741==4?ActiveOrderUC741:OrderUC741;
+        const uint32 Ball753=ControlledBall->GetUniqueID();
+        const int32 Kick753=LegUC741(Clip741);
+        if (Stage741==2 || Stage741==3)
+        {
+            Cal753.StartOrder=Order753;
+            Cal753.StartBall=Ball753;
+            Cal753.StartTime=Now753;
+            Cal753.Delay=Delay741;
+            Cal753.StartStage=Stage741;
+            Cal753.StartLeg=Kick753;
+        }
+        const float Age753=Now753-Cal753.StartTime;
+        const bool Pair753=Stage741==4 && Cal753.StartTime>=0.f && Cal753.StartOrder==Order753 &&
+            Cal753.StartBall==Ball753 && Age753>=0.f && Age753<=2.f &&
+            (Cal753.StartLeg<0 || Kick753<0 || Cal753.StartLeg==Kick753);
+        const float Since753=Now753-Cal753.LandTime;
+        const bool Known753=Cal753.LandTime>=0.f && Since753>=0.f && Since753<=1.f &&
+            Now753-Cal753.Previous<=.080f;
+        const FVector V753=GetVelocity();
+        const FVector BallV753=ControlledBall->GetBallPhysicsVelocity();
+        const float Radius753=ControlledBall->GetBallRadiusCm();
+        const float Base753=GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC753_TIMING"),
+            FString::Printf(TEXT("order=%u sample=%u stage=%d ballId=%u rev=%d kick=%d landId=%u landLeg=%d landMs=%.3f paired=%d startStage=%d elapsedMs=%.3f timingValid=%d lateMs=%.3f vel=%.2f/%.2f/%.2f ballVel=%.2f/%.2f/%.2f radius=%.3f half=%.3f"),
+            Order753,StrideTraceUC7.Sample,Stage741,Ball753,ControlledBall->GetTrajectoryRevision(),Kick753,
+            Known753?Cal753.LandId:0u,Known753?Cal753.LandLeg:-1,Known753?Since753*1000.f:-1.f,
+            int(Pair753),Pair753?Cal753.StartStage:0,Pair753?1000.f*Age753:-1.f,
+            int(Pair753 && Cal753.StartStage==2),Pair753 && Cal753.StartStage==2?1000.f*(Age753-Cal753.Delay):0.f,
+            V753.X,V753.Y,V753.Z,BallV753.X,BallV753.Y,BallV753.Z,Radius753,Base753));
+        if (Stage741>=4) Cal753.StartTime=-1.f;
+        if (Valid741 && Radius753>0.f)
+        {
+            for (int32 J753=0;J753<2;++J753)
+            {
+                const FVector& Ankle753=P741[2*J753];
+                const FVector& Toe753=P741[2*J753+1];
+                const auto M753=MeasureFootUC753(Ankle753,Toe753,Local741,Radius753);
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC753_FOOT"),
+                    FString::Printf(TEXT("order=%u sample=%u stage=%d rev=%d leg=%d kick=%d t=%.4f gap=%.3f rel=%.3f/%.3f/%.3f sep=%.3f/%.3f/%.3f toe=%.3f/%.3f/%.3f zA=%.3f zT=%.3f"),
+                    Order753,StrideTraceUC7.Sample,Stage741,ControlledBall->GetTrajectoryRevision(),J753,Kick753,
+                    M753.T,M753.Gap,M753.X,M753.Y,M753.Z,M753.X*M753.Scale,M753.Y*M753.Scale,M753.Z*M753.Scale,
+                    Toe753.X-Local741.X,Toe753.Y-Local741.Y,Toe753.Z-Local741.Z,Ankle753.Z+Base753,Toe753.Z+Base753));
+            }
+        }
+        if (Stage741==4 || Stage741==5)
+        {
+            Cal753.Frame=GFrameCounter;
+            Cal753.ImpactOrder=Order753;
+            Cal753.ImpactStage=Stage741;
+            Cal753.ImpactLeg=Kick753;
+            Cal753.ImpactRev=ControlledBall->GetTrajectoryRevision();
+            Cal753.Radius=Radius753;
+            Cal753.ImpactTime=Now753;
+            Cal753.Center=Center741;
+        }
+    }
 }
 
 void AThirdPersonCppCharacter::PlanUC741(const SoccerStepPredictionUC73::FInput& I741,float Damping741,float Stop741)
@@ -4070,6 +4152,47 @@ void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float Grou
         }
     }
     const uint32 Id71=StrideTraceUC7.Sample;
+    if (CVarCalibrationUC753.GetValueOnGameThread() && SoccerTraceBridge83::Active())
+    {
+        auto& Cal753=CalibrationUC753;
+        const float Dt753=S71.Time-Cal753.Previous;
+        const bool Continuous753=Cal753.Previous>=0.f && Dt753>0.f && Dt753<=.080f;
+        if (!Continuous753 || (S71.Mask&4u))
+        {
+            Cal753.LandLeg=-1;
+            Cal753.LandTime=-1.f;
+            Cal753.LandId=0;
+            Cal753.Flat=0;
+        }
+        // Accept deceleration and turns. Keep action samples separate from run-up.
+        uint32 Flat753=0;
+        for (int32 J753=0;J753<2;++J753)
+        {
+            const uint32 Bit753=1u<<J753;
+            const float Ankle753=S71.Bones[J753*2].Z-GroundZ71;
+            const float Toe753=S71.Bones[J753*2+1].Z-GroundZ71;
+            const bool Low753=(Cal753.Flat&Bit753)?(Toe753<=4.f && Ankle753<=15.f):
+                (Toe753<=.5f && Ankle753<=12.f);
+            if (Low753 && Toe753>=-6.f && Ankle753>=2.f) Flat753|=Bit753;
+        }
+        const uint32 New753=Flat753&~Cal753.Flat;
+        Cal753.Previous=S71.Time;
+        Cal753.Flat=Flat753;
+        if (Continuous753 && !(S71.Mask&4u) && New753)
+        {
+            const int32 Leg753=New753==1u?0:(New753==2u?1:-1);
+            const bool Run753=(S71.Mask&(8u|16u))==0;
+            if (Run753)
+            {
+                Cal753.LandLeg=Leg753;
+                Cal753.LandTime=S71.Time;
+                Cal753.LandId=Id71;
+            }
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC753_LAND"),
+                FString::Printf(TEXT("sample=%u order=%u leg=%d run=%d flat=%u notify=%u mask=%u dtMs=%.2f speed=%.2f phase=%.6f floor=%.2f"),
+                Id71,OrderUC741,Leg753,int(Run753),Flat753,S71.Notify,S71.Mask,Dt753*1000.f,S71.Speed,Clock73,GroundZ71));
+        }
+    }
     const auto R71=TrackerUC71.Push(S71,Id71);
     TraceStepUC73(S71,R71,Clock73,Actual72,Match72);
     SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC71_SAMPLE"),
@@ -4116,6 +4239,7 @@ void AThirdPersonCppCharacter::TracePostUC7()
         if (StepTrackerUC73.Prev.Id) StepTrackerUC73=SoccerStepPredictionUC73::FTracker();
         if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();
         BlockedUntilUC71=-1.f;
+        CalibrationUC753=FCalibrationUC753();
         if (S7.Last>=0.f) S7=FStrideTraceUC7();
         Q7.Attempt=0;
         return;
@@ -4166,6 +4290,27 @@ void AThirdPersonCppCharacter::TracePostUC7()
         if (N7>=2 || Age7<0.f || Age7>.25f) Q7.Attempt=0;
     }
 
+    // Re-read the cached pose against the original world-space ball. Do not
+    // sample the launched ball or force a pose refresh during the simulation.
+    auto& Check753=CalibrationUC753;
+    if (Check753.ImpactStage)
+    {
+        const uint64 Frames753=GFrameCounter-Check753.Frame;
+        FFeetUC684 Late753;
+        if (Frames753<=1 && Check753.Radius>0.f && CaptureFeetUC684(Late753))
+        {
+            const FVector Local753=GetActorTransform().InverseTransformPosition(Check753.Center);
+            for (int32 J753=0;J753<2;++J753)
+            {
+                const auto P753=MeasureFootUC753(Late753.P[2*J753],Late753.P[2*J753+1],Local753,Check753.Radius);
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC753_POST"),
+                    FString::Printf(TEXT("order=%u stage=%d rev=%d leg=%d kick=%d frames=%d ms=%.3f gap=%.3f rel=%.3f/%.3f/%.3f yaw=%.3f"),
+                    Check753.ImpactOrder,Check753.ImpactStage,Check753.ImpactRev,J753,Check753.ImpactLeg,
+                    int(Frames753),1000.f*(Now7-Check753.ImpactTime),P753.Gap,P753.X,P753.Y,P753.Z,Yaw7));
+            }
+        }
+        Check753.ImpactStage=0;
+    }
     if (Now7==S7.Last) return;
     const bool Rig7=S7.RigTime<0.f || Now7<S7.RigTime || Now7-S7.RigTime>=10.f;
     if (Rig7)
