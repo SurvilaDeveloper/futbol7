@@ -441,6 +441,7 @@ protected:
         FVector ReachBall781=FVector::ZeroVector;
         float ReachCursor78=-1.f;
         bool bLateral852=false;
+        float Margin761=-1.f;
         int32 WindowLeg85=INDEX_NONE;
         float First85=-1.f, Last85=-1.f, InitialKick85=-999.f;
         FVector Origin85=FVector::ZeroVector;
@@ -454,7 +455,7 @@ protected:
     FShotWaitUC682 ShotWaitUC682;
     const TCHAR* CheckWindowUC68785(UAnimMontage* Clip85,int32 Leg85,float Initial85,float Live85,
         float Age85,float Step85,float& First85,float& Last85,float TrialMargin851=-1.f,
-        bool bLateral852=false) const;
+        bool bLateral852=false,bool bAdaptive761=false) const;
     bool BeginShotWaitUC682(UAnimMontage* Montage682);
     int32 FootTimingUC6875(UAnimMontage* Clip75,const float* Gaps75,float Age75,float Step75,bool bStart75,
         bool bAfterRisk7811=false) const;
@@ -1603,6 +1604,8 @@ private:
     uint32 CursorUC755=0;
     FCalibrationUC753 CalibrationUC753;
     SoccerStrideSequenceUC76::FSequence Sequence76;
+    float InitialPhase761=-1.f;
+    bool bLinkedShot761=false;
     uint32 OrderUC741=0, ActiveOrderUC741=0;
     int32 LegUC741(UAnimMontage* Clip741) const;
     void PlanUC741(const SoccerStepPredictionUC73::FInput& I741,float Damping741,float Stop741);
