@@ -14,6 +14,7 @@
 #include "SoccerStepAuditUC731.h"
 #include "SoccerStrideChoiceUC743.h"
 #include "SoccerStrideDriveUC75.h"
+#include "SoccerStrideSequenceUC76.h"
 #include "ThirdPersonCppCharacter.generated.h"
 
 class ASoccerBall;
@@ -55,7 +56,7 @@ class THIRDPERSONCPP_API AThirdPersonCppCharacter : public ASoccerCharacterBase
 public:
 	AThirdPersonCppCharacter();
     // Called only from the AnimInstance game-thread pre-update.
-    float ReadStrideNodeUC75(bool& bBody752) { bBody752=Stride75.Mode==1; Stride75.Seen=true; return Stride75.Amount; }
+    float ReadStrideNodeUC75(bool& bBody752) { bBody752=(Stride75.Mode==1 || Stride75.Mode==3); Stride75.Seen=true; return Stride75.Amount; }
 	void BindRondoBall(ASoccerBall* NewBall);
 
 	virtual void Tick(float DeltaTime) override;
@@ -1601,6 +1602,7 @@ private:
     FObservationUC755 ObservationsUC755[8];
     uint32 CursorUC755=0;
     FCalibrationUC753 CalibrationUC753;
+    SoccerStrideSequenceUC76::FSequence Sequence76;
     uint32 OrderUC741=0, ActiveOrderUC741=0;
     int32 LegUC741(UAnimMontage* Clip741) const;
     void PlanUC741(const SoccerStepPredictionUC73::FInput& I741,float Damping741,float Stop741);

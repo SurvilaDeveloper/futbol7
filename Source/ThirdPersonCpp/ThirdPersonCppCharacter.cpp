@@ -1024,7 +1024,7 @@ namespace SoccerCadenceUC72
 namespace SoccerDriveConfig75
 {
     TAutoConsoleVariable<int32> Mode(TEXT("Soccer.UC75.Mode"),0,
-        TEXT("0 natural, 1 fixed test, 2 editor automatic running shots."));
+        TEXT("0 natural, 1 fixed test, 2 editor automatic running shots, 3 editor UC76 step sequence."));
     TAutoConsoleVariable<float> Percent(TEXT("Soccer.UC75.Percent"),5.f,
         TEXT("Fixed shortening percent, clamped to 0..50 in mode 1 only."));
     TAutoConsoleVariable<int32> Sync(TEXT("Soccer.UC75.Sync"),1,
@@ -1069,6 +1069,37 @@ void AThirdPersonCppCharacter::UpdateCadenceUC72(float Dt72)
     Stride75.Base=Why72==0?SoccerCadenceUC72::Smooth72(Stride75.Base,Goal72,Dt72):1.f;
     Stride75.Tick(Mode75,SoccerDriveConfig75::Percent.GetValueOnGameThread(),
         SoccerDriveConfig75::Sync.GetValueOnGameThread()!=0,Why72==0 && Speed72>=190.f,Dt72,Active75);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    auto& Seq76=Sequence76;
+    if (Seq76.Running())
+    {
+        const FVector Vel76=GetVelocity();
+        int32 End76=0;
+        if (Mode75!=3 || !Stride75.Connected || !SoccerDriveConfig75::Sync.GetValueOnGameThread()) End76=1;
+        else if (Why72!=0 || PendingKickMode!=ESoccerPendingKickMode::KickAndRelease) End76=2;
+        else if (OrderUC741!=Seq76.Order || !IsValid(ControlledBall) ||
+            ControlledBall->GetUniqueID()!=Seq76.Ball || ControlledBall->GetTrajectoryRevision()!=Seq76.Revision ||
+            PendingKickTarget.ContainsNaN() || FMath::Abs(PendingKickTarget.X-Seq76.AimX)>1.f ||
+            FMath::Abs(PendingKickTarget.Y-Seq76.AimY)>1.f) End76=3;
+        else if (Speed72<930.f || Speed72>985.f ||
+            Vel76.X*Seq76.AxisX+Vel76.Y*Seq76.AxisY<.985f*Speed72) End76=4;
+        else if (!(Dt72>0.f && Dt72<=.080f)) End76=5;
+        else
+        {
+            Stride75.Goal=.01f*Seq76.Plan->CutPercent(Seq76.Index);
+            Stride75.Extra=Seq76.Advance(Dt72);
+            Stride75.Amount=1.f-1.f/Stride75.Extra;
+            if (!Seq76.Running()) End76=6;
+        }
+        if (End76)
+        {
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76_END"),
+                FString::Printf(TEXT("order=%u src=%u reason=%d why=%d completed=%d elapsedMs=%.3f speed=%.2f"),
+                Seq76.Order,Seq76.Source,End76,Why72,Seq76.Index,1000.f*Seq76.Elapsed,Speed72));
+            Seq76.Index=Seq76.Plan->Count;
+        }
+    }
+#endif
     HumanCadenceUC72=Stride75.Base*Stride75.Extra;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     CadenceReasonUC72=Why72;
@@ -3629,7 +3660,7 @@ void AThirdPersonCppCharacter::TraceStepUC73(const SoccerStrideAuditUC71::FSampl
             Stop731=Ball73->GetRollingStopSpeed34393();
         else Damping731=-1.f;
         if (CVarProbeUC755.GetValueOnGameThread() && CVarCalibrationUC753.GetValueOnGameThread() &&
-            SoccerTraceBridge83::Active() && CalibrationUC753.LandId==I73.Id && I73.Id &&
+            (SoccerTraceBridge83::Active() || Stride75.Mode==3) && CalibrationUC753.LandId==I73.Id && I73.Id &&
             !bIsChargingKickRelease && !PendingKickTarget.ContainsNaN() && !PendingKickTarget.IsNearlyZero() &&
             (PendingKickMode==ESoccerPendingKickMode::KickAndRelease ||
              PendingKickMode==ESoccerPendingKickMode::KickAndFollow))
@@ -3667,6 +3698,19 @@ void AThirdPersonCppCharacter::TraceStepUC73(const SoccerStrideAuditUC71::FSampl
                     OrderUC741,I73.Id,J755+1,P755->FinalSupport(Leg755),P755->ExpectedKicker(Leg755),
                     int(E755.Pick==J755+1),P755->CutPercent(0),P755->CutPercent(1),P755->CutPercent(2),
                     P755->CutPercent(3),P755->DistanceCm(),P755->DistanceCm()-E755.Need,P755->DurationMs()));
+            }
+            auto& Run76=Sequence76;
+            if (Stride75.Mode==3 && Intent755==1 && Stride75.Connected && !CadenceReasonUC72 &&
+                SoccerDriveConfig75::Sync.GetValueOnGameThread() && IsValid(ControlledBall) &&
+                E755.Pick>=2 && Run76.Begin(E755.Options[E755.Pick-1],OrderUC741,I73.Id,Leg755,Wanted755,E755.Side))
+            {
+                Run76.Ball=I73.BallId; Run76.Revision=I73.Revision;
+                Run76.AimX=PendingKickTarget.X; Run76.AimY=PendingKickTarget.Y;
+                Run76.AxisX=E755.Axis.X; Run76.AxisY=E755.Axis.Y;
+                Run76.X=In73.Body.X; Run76.Y=In73.Body.Y; Run76.Start=In73.Time;
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76_START"),
+                    FString::Printf(TEXT("order=%u src=%u steps=%d initial=%d want=%d phase=%.5f side=%.2f durationMs=%.2f"),
+                    Run76.Order,Run76.Source,E755.Pick,Leg755,Wanted755,I73.Phase,E755.Side,Run76.Plan->DurationMs()));
             }
             if (E755.Available)
             {
@@ -4241,7 +4285,7 @@ void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float Grou
         }
     }
     const uint32 Id71=StrideTraceUC7.Sample;
-    if (CVarCalibrationUC753.GetValueOnGameThread() && SoccerTraceBridge83::Active())
+    if (CVarCalibrationUC753.GetValueOnGameThread() && (SoccerTraceBridge83::Active() || Stride75.Mode==3))
     {
         auto& Cal753=CalibrationUC753;
         const float Dt753=S71.Time-Cal753.Previous;
@@ -4276,6 +4320,14 @@ void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float Grou
                 Cal753.LandLeg=Leg753;
                 Cal753.LandTime=S71.Time;
                 Cal753.LandId=Id71;
+                const auto& Run76=Sequence76;
+                if (Run76.Running() && Run76.Order==OrderUC741)
+                {
+                    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76_LAND"),
+                        FString::Printf(TEXT("order=%u src=%u sample=%u leg=%d completed=%d elapsedMs=%.3f forward=%.2f phase=%.5f"),
+                        Run76.Order,Run76.Source,Id71,Leg753,Run76.Index,1000.f*(S71.Time-Run76.Start),
+                        (S71.Body.X-Run76.X)*Run76.AxisX+(S71.Body.Y-Run76.Y)*Run76.AxisY,Clock73));
+                }
             }
             SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC753_LAND"),
                 FString::Printf(TEXT("sample=%u order=%u leg=%d run=%d flat=%u notify=%u mask=%u dtMs=%.2f speed=%.2f phase=%.6f floor=%.2f"),
@@ -4318,7 +4370,7 @@ void AThirdPersonCppCharacter::TracePostUC7()
     auto& S7=StrideTraceUC7;
     auto& Q7=FlightProbeUC7;
     USkeletalMeshComponent* M7=GetMesh();
-    if (!CVarStrideAuditUC7.GetValueOnGameThread() || (!SoccerTraceBridge83::Active() && Stride75.Mode!=2) ||
+    if (!CVarStrideAuditUC7.GetValueOnGameThread() || (!SoccerTraceBridge83::Active() && Stride75.Mode!=2 && Stride75.Mode!=3) ||
         !IsValid(M7) || !IsValid(GetCapsuleComponent()) || !IsValid(GetCharacterMovement()))
     {
         CadenceReportedUC72=-1;
@@ -4430,7 +4482,7 @@ void AThirdPersonCppCharacter::TracePostUC7()
             Missing7,Direct7,*M7->GetComponentScale().ToString(),*Map7));
     }
     if (Now7<S7.Next) return;
-    const float Interval7=1.f/FMath::Clamp(CVarStrideHzUC7.GetValueOnGameThread(),10.f,60.f);
+    const float Interval7=Stride75.Mode==3?1.f/60.f:1.f/FMath::Clamp(CVarStrideHzUC7.GetValueOnGameThread(),10.f,60.f);
     S7.Next=(S7.Next+Interval7>Now7?S7.Next:Now7)+Interval7;
     const float Dt7=S7.Last>=0.f?Now7-S7.Last:0.f;
     if (!S7.RigOK) { S7.Last=Now7; return; }
@@ -4470,7 +4522,7 @@ void AThirdPersonCppCharacter::TracePostUC7()
         SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC75_DRIVE"),
             FString::Printf(TEXT("sample=%u mode=%d node=%d why=%d speed=%.2f goal=%.4f cut=%.4f base=%.5f extra=%.5f rate=%.5f order=%u active=%d"),
             S7.Sample,Stride75.Mode,int(Stride75.Connected),CadenceReasonUC72,V7.Size2D(),Stride75.Goal,
-            Stride75.Amount,Stride75.Base,Stride75.Extra,HumanCadenceUC72,OrderUC741,int(Stride75.Until>=0.f)));
+            Stride75.Amount,Stride75.Base,Stride75.Extra,HumanCadenceUC72,OrderUC741,int(Stride75.Until>=0.f || Sequence76.Running() || (Stride75.Mode==3 && Stride75.Amount>0.f))));
     }
     if (Stride75.Mode==1 && SoccerTraceBridge83::Active())
     {
