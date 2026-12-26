@@ -1591,6 +1591,15 @@ private:
         float Radius=0.f,ImpactTime=0.f;
         FVector Center=FVector(0.f,0.f,0.f);
     };
+    struct FObservationUC755
+    {
+        uint32 Source=0,Order=0,BallId=0;
+        int32 Revision=-1,Intent=0,Pick=0,Expected=-1;
+        float Time=0.f,Duration=0.f,AimX=0.f,AimY=0.f;
+        SoccerStepPredictionUC73::P73 Axis,Body,Ball;
+    };
+    FObservationUC755 ObservationsUC755[8];
+    uint32 CursorUC755=0;
     FCalibrationUC753 CalibrationUC753;
     uint32 OrderUC741=0, ActiveOrderUC741=0;
     int32 LegUC741(UAnimMontage* Clip741) const;

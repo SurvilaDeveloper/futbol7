@@ -2,6 +2,7 @@
 #include "ThirdPersonCppCharacter.h"
 #include "SoccerShotPoseUC685.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+#include "SoccerStrideProbeUC755.h"
 #include "SoccerPhaseUC742.h"
 #include "SoccerPreKickUC741.h"
 #include "SoccerLastStepUC74.h"
@@ -3577,6 +3578,7 @@ namespace
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarProbeUC755(TEXT("Soccer.UC755.Audit"),1,TEXT("Passive table lookup at observed landings during capture."));
     TAutoConsoleVariable<int32> CVarCalibrationUC753(TEXT("Soccer.UC753.Audit"),1,TEXT("Passive foot placement and timing during an active trace."));
     TAutoConsoleVariable<int32> CVarChoiceUC743(TEXT("Soccer.UC743.Audit"),1,TEXT("Passive protected stride choice. Requires UC742."));
     TAutoConsoleVariable<int32> CVarPhaseUC742(TEXT("Soccer.UC742.Audit"),1,TEXT("Passive stride phase alternatives. Requires UC741."));
@@ -3626,6 +3628,60 @@ void AThirdPersonCppCharacter::TraceStepUC73(const SoccerStrideAuditUC71::FSampl
         if (I73.BallId && Ball73->GetRollingDribbleModel34391(Scale731,Damping731))
             Stop731=Ball73->GetRollingStopSpeed34393();
         else Damping731=-1.f;
+        if (CVarProbeUC755.GetValueOnGameThread() && CVarCalibrationUC753.GetValueOnGameThread() &&
+            SoccerTraceBridge83::Active() && CalibrationUC753.LandId==I73.Id && I73.Id &&
+            !bIsChargingKickRelease && !PendingKickTarget.ContainsNaN() && !PendingKickTarget.IsNearlyZero() &&
+            (PendingKickMode==ESoccerPendingKickMode::KickAndRelease ||
+             PendingKickMode==ESoccerPendingKickMode::KickAndFollow))
+        {
+            namespace Probe755=SoccerStrideProbeUC755;
+            const int32 Intent755=PendingKickMode==ESoccerPendingKickMode::KickAndRelease?1:2;
+            const int32 Leg755=CalibrationUC753.LandLeg;
+            const float Offset755=69.3f; // provisional for non-frontal shots and self passes
+            auto E755=Probe755::Predict(I73,Leg755,Damping731,Stop731,Offset755);
+            int32 Wanted755=-1;
+            UAnimMontage* Clip755=nullptr;
+            if (E755.Status==Probe755::Ready)
+            {
+                const FVector At755(E755.Ball.X,E755.Ball.Y,E755.Ball.Z);
+                const FVector Direction755(E755.Axis.X,E755.Axis.Y,0.f);
+                float Unused755=0.f;
+                Clip755=SelectKickMontageForPose6AO5(PendingKickTarget,At755,Direction755,true,Unused755);
+                Wanted755=LegUC741(Clip755);
+                Probe755::Choose(E755,Leg755,Wanted755);
+            }
+            const bool Ref755=Intent755==1 && (Clip755 && (Clip755==RunningLeftLegPassMontage ||
+                Clip755==RunningRightLegPassMontage)) && Probe755::Base::XY(I73.BallVelocity,Probe755::Point{})<=1.f;
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC755_QUERY"),
+                FString::Printf(TEXT("order=%u src=%u ballId=%u rev=%d intent=%d land=%d speed=%.2f status=%d mask=%u phase=%.5f ref=%d offset=%.2f need=%.3f side=%.3f etaMs=%.3f axis=%.5f/%.5f body=%.2f/%.2f ball=%.2f/%.2f target=%.2f/%.2f clip=%s want=%d options=%u compatible=%u pick=%d"),
+                OrderUC741,I73.Id,I73.BallId,I73.Revision,Intent755,Leg755,In73.Speed,int(E755.Status),
+                I73.Mask,I73.Phase,int(Ref755),Offset755,E755.Need,E755.Side,1000.f*E755.Seconds,
+                E755.Axis.X,E755.Axis.Y,E755.Body.X,E755.Body.Y,E755.Ball.X,E755.Ball.Y,
+                PendingKickTarget.X,PendingKickTarget.Y,*GetNameSafe(Clip755),Wanted755,E755.Available,E755.Compatible,E755.Pick));
+            for (int32 J755=0;J755<Probe755::Table::MaxSteps;++J755)
+            {
+                const auto* P755=E755.Options[J755];
+                if (!P755) continue;
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC755_OPTION"),
+                    FString::Printf(TEXT("order=%u src=%u steps=%d support=%d kick=%d selected=%d cuts=%.1f/%.1f/%.1f/%.1f distance=%.3f error=%.3f ms=%.3f"),
+                    OrderUC741,I73.Id,J755+1,P755->FinalSupport(Leg755),P755->ExpectedKicker(Leg755),
+                    int(E755.Pick==J755+1),P755->CutPercent(0),P755->CutPercent(1),P755->CutPercent(2),
+                    P755->CutPercent(3),P755->DistanceCm(),P755->DistanceCm()-E755.Need,P755->DurationMs()));
+            }
+            if (E755.Available)
+            {
+                auto& O755=ObservationsUC755[CursorUC755++%8u];
+                O755.Source=I73.Id; O755.Order=OrderUC741; O755.BallId=I73.BallId;
+                O755.Revision=I73.Revision; O755.Intent=Intent755; O755.Time=In73.Time;
+                O755.AimX=PendingKickTarget.X; O755.AimY=PendingKickTarget.Y;
+                O755.Body=E755.Body; O755.Ball=E755.Ball; O755.Axis=E755.Axis;
+                O755.Pick=E755.Pick;
+                const auto* Pick755=E755.Pick?E755.Options[E755.Pick-1]:nullptr;
+                O755.Expected=Pick755?Pick755->ExpectedKicker(Leg755):-1;
+                O755.Duration=Pick755?Pick755->DurationMs()*.001f:E755.Seconds;
+                if (Pick755) O755.Body=Probe755::Base::Project(In73.Body,E755.Axis,Pick755->DistanceCm());
+            }
+        }
         PlanUC741(I73,Damping731,Stop731);
         StepAuditUC731.Push(I73,Damping731,Stop731,[this,Ball73,Damping731,Stop731](const SoccerStepAuditUC731::FShot& Shot731,
             int Status731,const SoccerStepAuditUC731::Input& Before731,const SoccerStepAuditUC731::Input& Now731)
@@ -3879,6 +3935,39 @@ void AThirdPersonCppCharacter::TraceBoundaryUC741(int32 Stage741,UAnimMontage* C
             Cal753.ImpactTime=Now753;
             Cal753.Center=Center741;
         }
+    }
+    // Compare at commitment, before the capsule stops and ball revision changes.
+    // Later stage 4 is correlated via UC753_TIMING, never counted twice.
+    if (CVarProbeUC755.GetValueOnGameThread() && (Stage741==2 || Stage741==3 || Stage741==5))
+    {
+        namespace Probe755=SoccerStrideProbeUC755;
+        const int32 Actual755=LegUC741(Clip741);
+        const int32 Intent755=PendingKickMode==ESoccerPendingKickMode::KickAndRelease?1:
+            (PendingKickMode==ESoccerPendingKickMode::KickAndFollow?2:0);
+        const Probe755::Point Body755{Body741.X,Body741.Y,Body741.Z};
+        const Probe755::Point Ball755{Center741.X,Center741.Y,Center741.Z};
+        int32 Matched755=0;
+        for (auto& O755:ObservationsUC755)
+        {
+            if (!O755.Source) continue;
+            const float Age755=GetWorld()->GetTimeSeconds()-O755.Time;
+            unsigned Flags755=0;
+            if (Age755<0.f || Age755>1.25f) Flags755|=1u;
+            if (O755.Order!=OrderUC741 || O755.Intent!=Intent755) Flags755|=2u;
+            if (O755.BallId!=ControlledBall->GetUniqueID() || O755.Revision!=ControlledBall->GetTrajectoryRevision()) Flags755|=4u;
+            if (FMath::Abs(O755.AimX-Aim741.X)>1.f || FMath::Abs(O755.AimY-Aim741.Y)>1.f) Flags755|=8u;
+            if (!Flags755) ++Matched755;
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC755_COMPARE"),
+                FString::Printf(TEXT("order=%u srcOrder=%u src=%u stage=%d flags=%u pick=%d expected=%d actual=%d dtMs=%.3f bodyF=%.3f bodyR=%.3f ballF=%.3f ballR=%.3f"),
+                OrderUC741,O755.Order,O755.Source,Stage741,Flags755,O755.Pick,O755.Expected,Actual755,
+                (Age755-O755.Duration)*1000.f,Probe755::Along(Body755,O755.Body,O755.Axis),
+                Probe755::Across(Body755,O755.Body,O755.Axis),Probe755::Along(Ball755,O755.Ball,O755.Axis),
+                Probe755::Across(Ball755,O755.Ball,O755.Axis)));
+            O755.Source=0;
+        }
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC755_RESULT"),
+            FString::Printf(TEXT("order=%u sample=%u stage=%d intent=%d actual=%d matched=%d"),
+            OrderUC741,StrideTraceUC7.Sample,Stage741,Intent755,Actual755,Matched755));
     }
 }
 
@@ -4239,6 +4328,8 @@ void AThirdPersonCppCharacter::TracePostUC7()
         if (StepTrackerUC73.Prev.Id) StepTrackerUC73=SoccerStepPredictionUC73::FTracker();
         if (TrackerUC71.Ready) TrackerUC71=SoccerStrideAuditUC71::FTracker();
         BlockedUntilUC71=-1.f;
+        for (auto& O755:ObservationsUC755) O755.Source=0;
+        CursorUC755=0;
         CalibrationUC753=FCalibrationUC753();
         if (S7.Last>=0.f) S7=FStrideTraceUC7();
         Q7.Attempt=0;
