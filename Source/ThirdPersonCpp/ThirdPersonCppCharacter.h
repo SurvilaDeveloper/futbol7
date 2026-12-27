@@ -1653,6 +1653,21 @@ private:
         FVector Player=FVector::ZeroVector, Velocity=FVector::ZeroVector;
         TArray<FSoccerBallTrajectorySample> Path;
     };
+    struct FContactAudit7615
+    {
+        uint32 Sequence=0, Id=0, Charge=0, Touch=0, ScanCharge=0;
+        float Time=-1.f, ScanTime=-1.f;
+        int32 Instance=INDEX_NONE;
+        TWeakObjectPtr<ASoccerBall> Ball;
+        TWeakObjectPtr<UAnimMontage> Clip;
+        FVector Start=FVector::ZeroVector;
+        TArray<FSoccerBallTrajectorySample> Path;
+    };
+    FContactAudit7615 ContactAudit7615;
+    void AuditShotUC7615(const FVector& Target15,UAnimMontage* Selected15,bool Direct15,
+        const FShotForecastUC683* Approach15);
+    void BindShotUC7615(UAnimMontage* Played15);
+    void ObserveShotUC7615();
     struct FShotAuditUC683
     {
         TWeakObjectPtr<ASoccerBall> Ball;
