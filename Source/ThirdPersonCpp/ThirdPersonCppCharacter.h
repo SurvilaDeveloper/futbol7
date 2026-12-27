@@ -458,6 +458,17 @@ protected:
         bool Active=false;
     };
     FShotWaitUC682 ShotWaitUC682;
+    struct FShotGate7616
+    {
+        TWeakObjectPtr<ASoccerBall> Ball;
+        uint32 Serial=0,Last=0;
+        float Adjust=-1.f,Retry=-1.f;
+    };
+    FShotGate7616 Gate7616;
+    void RememberShotUC7616();
+    void ArmShotRetryUC7616();
+    bool StopStaleShotUC7616();
+    bool PrepareShotUC7616(UAnimMontage*& Clip16);
     bool bRetriedRunning7613=false;
     bool bLimitShotRetry76131=false;
     float SetupUntil76131=-1.f;
