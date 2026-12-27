@@ -277,6 +277,10 @@ protected:
 		ESoccerHumanPassRequestType RequestType
 	);
 
+    void ReplaceGroundShotUC76132();
+    bool UsePowerVisualUC7614() const;
+    UAnimMontage* PowerVisualUC7614(const FVector& Aim7614,const FVector& Ball7614,
+        const FVector& Forward7614,bool Moving7614,float Effective7614,bool VisualOnly7614) const;
 	void MoveTowardBall();
 	void MoveTowardAerialPreparation();
 	bool TryStartHumanAerialApproach(
@@ -445,6 +449,7 @@ protected:
         int32 WindowLeg85=INDEX_NONE;
         float First85=-1.f, Last85=-1.f, InitialKick85=-999.f;
         FVector Origin85=FVector::ZeroVector;
+        int32 RunningLeg7613=INDEX_NONE;
         int32 ReachSide78=INDEX_NONE;
         float StandCursor77=-1.f;
         float FootAge75=-1.f;
@@ -453,6 +458,9 @@ protected:
         bool Active=false;
     };
     FShotWaitUC682 ShotWaitUC682;
+    bool bRetriedRunning7613=false;
+    bool bLimitShotRetry76131=false;
+    float SetupUntil76131=-1.f;
     const TCHAR* CheckWindowUC68785(UAnimMontage* Clip85,int32 Leg85,float Initial85,float Live85,
         float Age85,float Step85,float& First85,float& Last85,float TrialMargin851=-1.f,
         bool bLateral852=false,bool bAdaptive761=false) const;
