@@ -1,6 +1,7 @@
 ﻿// ThirdPersonCppCharacter.cpp
 #include "ThirdPersonCppCharacter.h"
 #include "SoccerContactUC761.h"
+#include "SoccerChargeUC7612.h"
 #include "SoccerReverseShotUC7611.h"
 #include "SoccerShotPoseUC685.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
@@ -2930,10 +2931,26 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 
 	if (DistanceToBall <= RequiredDistanceToBall && bCanPossessBall && bWithinContact3432)
 	{
-		if (!bHasPendingKick)
-		{
-			const bool bShouldApplyInitialClickReception =
-				bInitialClickControlledReceptionPending;
+        // A provisional target from the aerial search or an earlier order is
+        // not permission to strike. Use the existing real-contact possession path.
+        const bool bHeld7612=SoccerChargeUC7612::Hold(Stride75.Mode,bIsChargingKickRelease,
+            PendingKickMode==ESoccerPendingKickMode::KickAndRelease,bRestart3432);
+        const bool bControl7612=bHeld7612 && SoccerChargeUC7612::Control(bHeld7612,
+            bHumanJumpHeaderRequestActive,IsAerialActionQueuedOrPlaying(),bIsHumanStealAttemptActive,
+            IsBallAtPlayablePossessionHeight(ControlledBall));
+        if (!bHasPendingKick || bControl7612)
+        {
+            const bool bShouldApplyInitialClickReception =
+                bInitialClickControlledReceptionPending && !bControl7612;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+            if (bControl7612 && !bLoggedHold7612)
+            {
+                bLoggedHold7612=true;
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7612_HOLD"),
+                    FString::Printf(TEXT("chargeId=%u order=%u route=CONTROL charge=%.4f distance=%.2f"),
+                    Charge7612,OrderUC741,GetCurrentKickChargePercent(),DistanceToBall));
+            }
+#endif
 
 			PossessBall();
 
@@ -4582,12 +4599,84 @@ void AThirdPersonCppCharacter::TracePostUC7()
         Ground7,Root7,*GetNameSafe(Clip7),L7,R7,int32(Charging7),Charge7,WindowUC6872.Attempt,*Pose7));
 }
 
+void AThirdPersonCppCharacter::BeginContact7612(UAnimMontage* Clip7612,const TCHAR* Reason7612,float Lead7612)
+{
+    Contact7612=FContactUC7612();
+    if (!SoccerTraceBridge83::Active() || !IsValid(ControlledBall) || !GetWorld() ||
+        !IsValid(Clip7612) || !GetMesh()) return;
+    UAnimInstance* Anim7612=GetMesh()->GetAnimInstance();
+    auto* Inst7612=Anim7612?Anim7612->GetActiveInstanceForMontage(Clip7612):nullptr;
+    if (!Inst7612) return;
+    auto& C7612=Contact7612;
+    C7612.Clip=Clip7612;
+    C7612.Ball=ControlledBall;
+    C7612.Id=++Serial7612;
+    C7612.Order=OrderUC741;
+    C7612.Charge=Charge7612;
+    C7612.Instance=Inst7612->GetInstanceID();
+    C7612.Leg=LegUC741(Clip7612);
+    C7612.Start=GetWorld()->GetTimeSeconds()-Lead7612;
+    C7612.Radius=ControlledBall->GetBallRadiusCm();
+    C7612.Speed=ControlledBall->GetBallPhysicsVelocity().Size2D();
+    C7612.Flat=CalibrationUC753.Flat;
+    SOCCER_TRACE_EVENT83(this,0,C7612.Instance,TEXT("HUMAN_UC7612_BEGIN"),
+        FString::Printf(TEXT("id=%u chargeId=%u order=%u reason=%s clip=%s leg=%d charging=%d ballSpeed=%.3f stationary=%d leadMs=%.2f lastLand=%d flat=%u"),
+        C7612.Id,C7612.Charge,C7612.Order,Reason7612,*GetNameSafe(Clip7612),C7612.Leg,
+        int(bIsChargingKickRelease),C7612.Speed,int(C7612.Speed<=1.f),Lead7612*1000.f,CalibrationUC753.LandLeg,C7612.Flat));
+}
+
+void AThirdPersonCppCharacter::ObserveContact7612()
+{
+    auto& C7612=Contact7612;
+    if (!C7612.Id) return;
+    const float Now7612=GetWorld()->GetTimeSeconds();
+    const float Age7612=Now7612-C7612.Start;
+    const float After7612=C7612.Hit>=0.f?Now7612-C7612.Hit:-1.f;
+    UAnimInstance* Anim7612=GetMesh()?GetMesh()->GetAnimInstance():nullptr;
+    UAnimMontage* Clip7612=C7612.Clip.Get();
+    auto* Inst7612=Anim7612 && Clip7612?Anim7612->GetActiveInstanceForMontage(Clip7612):nullptr;
+    ASoccerBall* Ball7612=C7612.Ball.Get();
+    if (!SoccerTraceBridge83::Active() || !Inst7612 || Inst7612->GetInstanceID()!=C7612.Instance ||
+        !SoccerChargeUC7612::InWindow(Age7612,After7612) || !Ball7612 || !GetCapsuleComponent() ||
+        (C7612.Hit<0.f && ControlledBall!=Ball7612))
+    {
+        C7612.Id=0;
+        return;
+    }
+    FFeetUC684 Pose7612;
+    if (!CaptureFeetUC684(Pose7612)) return;
+    const FTransform Body7612=GetActorTransform();
+    const FVector Live7612=Ball7612->GetActorLocation();
+    // After launch, also measure against a hypothetical continuation of the incoming ball.
+    const FVector Ref7612=C7612.Hit<0.f?Live7612:C7612.Point+C7612.Incoming*After7612;
+    const float Floor7612=GetActorLocation().Z-GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    uint32 Flat7612=0;
+    for (int32 J7612=0;J7612<2;++J7612)
+    {
+        const FVector A7612=Body7612.TransformPosition(Pose7612.P[2*J7612]);
+        const FVector B7612=Body7612.TransformPosition(Pose7612.P[2*J7612+1]);
+        const float Real7612=SoccerTurnPlanner3422::SegmentDistance(Live7612,A7612,B7612)-C7612.Radius;
+        const float Estimated7612=SoccerTurnPlanner3422::SegmentDistance(Ref7612,A7612,B7612)-C7612.Radius;
+        const uint32 Bit7612=1u<<J7612;
+        const bool Was7612=(C7612.Flat&Bit7612)!=0;
+        const bool Low7612=SoccerChargeUC7612::Low(A7612.Z-Floor7612,B7612.Z-Floor7612,Was7612);
+        if (Low7612) Flat7612|=Bit7612;
+        SOCCER_TRACE_EVENT83(this,0,C7612.Instance,TEXT("HUMAN_UC7612_POSE"),
+            FString::Printf(TEXT("id=%u order=%u leg=%d kick=%d ageMs=%.3f afterMs=%.3f cursor=%.5f weight=%.4f liveGap=%.3f refGap=%.3f ankleZ=%.3f toeZ=%.3f low=%d land=%d"),
+            C7612.Id,C7612.Order,J7612,C7612.Leg,Age7612*1000.f,C7612.Hit>=0.f?After7612*1000.f:-1.f,
+            Anim7612->Montage_GetPosition(Clip7612),Inst7612->GetWeight(),Real7612,Estimated7612,
+            A7612.Z-Floor7612,B7612.Z-Floor7612,int(Low7612),int(Low7612 && !Was7612)));
+    }
+    C7612.Flat=Flat7612;
+}
+
 void AThirdPersonCppCharacter::PostShotUC684(UWorld* World684,ELevelTick,float)
 {
     if (!World684 || World684!=GetWorld()) return;
     ComparePose93();
     TraceStrideClock92(true);
     TracePostUC7();
+    ObserveContact7612();
     if (WindowUC6872.Attempt)
     {
         MarkShotUC6872(TEXT("POST"),WindowUC6872.Closed?TEXT("CLOSED"):TEXT("ACTIVE"));
@@ -6361,6 +6450,11 @@ bool AThirdPersonCppCharacter::ValidLeadUC68791() const
 
 void AThirdPersonCppCharacter::UpdateLeadUC68791(bool bReady91,bool bAllowed91)
 {
+    if (Stride75.Mode==3 && bIsChargingKickRelease)
+    {
+        EndLeadUC68791(TEXT("CHARGING7612"));
+        return;
+    }
     if (Early91.Instance==INDEX_NONE && (!CVarEarlyUC68791.GetValueOnGameThread() || bReady91)) return;
     CheckedFrame91=GFrameCounter;
     bAllowed91=bAllowed91 && IsHumanBallActionAllowedNow() && (!IsValid(MatchManager) ||
@@ -6453,6 +6547,9 @@ void AThirdPersonCppCharacter::UpdateLeadUC68791(bool bReady91,bool bAllowed91)
         auto* Inst91=Anim91->GetActiveInstanceForMontage(Clip91);
         if (!Inst91) return;
         bEarlyBlocked91=false;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        BeginContact7612(Clip91,TEXT("LEAD"),0.f);
+#endif
         Early91.Instance=Inst91->GetInstanceID();
         Early91.Clip=Clip91;
         Early91.Ball=ControlledBall;
@@ -15842,6 +15939,14 @@ void AThirdPersonCppCharacter::StartChargedKickRelease()
 	 * head contact about 1.23 seconds after it begins. Arm and search on press,
 	 * while release remains responsible for final aim and power.
 	 */
+    if (Stride75.Mode==3 && Early91.Instance!=INDEX_NONE) EndLeadUC68791(TEXT("CHARGING7612"));
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    ++Charge7612;
+    bLoggedHold7612=false;
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7612_PRESS"),
+        FString::Printf(TEXT("chargeId=%u order=%u pending=%d state=%d"),Charge7612,OrderUC741,
+        int(PendingKickMode),int(SoccerControlState)));
+#endif
 	const bool bArmedAerial6AO1 = ArmHumanJumpHeaderRequestFromCurrentInput();
 	if (bHumanAerialCalibrationLog6AO1 && !bArmedAerial6AO1 && (HasPendingHumanAerialPass6AO1() || HasHumanAirborneBall6AO1()))
 		UE_LOG(LogTemp, Display, TEXT("[HumanAerial6AO1] RIGHT NOT ARMED state=%d pendingPass=%d"), int32(SoccerControlState), HasPendingHumanAerialPass6AO1());
@@ -15881,6 +15986,11 @@ void AThirdPersonCppCharacter::FinishChargedKickRelease()
 	const float ChargePercent = GetCurrentKickChargePercent();
 	bIsChargingKickRelease = false;
 
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7612_RELEASE"),
+        FString::Printf(TEXT("chargeId=%u order=%u charge=%.4f state=%d header=%d held=%d"),
+        Charge7612,OrderUC741,ChargePercent,int(SoccerControlState),int(bHumanJumpHeaderRequestActive),int(bLoggedHold7612)));
+#endif
 	const float ChargedHorizontalSpeed = FMath::Lerp(
 		KickChargeMinHorizontalSpeed,
 		KickChargeMaxHorizontalSpeed,
@@ -16362,6 +16472,22 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 		IsValid(MatchManager) &&
 		MatchManager->CanHumanFootRestartTakerExecuteNow(this);
 
+    // All grounded entry points, including steals and prepared touches.
+    if (SoccerChargeUC7612::Hold(Stride75.Mode,bIsChargingKickRelease,
+        PendingKickMode==ESoccerPendingKickMode::KickAndRelease,bHumanRestartExecution))
+    {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (!bLoggedHold7612)
+        {
+            bLoggedHold7612=true;
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7612_HOLD"),
+                FString::Printf(TEXT("chargeId=%u order=%u route=EXECUTE charge=%.4f distance=%.2f"),
+                Charge7612,OrderUC741,GetCurrentKickChargePercent(),
+                FVector::Dist2D(GetActorLocation(),ControlledBall->GetActorLocation())));
+        }
+#endif
+        return;
+    }
 	const bool bImmediateChargedShot6AO54 = bImmediateChargedFootShot6AO54 &&
 		!bHumanRestartExecution && !bIsChargingKickRelease &&
 		PendingKickMode == ESoccerPendingKickMode::KickAndRelease && bHasPendingKickHorizontalSpeedOverride;
@@ -16751,6 +16877,12 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 			if (!RegisterDirect34392()) return;
 		}
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (bUseChargedTrajectory && !bHumanRestartExecution)
+        {
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7612_DIRECT"),
+                FString::Printf(TEXT("chargeId=%u order=%u charging=%d ballSpeed=%.3f"),
+                Charge7612,OrderUC741,int(bIsChargingKickRelease),ControlledBall->GetBallPhysicsVelocity().Size2D()));
+        }
         if (!bHumanRestartExecution) TraceBoundaryUC741(5,nullptr,IntendedTarget34393,0.f);
 #endif
 		AutoPassGeometryWait34392 = AutoPassGeometryLast34392 = -1.f;
@@ -17037,6 +17169,20 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	);
 
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (bUseChargedTrajectory && !bHumanRestartExecution)
+    {
+        const TCHAR* Route7612=Elapsed91>0.f?TEXT("LEAD_COMMIT"):bPlannedFreeShot6AO5?TEXT("PLAN"):
+            bImmediateChargedShot6AO54?TEXT("IMMEDIATE"):TEXT("STANDARD");
+        if (MontagePlayResult>0.f && !(Elapsed91>0.f && Contact7612.Id &&
+            Contact7612.Clip.Get()==KickMontage && Contact7612.Order==ActiveOrderUC741 &&
+            Contact7612.Ball.Get()==ControlledBall && Contact7612.Hit<0.f))
+            BeginContact7612(KickMontage,Route7612,Elapsed91);
+        if (MontagePlayResult<=0.f) Contact7612.Id=0;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7612_COMMIT"),
+            FString::Printf(TEXT("id=%u chargeId=%u order=%u route=%s decision=%s charging=%d played=%d delayMs=%.3f clip=%s"),
+            Contact7612.Id,Charge7612,ActiveOrderUC741,Route7612,Decision86,int(bIsChargingKickRelease),
+            int(MontagePlayResult>0.f),ImpactDelay*1000.f,*GetNameSafe(KickMontage)));
+    }
     if (!bHumanRestartExecution && MontagePlayResult<=0.f) TraceBoundaryUC741(6,KickMontage,ActiveKickTarget,0.f);
     if (WindowUC6872.Attempt && WindowUC6872.Attempt==ShotAuditUC683.Attempt)
     {
@@ -18424,6 +18570,18 @@ void AThirdPersonCppCharacter::ApplyPendingImpactUC6878(bool bSideReach78)
     if (!bActiveKickWasHumanRestartExecution)
     {
         UAnimInstance* Anim741=GetMesh()?GetMesh()->GetAnimInstance():nullptr;
+        if (bActiveKickUsesChargedTrajectory && Contact7612.Id && Contact7612.Hit<0.f &&
+            Contact7612.Order==ActiveOrderUC741 && Contact7612.Ball.Get()==ControlledBall)
+        {
+            auto& C7612=Contact7612;
+            C7612.Hit=GetWorld()->GetTimeSeconds();
+            C7612.Point=ControlledBall->GetActorLocation();
+            C7612.Incoming=ControlledBall->GetBallPhysicsVelocity();
+            SOCCER_TRACE_EVENT83(this,0,C7612.Instance,TEXT("HUMAN_UC7612_PRELAUNCH"),
+                FString::Printf(TEXT("id=%u chargeId=%u order=%u ageMs=%.3f ballSpeed=%.3f stationary=%d charging=%d"),
+                C7612.Id,C7612.Charge,C7612.Order,(C7612.Hit-C7612.Start)*1000.f,C7612.Incoming.Size2D(),
+                int(C7612.Incoming.Size2D()<=1.f),int(bIsChargingKickRelease)));
+        }
         TraceBoundaryUC741(4,Anim741?Anim741->GetCurrentActiveMontage():nullptr,ActiveKickTarget,0.f);
     }
 #endif

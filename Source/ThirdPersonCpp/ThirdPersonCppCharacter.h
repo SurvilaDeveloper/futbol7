@@ -1613,6 +1613,20 @@ private:
     void TracePostUC7();
     FDelegateHandle PostHandleUC684;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    struct FContactUC7612
+    {
+        TWeakObjectPtr<UAnimMontage> Clip;
+        TWeakObjectPtr<ASoccerBall> Ball;
+        uint32 Id=0, Order=0, Charge=0, Flat=0;
+        int32 Instance=INDEX_NONE, Leg=-1;
+        float Start=-1.f, Hit=-1.f, Speed=0.f, Radius=0.f;
+        FVector Point=FVector::ZeroVector, Incoming=FVector::ZeroVector;
+    };
+    FContactUC7612 Contact7612;
+    uint32 Serial7612=0, Charge7612=0;
+    bool bLoggedHold7612=false;
+    void BeginContact7612(UAnimMontage* Clip7612,const TCHAR* Reason7612,float Lead7612);
+    void ObserveContact7612();
     void PostShotUC684(UWorld* World684,ELevelTick Tick684,float Dt684);
     bool CaptureFeetUC684(FFeetUC684& Out684) const;
     FFeetUC684 FootDriftUC684() const;
