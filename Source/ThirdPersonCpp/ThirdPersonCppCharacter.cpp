@@ -1,6 +1,7 @@
 ﻿// ThirdPersonCppCharacter.cpp
 #include "ThirdPersonCppCharacter.h"
 #include "SoccerContactUC761.h"
+#include "SoccerReverseShotUC7611.h"
 #include "SoccerShotPoseUC685.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
 #include "SoccerStrideProbeUC755.h"
@@ -3206,6 +3207,14 @@ bool AThirdPersonCppCharacter::CanExecuteImmediateAutoPass6AO55() const
 	return Aim.IsNearlyZero() || FVector::DotProduct(Forward, Aim) >= 0.f;
 }
 
+namespace
+{
+    bool RearBallUC7611(int32 Mode7611,float Local7611,float Tolerance7611)
+    {
+        return Mode7611==3 && SoccerReverseShotUC7611::Behind(Local7611,Tolerance7611);
+    }
+}
+
 bool AThirdPersonCppCharacter::CanExecuteImmediateChargedFootShot6AO54() const
 {
 	if (!IsValid(ControlledBall) || !IsBallWithinHumanFootPhysicalContact(ControlledBall) ||
@@ -3215,7 +3224,10 @@ bool AThirdPersonCppCharacter::CanExecuteImmediateChargedFootShot6AO54() const
 	}
 	const FVector Aim = (PendingKickTarget - ControlledBall->GetActorLocation()).GetSafeNormal2D();
 	const FVector Forward = GetActorForwardVector().GetSafeNormal2D();
-	// Side kicks are allowed. Only the rear hemisphere requires turning first.
+    // Aim-relative alignment alone can still place the ball behind the back.
+    if (!Aim.IsNearlyZero() && RearBallUC7611(Stride75.Mode,
+        FVector::DotProduct(Forward,ControlledBall->GetActorLocation()-GetActorLocation()),
+        ChargedKickAlignedRearTolerance)) return false;
 	return Aim.IsNearlyZero() || FVector::DotProduct(Forward, Aim) >= 0.f;
 }
 
@@ -6172,7 +6184,9 @@ bool AThirdPersonCppCharacter::SteerRearShotUC6842(const FVector& Aim6842, bool 
         BV.Size2D()>5.f && Now>=S.Retry)
     {
         S.Start = Now;
-        S.Sign = Error6842<0.f ? -1.f : 1.f;
+        // Hold this choice until leaving the tracking state, including across +/-180.
+        S.Sign = Stride75.Mode==3?SoccerReverseShotUC7611::Direction(Error6842,-Ahead6842,-Side6842):
+            (Error6842<0.f ? -1.f : 1.f);
         S.bActive = true;
     }
     if (!bAllowed6842 || bExpired6842)
@@ -6185,14 +6199,24 @@ bool AThirdPersonCppCharacter::SteerRearShotUC6842(const FVector& Aim6842, bool 
     if (S.bActive)
     {
         ConsumeMovementInputVector();
-        if (bRear6842)
+        const float Local7611=-FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),Delta);
+        const bool bBehind7611=RearBallUC7611(Stride75.Mode,Local7611,Rear6842);
+        if (bRear6842 || bBehind7611)
         {
             // Hold the chosen turn through the +/-180 seam. Stop turning once a side shot is legal.
             const float Step6842 = FMath::Clamp(GetWorld()->GetDeltaSeconds(),0.f,0.05f);
             const float Rate6842 = FMath::Max(90.f,FMath::Abs(M->RotationRate.Yaw));
             const float Arc6842 = Error6842*S.Sign + (Error6842*S.Sign<0.f ? 360.f : 0.f);
             const float Turn6842 = FMath::Min(Step6842*Rate6842,FMath::Max(0.f,Arc6842-86.f));
-            SetActorRotation(FRotator(0.f,Yaw6842+S.Sign*Turn6842,0.f));
+            const float Delta7611=bRear6842?S.Sign*Turn6842:
+                SoccerReverseShotUC7611::Step(Error6842,S.Sign,Step6842*Rate6842,false);
+            SetActorRotation(FRotator(0.f,Yaw6842+Delta7611,0.f));
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+            if (Stride75.Mode==3)
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7611_TURN"),
+                    FString::Printf(TEXT("order=%u path=ROLL yaw=%.2f error=%.2f localF=%.2f side=%.2f sign=%.0f delta=%.2f"),
+                    OrderUC741,Yaw6842,Error6842,Local7611,-Side6842,S.Sign,Delta7611));
+#endif
         }
         bKick6842 = bCanKick6842 && CanExecuteImmediateChargedFootShot6AO54();
         if (!bKick6842)
@@ -6241,7 +6265,9 @@ bool AThirdPersonCppCharacter::SteerRearShotUC6842(const FVector& Aim6842, bool 
         const TCHAR* Gate6842 = !bHeight6842 ? TEXT("HEIGHT") : Range6842>Reach6842 ? TEXT("RANGE") :
             Ahead6842>Rear6842 ? TEXT("REAR") : FMath::Abs(Side6842)>Width6842 ? TEXT("SIDE") :
             !bFoot6842 ? TEXT("FOOT") : !bAligned6842 ? TEXT("ALIGN") : !bCanKick6842 ? TEXT("COOLDOWN") :
-            bRear6842 ? TEXT("TURN") : TEXT("READY");
+            bRear6842 ? TEXT("TURN") :
+            RearBallUC7611(Stride75.Mode,-FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),Delta),Rear6842)?
+            TEXT("BALL_BEHIND"):TEXT("READY");
         const TCHAR* Mode6842 = bKick6842 || bReady6842 ? TEXT("KICK") : bExpired6842 ? TEXT("TIMEOUT") :
             S.bActive ? (bWas6842 ? TEXT("TRACK") : TEXT("ENTER")) : bWas6842 ? TEXT("EXIT") : TEXT("BASE");
         SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC6842_STEER"),
@@ -6493,11 +6519,28 @@ void AThirdPersonCppCharacter::MoveTowardImmediateChargedShot6AO54(const FVector
 	{
 		ConsumeMovementInputVector();
 		Movement->StopMovementImmediately();
-		if (FacingDot < 0.f)
-		{
-			const float Step = FMath::Clamp(GetWorld()->GetDeltaSeconds(), 0.f, 0.05f);
-			const float NewYaw = FMath::FixedTurn(GetActorRotation().Yaw, Aim.Rotation().Yaw,
-				FMath::Max(90.f, FMath::Abs(Movement->RotationRate.Yaw)) * Step);
+        const FVector ToBall7611=Ball-Player;
+        const float Local7611=FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),ToBall7611);
+        if (FacingDot<0.f || RearBallUC7611(Stride75.Mode,Local7611,ChargedKickAlignedRearTolerance))
+        {
+            const float Step=FMath::Clamp(GetWorld()->GetDeltaSeconds(),0.f,0.05f);
+            const float Budget7611=FMath::Max(90.f,FMath::Abs(Movement->RotationRate.Yaw))*Step;
+            const float Yaw7611=GetActorRotation().Yaw;
+            float NewYaw=FMath::FixedTurn(Yaw7611,Aim.Rotation().Yaw,Budget7611);
+            if (Stride75.Mode==3)
+            {
+                const float Error7611=FMath::FindDeltaAngleDegrees(Yaw7611,Aim.Rotation().Yaw);
+                const float X7611=FVector::DotProduct(ToBall7611,Aim);
+                const float Y7611=FVector::CrossProduct(Aim,ToBall7611).Z;
+                const float Sign7611=SoccerReverseShotUC7611::Direction(Error7611,X7611,Y7611);
+                const float Delta7611=SoccerReverseShotUC7611::Step(Error7611,Sign7611,Budget7611,FacingDot<0.f);
+                NewYaw=Yaw7611+Delta7611;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7611_TURN"),
+                    FString::Printf(TEXT("order=%u path=BASE yaw=%.2f error=%.2f localF=%.2f side=%.2f sign=%.0f delta=%.2f"),
+                    OrderUC741,Yaw7611,Error7611,Local7611,Y7611,Sign7611,Delta7611));
+#endif
+            }
 			SetActorRotation(FRotator(0.f, NewYaw, 0.f));
 			if (bCanKick && CanExecuteImmediateChargedFootShot6AO54()) ExecutePendingKick();
 		}
@@ -18176,6 +18219,17 @@ void AThirdPersonCppCharacter::ApplyPendingImpactUC6878(bool bSideReach78)
 	{
 		return;
 	}
+    const float Front7611=FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),
+        ControlledBall->GetActorLocation()-GetActorLocation());
+    const bool bBlocked7611=bActiveKickUsesChargedTrajectory && !bActiveKickWasHumanRestartExecution &&
+        ActiveKickMode==ESoccerPendingKickMode::KickAndRelease &&
+        RearBallUC7611(Stride75.Mode,Front7611,ChargedKickAlignedRearTolerance);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (Stride75.Mode==3 && bActiveKickUsesChargedTrajectory && !bActiveKickWasHumanRestartExecution)
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7611_IMPACT"),
+            FString::Printf(TEXT("order=%u front=%.3f rearBlocked=%d yaw=%.2f"),ActiveOrderUC741,
+            Front7611,int32(bBlocked7611),GetActorRotation().Yaw));
+#endif
     const bool bUC11FinalMontage=ActiveKickMode==ESoccerPendingKickMode::KickAndFollow && IsUC11ReverseOrder(ActiveKickTarget);
     const bool bUC11ImpactRejected=bUC11FinalMontage && (!IsUC11FinalAligned(ActiveKickTarget) ||
         !CheckHumanFootGeometry3433(TEXT("UC11_FINAL_IMPACT"),true));
@@ -18187,7 +18241,7 @@ void AThirdPersonCppCharacter::ApplyPendingImpactUC6878(bool bSideReach78)
 	if (
 		!bActiveKickWasHumanRestartExecution &&
 		(
-            bUC11ImpactRejected ||
+            bUC11ImpactRejected || bBlocked7611 ||
 			!IsBallWithinHumanFootPhysicalContact(ControlledBall) ||
 			(
 				bActiveKickUsesChargedTrajectory && !bSideReach78 &&
@@ -18199,7 +18253,7 @@ void AThirdPersonCppCharacter::ApplyPendingImpactUC6878(bool bSideReach78)
 	)
 	{
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
-        if (IsValid(ControlledBall)) ControlledBall->CancelShotUC681(this,!IsBallWithinHumanFootPhysicalContact(ControlledBall)?TEXT("PHYSICAL_CONTACT"):TEXT("ALIGNMENT"));
+        if (IsValid(ControlledBall)) ControlledBall->CancelShotUC681(this,bBlocked7611?TEXT("BALL_BEHIND7611"):!IsBallWithinHumanFootPhysicalContact(ControlledBall)?TEXT("PHYSICAL_CONTACT"):TEXT("ALIGNMENT"));
 #endif
 		if (bActiveKickUsesChargedTrajectory)
 		{
