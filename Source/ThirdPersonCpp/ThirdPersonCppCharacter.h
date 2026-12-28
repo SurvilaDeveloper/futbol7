@@ -1682,6 +1682,19 @@ private:
         FVector Start=FVector::ZeroVector;
         TArray<FSoccerBallTrajectorySample> Path;
     };
+    struct FApproach764
+    {
+        int32 Profile=INDEX_NONE;
+        uint32 Order=0;
+        bool Done=false;
+        float Start=0.f,Last=0.f;
+        FVector At=FVector::ZeroVector,Aim=FVector::ZeroVector,Center=FVector::ZeroVector;
+        TWeakObjectPtr<ASoccerBall> Ball;
+        TWeakObjectPtr<UAnimMontage> Clip;
+    };
+    FApproach764 Run764;
+    UAnimMontage* Commit764=nullptr;
+    bool ApproachUC764(bool CanKick764);
     uint32 InverseId763=0, LastCharge763=0;
     float LastScan763=-1.f;
     FVector InverseBall763=FVector::ZeroVector;
