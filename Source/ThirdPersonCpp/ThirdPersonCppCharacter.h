@@ -450,6 +450,13 @@ protected:
         float First85=-1.f, Last85=-1.f, InitialKick85=-999.f;
         FVector Origin85=FVector::ZeroVector;
         int32 RunningLeg7613=INDEX_NONE;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        int32 Profile765=INDEX_NONE;
+        uint32 Charge765=0;
+        FVector Origin765=FVector::ZeroVector;
+        float Base765=0.f,Applied765=0.f,Before765=0.f,Expected765=0.f;
+        bool Borrow765=false,Used765=false,Deferred765=false;
+#endif
         uint32 Touch17=0;
         float Age17=-1.f, Gap17=0.f;
         FVector Heel17=FVector::ZeroVector, Toe17=FVector::ZeroVector, Ball17=FVector::ZeroVector;
@@ -461,6 +468,13 @@ protected:
         bool Active=false;
     };
     FShotWaitUC682 ShotWaitUC682;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    void ArmTimingUC765();
+    bool TimingLiveUC765();
+    void TickTimingUC765(float Dt765);
+    void RestoreTimingUC765();
+    bool DeferTimingUC765(float Age765,float Dt765,float Gap765);
+#endif
     struct FShotGate7616
     {
         TWeakObjectPtr<ASoccerBall> Ball;
@@ -474,7 +488,7 @@ protected:
     void RememberShotUC7616();
     void ArmShotRetryUC7616();
     bool StopStaleShotUC7616();
-    bool PrepareShotUC7616(UAnimMontage*& Clip16);
+    bool PrepareShotUC7616(UAnimMontage*& Clip16,bool KeepLeg7653);
     bool RepeatedShotUC7617(UAnimMontage* Clip17) const;
     bool AdjustShotUC7617(const FVector& At16);
     bool bRetriedRunning7613=false;
@@ -1638,6 +1652,8 @@ private:
     void PlanUC741(const SoccerStepPredictionUC73::FInput& I741,float Damping741,float Stop741);
     void TraceBoundaryUC741(int32 Stage741,UAnimMontage* Clip741,const FVector& Aim741,float Delay741);
     void TracePostUC7();
+    FDelegateHandle PreHandleUC7651;
+    void PreShotUC7651(UWorld* World7651,ELevelTick Kind7651,float Dt7651);
     FDelegateHandle PostHandleUC684;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     struct FContactUC7612
