@@ -450,6 +450,9 @@ protected:
         float First85=-1.f, Last85=-1.f, InitialKick85=-999.f;
         FVector Origin85=FVector::ZeroVector;
         int32 RunningLeg7613=INDEX_NONE;
+        uint32 Touch17=0;
+        float Age17=-1.f, Gap17=0.f;
+        FVector Heel17=FVector::ZeroVector, Toe17=FVector::ZeroVector, Ball17=FVector::ZeroVector;
         int32 ReachSide78=INDEX_NONE;
         float StandCursor77=-1.f;
         float FootAge75=-1.f;
@@ -463,12 +466,17 @@ protected:
         TWeakObjectPtr<ASoccerBall> Ball;
         uint32 Serial=0,Last=0;
         float Adjust=-1.f,Retry=-1.f;
+        TWeakObjectPtr<UAnimMontage> Clip17;
+        FVector Offset17=FVector::ZeroVector, Velocity17=FVector::ZeroVector;
+        float Yaw17=0.f;
     };
     FShotGate7616 Gate7616;
     void RememberShotUC7616();
     void ArmShotRetryUC7616();
     bool StopStaleShotUC7616();
     bool PrepareShotUC7616(UAnimMontage*& Clip16);
+    bool RepeatedShotUC7617(UAnimMontage* Clip17) const;
+    bool AdjustShotUC7617(const FVector& At16);
     bool bRetriedRunning7613=false;
     bool bLimitShotRetry76131=false;
     float SetupUntil76131=-1.f;
@@ -1674,6 +1682,10 @@ private:
         FVector Start=FVector::ZeroVector;
         TArray<FSoccerBallTrajectorySample> Path;
     };
+    uint32 InverseId763=0, LastCharge763=0;
+    float LastScan763=-1.f;
+    FVector InverseBall763=FVector::ZeroVector;
+    void PreviewInverseUC763(int32 Stage763,UAnimMontage* Clip763,const FVector& Aim763);
     FContactAudit7615 ContactAudit7615;
     void AuditShotUC7615(const FVector& Target15,UAnimMontage* Selected15,bool Direct15,
         const FShotForecastUC683* Approach15);

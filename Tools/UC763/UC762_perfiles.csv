@@ -1,0 +1,7 @@
+﻿montaje;pierna;n;inicio_ms;centro_ms;fin_ms;angulo_grados;p25_grados;p75_grados;velocidad_xy_cm_s;pie_x_cm;pie_y_cm;pie_z_cm;apoyo_x_cm;apoyo_y_cm;apoyo_z_cm;tobillo_z_cm;dedos_z_cm;pelota_x_modelo_cm;pelota_y_modelo_cm;distancia_modelo_cm
+AM_Soccer_Running_Left_Leg_Pass;Izquierda;5;30;38;46;13,49;12,28;14,04;1062,43;42,99;-5,78;11,04;16,62;13,91;4,34;14,25;7,82;57,97;-2,19;58,01
+AM_Soccer_Running_Right_Leg_Pass;Derecha;4;43;52;59;-6,68;-6,85;-6,60;1093,39;41,47;0,33;10,97;28,36;-17,42;4,57;14,53;7,41;55,86;-1,35;55,87
+AM_Soccer_Running_Left_Leg_Side_Pass;Izquierda;32;40;44;52;50,45;50,02;51,12;1098,40;43,99;-0,80;10,89;13,58;5,16;3,02;13,83;7,96;53,37;10,55;54,40
+AM_Soccer_Running_Right_Leg_Side_Pass;Derecha;19;43;51;57;-49,71;-50,53;-48,96;1205,33;42,19;-4,90;10,81;16,87;-9,94;3,01;13,57;8,05;51,62;-16,02;54,05
+AM_Strike_Left_Leg_Foward_Jog;Izquierda;22;51;63;73;-3,04;-3,27;-2,89;747,95;44,82;-17,73;11,02;11,63;9,21;4,42;15,10;6,93;60,73;-18,58;63,51
+AM_Strike_Right_Leg_Foward_Jog;Derecha;17;64;75;84;8,97;8,87;9,01;829,53;44,63;16,38;10,97;19,25;-16,62;4,54;14,84;7,11;60,47;18,88;63,35
