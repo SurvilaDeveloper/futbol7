@@ -29,7 +29,7 @@ struct Obj {
  float GetActorLocation(){return 0;}
  float AimDummy=0,At=0,Center=0;
 };
-struct Run : Obj { Obj Clip,Ball,Aim; };
+struct Run : Obj { bool Roll766=false; Obj Clip,Ball,Aim; };
 struct FVector {
  static float Dist(float,float){return 0;}
  static float Dist2D(float,float d){return d;}
@@ -40,10 +40,10 @@ bool IsValid(Obj* o){return o!=nullptr;}
 float GetActorLocation(){return 1.07f;}
 ''' + part('    bool PreferOutsideUC68786(', '    // Additional candidates') + r'''
 int main(){
- for(int k=0;k<7;++k){
+ for(int k=0;k<9;++k){
  Run Run764;
  Obj *ControlledBall=&Run764.Ball, *Original86=&Run764.Clip,*Commit764=Original86;
- Obj CVarTimingUC765,CVarApproachUC764,Stride75,PendingKickTarget;
+ Obj CVarRollingUC766,CVarTimingUC765,CVarApproachUC764,Stride75,PendingKickTarget;
  int OrderUC741=2;
  bool bImmediate76131=true,bRunClip76131=true;
  if(k==1) ControlledBall->speed=40.029f;
@@ -52,9 +52,10 @@ int main(){
  if(k==4) ++OrderUC741;
  if(k==5) bRunClip76131=false;
  if(k==6) Run764.Done=false;
+ if(k>=7){ Run764.Roll766=true; ControlledBall->speed=100.f; CVarRollingUC766.enabled=k==7; }
 ''' + guard + r'''
 #endif
- assert(KeepLeg7653==(k==0 && WITH_EDITOR));
+ assert(KeepLeg7653==((k==0 || k==7) && WITH_EDITOR));
  bool bLegacy861=PreferOutsideUC68786(-6.68f,0.f,118.139f,2.121f);
  assert(bLegacy861);
  bool bEnabled861=true,bWouldSwitch861=false;
@@ -79,4 +80,4 @@ with TemporaryDirectory() as t:
  for editor in ('1','0'):
   subprocess.run(['g++','-std=c++14','-I',str(d),'-DWITH_EDITOR='+editor,'-DWITH_EDITORONLY_DATA='+editor,str(p),'-o',str(p.with_suffix(''))],check=True)
   subprocess.run([str(p.with_suffix(''))],check=True)
-print('14 selection tests passed')
+print('18 selection tests passed')

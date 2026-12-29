@@ -451,6 +451,7 @@ protected:
         FVector Origin85=FVector::ZeroVector;
         int32 RunningLeg7613=INDEX_NONE;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+        bool RollingWait766=false;
         int32 Profile765=INDEX_NONE;
         uint32 Charge765=0;
         FVector Origin765=FVector::ZeroVector;
@@ -1700,6 +1701,12 @@ private:
     };
     struct FApproach764
     {
+        bool Roll766=false,Delivered766=false;
+        FVector V766=FVector::ZeroVector,Hit766=FVector::ZeroVector;
+        uint32 Serial766=0,Touch766=0,Contact766=0;
+        int32 Count766=0;
+        float Eta766=0.f;
+        TArray<FSoccerBallTrajectorySample> Path766;
         int32 Profile=INDEX_NONE;
         uint32 Order=0;
         bool Done=false;
