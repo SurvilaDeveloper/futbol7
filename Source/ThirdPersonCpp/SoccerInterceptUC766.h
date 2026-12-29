@@ -20,6 +20,21 @@ namespace SoccerInterceptUC766
     };
     enum class EResult { Ready, Invalid, Path, Horizon, Residual, Blocked };
 
+    // Only the new incoming-ball route samples actual opportunities to start
+    // a montage. A continuous solution between ticks can be a full stride late.
+    inline bool Incoming7664(float Speed,float Closing,float Frame)
+    {
+        return Speed>480.f && Speed<=1200.f && Closing>=.25f &&
+            Frame>0.f && Frame<=(Speed<=800.f?.03334f:.025f);
+    }
+
+    inline bool Low7664(float Height,float Radius,float Vertical)
+    {
+        return std::fabs(Radius-11.f)<=.1f && Height>=Radius-3.f &&
+            Height<=Radius+17.f && Vertical>=-300.f && Vertical<=5.f &&
+            (Height<=Radius+3.f || Vertical< -5.f);
+    }
+
     inline float RunTime(float D,float V,float MaxV,float A)
     {
         const float Ramp=(MaxV-V)/A,Length=(MaxV+V)*.5f*Ramp;
@@ -34,7 +49,7 @@ namespace SoccerInterceptUC766
     // Sample reads a single prediction built this frame. Solve for the earliest
     // feasible montage start rather than repeatedly extrapolating a moving target.
     template<class FSample>
-    EResult Find(const FInput& I,FSample Sample,FPlan& Out,float Lead=0.f)
+    EResult Find(const FInput& I,FSample Sample,FPlan& Out,float Lead=0.f,float Frame7664=0.f)
     {
         Out=FPlan{};
         if (I.Profile<0 || I.Profile>=6 || !(I.Rate>.0f && I.Limit>0.f && I.Accel>0.f &&
@@ -59,18 +74,23 @@ namespace SoccerInterceptUC766
             P.Swing=Swing;
             return std::isfinite(P.Arrival);
         };
+        const bool Discrete=Frame7664>0.f;
+        if (Discrete && (!(Frame7664<=.05f) || Lead!=Frame7664)) return EResult::Invalid;
         float Lo=0.f;
         FPlan Probe{};
         bool Found=false;
-        for (int J=0;J<=44;++J)
+        for (int J=0;J<=(Discrete?160:44);++J)
         {
-            const float T=.025f*J;
+            const float T=(Discrete?Frame7664:.025f)*J;
+            if (T>1.1001f) break;
             if (!Evaluate(T,Probe)) return EResult::Path;
-            if (Probe.Arrival<=T) { Out=Probe; Found=true; break; }
+            const bool InPlace=Discrete && Probe.Pose.Travel<=3.f &&
+                std::fabs(Probe.Pose.Turn)<=2.f+I.YawRate*(T+Frame7664);
+            if (Probe.Arrival<=T || InPlace) { Out=Probe; Found=true; break; }
             Lo=T;
         }
         if (!Found) return EResult::Horizon;
-        for (int J=0;J<9 && Out.Run-Lo>.0001f;++J)
+        for (int J=0;!Discrete && J<9 && Out.Run-Lo>.0001f;++J)
         {
             const float T=.5f*(Lo+Out.Run);
             if (!Evaluate(T,Probe)) return EResult::Path;
@@ -79,7 +99,7 @@ namespace SoccerInterceptUC766
         }
         Out.Trials=Trials;
         // At the 3 cm arrival threshold use the current swing prediction.
-        if (Out.Run-Out.Arrival>.012f && Out.Pose.Travel>3.f) return EResult::Residual;
+        if (!Discrete && Out.Run-Out.Arrival>.012f && Out.Pose.Travel>3.f) return EResult::Residual;
         if (!Sample(Out.Run,Out.Launch)) return EResult::Path;
         FPoint Previous{};
         const float End=Out.Run+Lead+Swing;
@@ -99,8 +119,10 @@ namespace SoccerInterceptUC766
             const float D=DistanceAt(T,Out.Initial,I.Limit,I.Accel);
             const float K=(T>=Out.Run || Travel<=.001f)?1.f:
                 std::fmin(T/Out.Run,D/Travel);
-            const FPoint R={I.Actor.X+(Out.Pose.Center.X-I.Actor.X)*K-Ball.X,
-                I.Actor.Y+(Out.Pose.Center.Y-I.Actor.Y)*K-Ball.Y};
+            // In the arrival tolerance the actor stops at its real position.
+            const float Move=Discrete && Travel<=3.f && Out.Run==0.f?0.f:K;
+            const FPoint R={I.Actor.X+(Out.Pose.Center.X-I.Actor.X)*Move-Ball.X,
+                I.Actor.Y+(Out.Pose.Center.Y-I.Actor.Y)*Move-Ball.Y};
             if (!std::isfinite(R.X) || !std::isfinite(R.Y)) return EResult::Path;
             if (!SoccerApproachUC764::Clear(J?Previous:R,R,{0.f,0.f},I.Clearance))
                 return EResult::Blocked;

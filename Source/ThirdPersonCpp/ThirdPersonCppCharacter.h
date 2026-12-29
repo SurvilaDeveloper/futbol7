@@ -454,7 +454,7 @@ protected:
         int32 Profile7662=INDEX_NONE;
         bool Calibrated7662=false;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
-        bool RollingWait766=false;
+        bool RollingWait766=false,FastWait7664=false;
         int32 Profile765=INDEX_NONE;
         uint32 Charge765=0;
         FVector Origin765=FVector::ZeroVector;
@@ -1705,7 +1705,7 @@ private:
     };
     struct FApproach764
     {
-        bool FinalTurn7663=false;
+        bool FinalTurn7663=false,Fast7664=false;
         bool Roll766=false,Delivered766=false;
         FVector V766=FVector::ZeroVector,Hit766=FVector::ZeroVector;
         uint32 Serial766=0,Touch766=0,Contact766=0;
