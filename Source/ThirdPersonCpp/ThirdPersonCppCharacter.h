@@ -65,6 +65,8 @@ public:
         FVector HitNormalUC63,FVector NormalImpulseUC63,const FHitResult& HitUC63) override;
     virtual void MoveBlockedBy(const FHitResult& ImpactUC63) override;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    bool ReadPlantUC7667(int32& Instance67,int32 Previous67,float Before67,float After67,
+        float Move67,FVector& Anchor67,int32& Side67,float& Alpha67,bool& Apply67);
     FString DescribeBallAuditUC64(const ASoccerBall* ObservedBallUC64) const;
 #endif
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
@@ -1678,6 +1680,19 @@ private:
     bool bLoggedHold7612=false;
     void BeginContact7612(UAnimMontage* Clip7612,const TCHAR* Reason7612,float Lead7612);
     void ObserveContact7612();
+    struct FPlantUC7667
+    {
+        TWeakObjectPtr<UAnimMontage> Clip;
+        int32 Instance=INDEX_NONE,Profile=INDEX_NONE,Mode=0;
+        uint32 Charge=0;
+        float Start=0.f,Lock=-1.f,Last=0.f;
+        bool Seen=false;
+        FVector Anchor=FVector::ZeroVector;
+    };
+    FPlantUC7667 Plant67;
+    void BeginPlantUC7667();
+    bool LivePlantUC7667(float& Ms67) const;
+    void ObservePlantUC7667();
     int32 ClipIndex7665=0, SampleIndex7665=0;
     void AuditSupportUC7666(int32 Profile66,float Cursor66,float Age66,const FVector* Feet66,bool Eligible66);
     void SampleFeetUC7665();

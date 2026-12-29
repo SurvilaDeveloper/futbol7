@@ -10,6 +10,7 @@
 #include "SoccerContactUC7662.h"
 #include "SoccerApproachUC7663.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+#include "SoccerPlantUC7667.h"
 #include "SoccerSupportUC7666.h"
 #include "SoccerInverseUC763.h"
 #include "SoccerApproachUC764.h"
@@ -4830,6 +4831,111 @@ void AThirdPersonCppCharacter::PreShotUC7651(UWorld* World7651,ELevelTick Kind76
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarPlantUC7667(TEXT("Soccer.UC7667.Mode"),0,
+        TEXT("Support foot IK. 0 off, 1 measure only, 2 apply. Change between kicks."));
+}
+
+void AThirdPersonCppCharacter::BeginPlantUC7667()
+{
+    Plant67=FPlantUC7667();
+    const int32 Mode67=CVarPlantUC7667.GetValueOnGameThread();
+    const auto& W67=ShotWaitUC682;
+    if ((Mode67!=1 && Mode67!=2) || !IsPlayerControlled() || !W67.Calibrated7662 ||
+        W67.Profile7662<0 || W67.Profile7662>=6 || W67.Instance==INDEX_NONE ||
+        !W67.Montage.IsValid() || W67.Montage->HasRootMotion() || !IsKicking()) return;
+    Plant67.Clip=W67.Montage;
+    Plant67.Instance=W67.Instance;
+    Plant67.Profile=W67.Profile7662;
+    Plant67.Mode=Mode67;
+    Plant67.Charge=Charge7612;
+    Plant67.Start=W67.Start;
+    SOCCER_TRACE_EVENT83(this,0,Plant67.Instance,TEXT("HUMAN_UC7667_ARM"),
+        FString::Printf(TEXT("chargeId=%u profile=%d support=%d mode=%d"),Plant67.Charge,
+            Plant67.Profile+1,1-Plant67.Profile%2,Mode67));
+}
+
+bool AThirdPersonCppCharacter::LivePlantUC7667(float& Ms67) const
+{
+    const auto& P67=Plant67;
+    if (P67.Instance==INDEX_NONE || CVarPlantUC7667.GetValueOnGameThread()!=P67.Mode ||
+        !IsPlayerControlled() || !IsKicking() || !GetWorld() || !GetMesh() || !GetCapsuleComponent() ||
+        !GetCharacterMovement() || !GetCharacterMovement()->IsMovingOnGround() || IsPlayingRootMotion() ||
+        IsTackleActive() || IsTackleFallReactionActive() || IsTackleEvasionActive() ||
+        IsAerialActionQueuedOrPlaying() || bIsHumanStealAttemptActive || bIsChargingKickRelease ||
+        ActiveKickMode!=ESoccerPendingKickMode::KickAndRelease || bActiveKickWasHumanRestartExecution ||
+        Charge7612!=P67.Charge || !P67.Clip.IsValid()) return false;
+    const float Age67=GetWorld()->GetTimeSeconds()-P67.Start;
+    if (!(Age67>=0.f && Age67<.32f)) return false;
+    auto* Anim67=GetMesh()->GetAnimInstance();
+    auto* Inst67=Anim67?Anim67->GetActiveInstanceForMontage(P67.Clip.Get()):nullptr;
+    if (!Inst67 || Inst67->GetInstanceID()!=P67.Instance || !Anim67->Montage_IsPlaying(P67.Clip.Get())) return false;
+    Ms67=1000.f*Anim67->Montage_GetPosition(P67.Clip.Get());
+    return Ms67>=P67.Last && Ms67<(P67.Profile>=4?145.f:185.f) && Ms67-P67.Last<=55.f;
+}
+
+void AThirdPersonCppCharacter::ObservePlantUC7667()
+{
+    auto& P67=Plant67;
+    if (P67.Instance==INDEX_NONE) return;
+    float Ms67=0.f;
+    if (!LivePlantUC7667(Ms67))
+    {
+        SOCCER_TRACE_EVENT83(this,0,P67.Instance,TEXT("HUMAN_UC7667_END"),
+            FString::Printf(TEXT("chargeId=%u node=%d lockMs=%.2f lastMs=%.2f"),P67.Charge,
+                int32(P67.Seen),P67.Lock,P67.Last));
+        P67=FPlantUC7667();
+        return;
+    }
+    if (Ms67<=P67.Last) return;
+    P67.Last=Ms67;
+    FFeetUC684 Feet67;
+    if (!CaptureFeetUC684(Feet67)) { P67=FPlantUC7667(); return; }
+    const int32 Side67=1-P67.Profile%2;
+    const FVector T67=GetActorTransform().TransformPosition(Feet67.P[2*Side67+1]);
+    const float Height67=T67.Z-GetActorLocation().Z+GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    if (P67.Lock<0.f && Ms67<=55.f && FMath::Abs(Height67)<=4.f && !T67.ContainsNaN())
+    {
+        P67.Anchor=T67;
+        P67.Lock=Ms67;
+    }
+    const float Drift67=P67.Lock>=0.f?FVector::Dist2D(T67,P67.Anchor):-1.f;
+    SOCCER_TRACE_EVENT83(this,0,P67.Instance,TEXT("HUMAN_UC7667_POST"),
+        FString::Printf(TEXT("chargeId=%u profile=%d mode=%d node=%d ms=%.3f lockMs=%.3f height=%.3f drift=%.3f"),
+            P67.Charge,P67.Profile+1,P67.Mode,int32(P67.Seen),Ms67,P67.Lock,Height67,Drift67));
+    if ((P67.Lock<0.f && Ms67>55.f) || (P67.Lock>=0.f && (FMath::Abs(Height67)>=6.f || Drift67>=24.f)))
+        P67=FPlantUC7667();
+}
+
+bool AThirdPersonCppCharacter::ReadPlantUC7667(int32& Instance67,int32 Previous67,float Before67,
+    float After67,float Move67,FVector& Anchor67,int32& Side67,float& Alpha67,bool& Apply67)
+{
+    // PreUpdate runs on the game thread. The worker receives only copied values.
+    auto& P67=Plant67;
+    if (Previous67 && Instance67!=INDEX_NONE)
+    {
+        SOCCER_TRACE_EVENT83(this,0,Instance67,TEXT("HUMAN_UC7667_SOLVE"),
+            FString::Printf(TEXT("status=%d before=%.3f after=%.3f shift=%.3f"),Previous67,Before67,After67,Move67));
+    }
+    Instance67=INDEX_NONE;
+    if (P67.Instance==INDEX_NONE) return false;
+    P67.Seen=true;
+    float Ms67=0.f;
+    if (P67.Lock<0.f || !LivePlantUC7667(Ms67)) return false;
+    const float Dt67=GetWorld()->GetDeltaSeconds();
+    if (!(Dt67>0.f && Dt67<=.05f)) return false;
+    // If the montage has not advanced yet, approximate the next pose by one frame.
+    const float At67=Ms67>P67.Last+.001f?Ms67:Ms67+Dt67*1000.f;
+    Alpha67=SoccerPlantUC7667::Weight(P67.Profile,P67.Lock,At67);
+    if (!(Alpha67>0.f)) return false;
+    Instance67=P67.Instance;
+    Anchor67=P67.Anchor;
+    Side67=1-P67.Profile%2;
+    Apply67=P67.Mode==2;
+    return true;
+}
+
+namespace
+{
     TAutoConsoleVariable<int32> CVarSupportUC7666(TEXT("Soccer.UC7666.Audit"),0,
         TEXT("Editor trace only. Compare support drift and hypothetical body/foot translations."));
 }
@@ -4964,6 +5070,7 @@ void AThirdPersonCppCharacter::PostShotUC684(UWorld* World684,ELevelTick,float)
 {
     if (!World684 || World684!=GetWorld()) return;
     RestoreTimingUC765();
+    ObservePlantUC7667();
     SampleFeetUC7665();
     ComparePose93();
     TraceStrideClock92(true);
@@ -18735,6 +18842,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
             ShotWaitUC682.Instance=Inst7613?Inst7613->GetInstanceID():INDEX_NONE;
             ShotWaitUC682.Start=GetWorld()->GetTimeSeconds();
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+            BeginPlantUC7667();
             ShotWaitUC682.FastWait7664=Forecast7664;
             ArmTimingUC765();
 #endif
