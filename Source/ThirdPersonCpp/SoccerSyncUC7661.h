@@ -15,7 +15,7 @@ namespace SoccerSyncUC7661
         return std::fmax(0.f,Age+StartFrame-BeforePhysics);
     }
 
-    inline float Step(int Index,float Cursor,float Advance,float Dt,float Age,bool RunningPass)
+    inline float Step(int Index,float Cursor,float Advance,float Dt,float Age,bool RunningPass,bool Six=false)
     {
         if (Index<0 || Index>=6 || !(Cursor>=0.f && Advance>=2.f && Advance<=100.f &&
             Dt>0.f && Dt<=.1f && Age>=0.f && Age<=.12f)) return 1.f;
@@ -28,6 +28,6 @@ namespace SoccerSyncUC7661
             const float Next=Cursor+Advance*Scale;
             if (Next>=P.BeginMs && Next<=P.EndMs) return Scale;
         }
-        return RunningPass?SoccerTimingUC765::PassStep7654(Index,Cursor,Advance,Dt,Age):1.f;
+        return RunningPass?SoccerTimingUC765::PassStep7654(Index,Cursor,Advance,Dt,Age,Six):1.f;
     }
 }

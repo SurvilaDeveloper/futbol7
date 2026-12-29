@@ -450,6 +450,8 @@ protected:
         float First85=-1.f, Last85=-1.f, InitialKick85=-999.f;
         FVector Origin85=FVector::ZeroVector;
         int32 RunningLeg7613=INDEX_NONE;
+        int32 Profile7662=INDEX_NONE;
+        bool Calibrated7662=false;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
         bool RollingWait766=false;
         int32 Profile765=INDEX_NONE;
@@ -486,12 +488,13 @@ protected:
         float Yaw17=0.f;
     };
     FShotGate7616 Gate7616;
+    int32 RunningProfileUC7662(UAnimMontage* Clip7662) const;
     void RememberShotUC7616();
     void ArmShotRetryUC7616();
     bool StopStaleShotUC7616();
     bool PrepareShotUC7616(UAnimMontage*& Clip16,bool KeepLeg7653);
     bool RepeatedShotUC7617(UAnimMontage* Clip17) const;
-    bool AdjustShotUC7617(const FVector& At16);
+    bool AdjustShotUC7617(const FVector& At16,const FVector* Goal7662=nullptr);
     bool bRetriedRunning7613=false;
     bool bLimitShotRetry76131=false;
     float SetupUntil76131=-1.f;

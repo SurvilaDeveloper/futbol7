@@ -37,11 +37,11 @@ namespace SoccerTimingUC765
         return std::fabs(Next-(Cursor+Advance))<.25f?1.f:Scale;
     }
 
-    // A stationary running pass can cross the entire calibrated interval in
+    // A running montage can cross the entire calibrated interval in
     // one update. Only adjust when a bounded rate can land inside the window.
-    inline float PassStep7654(int Index,float Cursor,float Advance,float Dt,float Age)
+    inline float PassStep7654(int Index,float Cursor,float Advance,float Dt,float Age,bool Six=false)
     {
-        if (Index<0 || Index>=4 || !(Dt>0.f && Dt<=.100f && Age>=0.f && Age<=.120f &&
+        if (Index<0 || Index>=(Six?6:4) || !(Dt>0.f && Dt<=.100f && Age>=0.f && Age<=.120f &&
             Cursor>=0.f && Advance>=2.f && Advance<=100.f)) return 1.f;
         const auto& P=SoccerInverseUC763::Profiles[Index];
         if (Cursor>=P.BeginMs || Cursor+Advance<=P.EndMs) return 1.f;
