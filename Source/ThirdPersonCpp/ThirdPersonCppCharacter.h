@@ -454,6 +454,9 @@ protected:
         int32 Profile7662=INDEX_NONE;
         bool Calibrated7662=false;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+        int32 LowCount66=0;
+        float LastMs66=-1.f;
+        FVector Anchor66=FVector::ZeroVector, RawAnchor66=FVector::ZeroVector;
         bool RollingWait766=false,FastWait7664=false;
         int32 Profile765=INDEX_NONE;
         uint32 Charge765=0;
@@ -1676,6 +1679,7 @@ private:
     void BeginContact7612(UAnimMontage* Clip7612,const TCHAR* Reason7612,float Lead7612);
     void ObserveContact7612();
     int32 ClipIndex7665=0, SampleIndex7665=0;
+    void AuditSupportUC7666(int32 Profile66,float Cursor66,float Age66,const FVector* Feet66,bool Eligible66);
     void SampleFeetUC7665();
     void PostShotUC684(UWorld* World684,ELevelTick Tick684,float Dt684);
     bool CaptureFeetUC684(FFeetUC684& Out684) const;

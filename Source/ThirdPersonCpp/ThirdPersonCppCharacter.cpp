@@ -10,6 +10,7 @@
 #include "SoccerContactUC7662.h"
 #include "SoccerApproachUC7663.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+#include "SoccerSupportUC7666.h"
 #include "SoccerInverseUC763.h"
 #include "SoccerApproachUC764.h"
 #include "SoccerTimingUC765.h"
@@ -4825,6 +4826,76 @@ void AThirdPersonCppCharacter::PreShotUC7651(UWorld* World7651,ELevelTick Kind76
     SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7651_STEP"),
         FString::Printf(TEXT("chargeId=%u distance=%.3f dtMs=%.3f oldCap=%.3f newCap=%.3f"),
         Charge7612,Distance7651,Dt7651*1000.f,Old7651,Limit7651));
+}
+
+namespace
+{
+    TAutoConsoleVariable<int32> CVarSupportUC7666(TEXT("Soccer.UC7666.Audit"),0,
+        TEXT("Editor trace only. Compare support drift and hypothetical body/foot translations."));
+}
+
+void AThirdPersonCppCharacter::AuditSupportUC7666(int32 Profile66,float Cursor66,float Age66,
+    const FVector* Feet66,bool Eligible66)
+{
+    using namespace SoccerSupportUC7666;
+    auto& W66=ShotWaitUC682;
+    if (!CVarSupportUC7666.GetValueOnGameThread() || !SoccerTraceBridge83::Active() ||
+        !W66.Calibrated7662 || !Feet66 || !GetCapsuleComponent() || !IsValid(ControlledBall) ||
+        !(Age66>0.f && Age66<=.120f && Cursor66>0.f))
+    {
+        W66.LowCount66=0;
+        return;
+    }
+    SoccerSupportUC7666::FToe Raw66{};
+    if (!SoccerSupportUC7666::Sample(Profile66,Cursor66,Raw66)) { W66.LowCount66=0; return; }
+    const int32 Leg66=Profile66%2;
+    const FVector Toe66=Feet66[2*(1-Leg66)+1];
+    const FVector Ball66=ControlledBall->GetActorLocation();
+    const FVector Actor66=GetActorLocation();
+    const FTransform Body66=GetActorTransform();
+    const float Height66=Toe66.Z-Actor66.Z+GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const auto Point66=[](const FVector& V66)->SoccerSupportUC7666::FPoint { return {V66.X,V66.Y,V66.Z}; };
+    const auto Vec66=[](SoccerSupportUC7666::FPoint V66){return FVector(V66.X,V66.Y,V66.Z);};
+    SoccerSupportUC7666::FAnchor Anchor66;
+    Anchor66.Time=W66.LastMs66;
+    Anchor66.Count=W66.LowCount66;
+    Anchor66.Origin=Point66(W66.Anchor66);
+    const bool Plant66=Anchor66.Track(Cursor66,Point66(Toe66),Height66);
+    W66.LowCount66=Anchor66.Count;
+    W66.LastMs66=Anchor66.Time;
+    W66.Anchor66=Vec66(Anchor66.Origin);
+    const FVector RawWorld66=Body66.TransformPosition(FVector(Raw66.X,Raw66.Y,Raw66.Z));
+    if (Anchor66.Count==1) W66.RawAnchor66=RawWorld66;
+    const FVector Drift66=Toe66-W66.Anchor66;
+    FVector Natural66=W66.RawAnchor66-RawWorld66;
+    Natural66.Z=0.f;
+    const auto& P66=SoccerInverseUC763::Profiles[Profile66];
+    const bool Window66=Cursor66>=P66.BeginMs && Cursor66<=P66.EndMs;
+    SOCCER_TRACE_EVENT83(this,0,W66.Instance,TEXT("HUMAN_UC7666_SUPPORT"),
+        FString::Printf(TEXT("chargeId=%u profile=%d ms=%.3f ageMs=%.3f low=%d plant=%d window=%d eligible=%d height=%.3f toe=%.3f/%.3f/%.3f drift=%.3f natural=%.3f/%.3f afterNatural=%.3f"),
+            Charge7612,Profile66+1,Cursor66,Age66*1000.f,Anchor66.Count,int32(Plant66),int32(Window66),
+            int32(Eligible66),Height66,Toe66.X,Toe66.Y,Toe66.Z,Plant66?Drift66.Size2D():-1.f,
+            Plant66?Natural66.X:0.f,Plant66?Natural66.Y:0.f,Plant66?(Drift66+Natural66).Size2D():-1.f));
+    if (!Plant66 || !Eligible66) return;
+    const auto Allowed66=[&](SoccerSupportUC7666::FPoint Shift66)
+    {
+        const FVector Test66=Actor66+Vec66(Shift66);
+        return FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),Ball66-Test66)>0.f &&
+            IsFreeShotContactAtPose6AO5(Ball66,Test66,ActiveKickTarget,0.f);
+    };
+    const float Limits66[3][3]={{0.f,4.f,6.f},{6.f,6.f,9.f},{10.f,8.f,12.f}};
+    for (int32 J66=0;J66<3;++J66)
+    {
+        bool Found66=false;
+        const SoccerSupportUC7666::FTrial Q66=SoccerSupportUC7666::Search(Point66(Feet66[2*Leg66]),Point66(Feet66[2*Leg66+1]),Point66(Ball66),
+            ControlledBall->GetBallRadiusCm(),Point66(Drift66),Limits66[J66][0],Limits66[J66][1],
+            Limits66[J66][2],Allowed66,Found66);
+        SOCCER_TRACE_EVENT83(this,0,W66.Instance,TEXT("HUMAN_UC7666_TRIAL"),
+            FString::Printf(TEXT("chargeId=%u profile=%d ms=%.3f window=%d level=%d found=%d fits=%d body=%.3f/%.3f foot=%.3f/%.3f/%.3f support=%.3f/%.3f gap=%.3f slip=%.3f"),
+                Charge7612,Profile66+1,Cursor66,int32(Window66),J66+1,int32(Found66),int32(Found66 && Fits(Q66)),
+                Q66.Body.X,Q66.Body.Y,Q66.Foot.X,Q66.Foot.Y,Q66.Foot.Z,Q66.Support.X,Q66.Support.Y,
+                Found66?Q66.Gap:-999.f,Found66?Q66.Slip:-999.f));
+    }
 }
 
 namespace
@@ -19773,6 +19844,8 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
         bool ReadyPose7664=bPose682 && !Early7662;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
         ReadyPose7664=ReadyPose7664 && Ground7664;
+        if (Active17 && Profile7662!=INDEX_NONE)
+            AuditSupportUC7666(Profile7662,Cursor7662,Age682,bPose682?Points17:nullptr,ReadyPose7664);
 #endif
         if (Active17 && ReadyPose7664)
         {
