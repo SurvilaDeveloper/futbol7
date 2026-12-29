@@ -4827,10 +4827,73 @@ void AThirdPersonCppCharacter::PreShotUC7651(UWorld* World7651,ELevelTick Kind76
         Charge7612,Distance7651,Dt7651*1000.f,Old7651,Limit7651));
 }
 
+namespace
+{
+    TAutoConsoleVariable<int32> CVarSampleUC7665(TEXT("Soccer.UC7665.Sample"),0,
+        TEXT("Editor trace only. Sample both feet of six source montages once per trace. Set to zero to reset."));
+}
+
+void AThirdPersonCppCharacter::SampleFeetUC7665()
+{
+    if (!CVarSampleUC7665.GetValueOnGameThread() || !SoccerTraceBridge83::Active())
+    {
+        ClipIndex7665=0;
+        SampleIndex7665=0;
+        return;
+    }
+    if (ClipIndex7665>=6 || !IsPlayerControlled() || !IsValid(GetMesh()) || !GetCapsuleComponent()) return;
+    UAnimMontage* const Clips7665[]={RunningLeftLegPassMontage,RunningRightLegPassMontage,
+        RunningLeftLegSidePassMontage,RunningRightLegSidePassMontage,
+        StrikeLeftLegForwardJogMontage,StrikeRightLegForwardJogMontage};
+    UAnimMontage* const Clip7665=Clips7665[ClipIndex7665];
+    const float Length7665=IsValid(Clip7665)?Clip7665->GetPlayLength():0.f;
+    const int32 Number7665=ClipIndex7665+1;
+    if (!(Length7665>.001f && Length7665<=10.f) || RunningProfileUC7662(Clip7665)!=ClipIndex7665)
+    {
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7665_SKIP"),
+            FString::Printf(TEXT("profile=%d clip=%s"),Number7665,*GetNameSafe(Clip7665)));
+        ++ClipIndex7665;
+        SampleIndex7665=0;
+        return;
+    }
+    // Sample the asset in actor space without playing it or changing the live pose.
+    // Keep the last sample just inside the final segment. Include exact profile markers.
+    const auto& P7665=SoccerInverseUC763::Profiles[ClipIndex7665];
+    const float LastMs7665=Length7665*1000.f-.01f;
+    for (int32 Budget7665=0;Budget7665<3;++Budget7665)
+    {
+        const float Ms7665=FMath::Min(float(SampleIndex7665),LastMs7665);
+        FVector F7665[4]={FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector};
+        bool Valid7665=SoccerTurnGeometry3421::SampleContactLocal(this,GetMesh(),Clip7665,Ms7665*.001f,F7665);
+        for (const FVector& Point7665:F7665)
+            if (Point7665.ContainsNaN()) Valid7665=false;
+        if (!Valid7665)
+            for (FVector& Point7665:F7665) Point7665=FVector::ZeroVector;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7665_FEET"),
+            FString::Printf(TEXT("profile=%d clip=%s ms=%.3f lengthMs=%.3f valid=%d halfHeight=%.3f lf=%.4f/%.4f/%.4f lt=%.4f/%.4f/%.4f rf=%.4f/%.4f/%.4f rt=%.4f/%.4f/%.4f"),
+                Number7665,*GetNameSafe(Clip7665),Ms7665,Length7665*1000.f,int32(Valid7665),
+                GetCapsuleComponent()->GetScaledCapsuleHalfHeight(),
+                F7665[0].X,F7665[0].Y,F7665[0].Z,F7665[1].X,F7665[1].Y,F7665[1].Z,
+                F7665[2].X,F7665[2].Y,F7665[2].Z,F7665[3].X,F7665[3].Y,F7665[3].Z));
+        if (Ms7665>=LastMs7665)
+        {
+            ++ClipIndex7665;
+            SampleIndex7665=0;
+            break;
+        }
+        int32 Next7665=(SampleIndex7665/5+1)*5;
+        const int32 Markers7665[]={P7665.BeginMs,P7665.ContactMs,P7665.EndMs};
+        for (int32 Marker7665:Markers7665)
+            if (Marker7665>SampleIndex7665 && Marker7665<Next7665) Next7665=Marker7665;
+        SampleIndex7665=Next7665;
+    }
+}
+
 void AThirdPersonCppCharacter::PostShotUC684(UWorld* World684,ELevelTick,float)
 {
     if (!World684 || World684!=GetWorld()) return;
     RestoreTimingUC765();
+    SampleFeetUC7665();
     ComparePose93();
     TraceStrideClock92(true);
     TracePostUC7();

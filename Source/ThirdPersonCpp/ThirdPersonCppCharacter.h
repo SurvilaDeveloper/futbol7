@@ -1675,6 +1675,8 @@ private:
     bool bLoggedHold7612=false;
     void BeginContact7612(UAnimMontage* Clip7612,const TCHAR* Reason7612,float Lead7612);
     void ObserveContact7612();
+    int32 ClipIndex7665=0, SampleIndex7665=0;
+    void SampleFeetUC7665();
     void PostShotUC684(UWorld* World684,ELevelTick Tick684,float Dt684);
     bool CaptureFeetUC684(FFeetUC684& Out684) const;
     FFeetUC684 FootDriftUC684() const;
