@@ -8,6 +8,7 @@
 #include "SoccerShotGateUC7616.h"
 #include "SoccerContactUC7617.h"
 #include "SoccerContactUC7662.h"
+#include "SoccerApproachUC7663.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
 #include "SoccerInverseUC763.h"
 #include "SoccerApproachUC764.h"
@@ -197,6 +198,8 @@ namespace
     TAutoConsoleVariable<int32> CVarShotTimingUC686(TEXT("Soccer.UC686.Enabled"),1,
         TEXT("Shorten the last human shot wait step if high-confidence separation increases. 0 restores UC6.8.5."));
     bool EnabledUC7616(int32 Mode16);
+    TAutoConsoleVariable<int32> CVarUnifiedUC7663(TEXT("Soccer.UC7663.Enabled"),0,
+        TEXT("Human charged shots: face the run before the final turn and gate short running shots."));
     TAutoConsoleVariable<int32> CVarSixUC7662(TEXT("Soccer.UC7662.Enabled"),0,
         TEXT("Use the same designated foot and contact window for all six immediate human running shots."));
     TAutoConsoleVariable<int32> CVarContactUC7617(TEXT("Soccer.UC7617.Enabled"),1,
@@ -6071,6 +6074,7 @@ bool AThirdPersonCppCharacter::ApproachUC764(bool CanKick764)
         return Quit764(TEXT("STATE"));
     const float Radius764=ControlledBall->GetBallRadiusCm();
     const bool Start764=A764.Profile==INDEX_NONE;
+    const bool Unified764=UnifiedShotUC7663();
     const FVector BallV766=ControlledBall->GetBallPhysicsVelocity();
     const float Height766=B764.Z-P764.Z+K764->GetScaledCapsuleHalfHeight();
     const bool Still766=SoccerInverseUC763::Stationary(BallV766.Size(),Height766,Radius764);
@@ -6086,6 +6090,18 @@ bool AThirdPersonCppCharacter::ApproachUC764(bool CanKick764)
         if (Distance764<115.f || V764<RunningKickMinSpeed ||
             FVector::DotProduct(GetVelocity().GetSafeNormal2D(),(B764-P764).GetSafeNormal2D())<.8f)
             return false;
+        if (Unified764)
+        {
+            const float Facing7663=FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),
+                GetVelocity().GetSafeNormal2D());
+            if (!SoccerApproachUC7663::Aligned(Facing7663))
+            {
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7663_ALIGN"),
+                    FString::Printf(TEXT("chargeId=%u distance=%.2f dot=%.4f speed=%.2f"),
+                    Charge7612,Distance764,Facing7663,V764));
+                return false;
+            }
+        }
         float Dummy764=0.f;
         UAnimMontage* Chosen764=SelectKickMontageForPose6AO5(PendingKickTarget,B764,
             GetActorForwardVector(),true,Dummy764);
@@ -6093,6 +6109,7 @@ bool AThirdPersonCppCharacter::ApproachUC764(bool CanKick764)
         const int32 Index764=RunningProfileUC7662(Chosen764);
         if (Index764==INDEX_NONE || !Chosen764->GetName().Equals(
             ANSI_TO_TCHAR(SoccerInverseUC763::Profiles[Index764].Asset),ESearchCase::IgnoreCase)) return false;
+        A764.FinalTurn7663=false;
         A764.Roll766=!Still766;
         A764.Profile=Index764;
         A764.Clip=Chosen764;
@@ -6169,8 +6186,8 @@ bool AThirdPersonCppCharacter::ApproachUC764(bool CanKick764)
         Impact766=FVector(Plan766.Hit.X,Plan766.Hit.Y,B764.Z);
         const FVector Launch766(Plan766.Launch.X,Plan766.Launch.Y,B764.Z);
         const FVector Pose766(Goal764.Center.X,Goal764.Center.Y,P764.Z);
-        if (FVector::Dist2D(B764,PendingKickTarget)<=ShortKickMaxDistance ||
-            FVector::Dist2D(Impact766,PendingKickTarget)<=ShortKickMaxDistance ||
+        if ((!Unified764 && (FVector::Dist2D(B764,PendingKickTarget)<=ShortKickMaxDistance ||
+            FVector::Dist2D(Impact766,PendingKickTarget)<=ShortKickMaxDistance)) ||
             !IsFreeShotContactAtPose6AO5(Launch766,Pose766,PendingKickTarget,0.f))
             return Quit764(TEXT("REACH766"));
         const float Shift766=Start764?0.f:FVector::Dist2D(Impact766,A764.Hit766);
@@ -6204,7 +6221,22 @@ bool AThirdPersonCppCharacter::ApproachUC764(bool CanKick764)
     }
     A764.Center=Center764;
     const float Rate764=FMath::Max(90.f,FMath::Abs(M764->RotationRate.Yaw));
-    const auto Step764=SoccerApproachUC764::Step(Goal764.Travel,Goal764.Turn,Rate764,Dt764,M764->MaxWalkSpeed);
+    auto Step764=SoccerApproachUC764::Step(Goal764.Travel,Goal764.Turn,Rate764,Dt764,M764->MaxWalkSpeed);
+    if (Unified764)
+    {
+        const FVector Path7663=Center764-P764;
+        const float RunYaw7663=Goal764.Travel>3.f?Path7663.Rotation().Yaw:Yaw764;
+        const float Error7663=FMath::FindDeltaAngleDegrees(Yaw764,RunYaw7663);
+        const bool WasFinal7663=A764.FinalTurn7663;
+        Step764.Turn=SoccerApproachUC7663::Turn(Goal764.Travel,Error7663,Goal764.Turn,
+            Rate764,Dt764,M764->MaxWalkSpeed,A764.FinalTurn7663);
+        if (Start764 || WasFinal7663!=A764.FinalTurn7663 || Step764.Close)
+        {
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7663_FACE"),
+                FString::Printf(TEXT("chargeId=%u final=%d travel=%.2f yaw=%.2f path=%.2f shotError=%.2f step=%.2f"),
+                Charge7612,int(A764.FinalTurn7663),Goal764.Travel,Yaw764,RunYaw7663,Goal764.Turn,Step764.Turn));
+        }
+    }
     if (Start764 || Step764.Close || Goal764.Travel<100.f)
     {
         SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC764_RUN"),
@@ -7500,6 +7532,8 @@ void AThirdPersonCppCharacter::UpdateLeadUC68791(bool bReady91,bool bAllowed91)
     UAnimInstance* Anim91=GetMesh()->GetAnimInstance();
     if (!Anim91 || Anim91->IsAnyMontagePlaying()) return;
     const FVector Body91=GetActorLocation(),Ball91=ControlledBall->GetActorLocation();
+    // Starting a legacy lead montage would bypass the designated-foot wait.
+    if (UnifiedShotUC7663() && FVector::Dist2D(Ball91,PendingKickTarget)<=ShortKickMaxDistance) return;
     FVector Run91=GetVelocity();
     Run91.Z=0.f;
     const FVector V91=ControlledBall->GetBallPhysicsVelocity();
@@ -7698,7 +7732,22 @@ void AThirdPersonCppCharacter::MoveTowardImmediateChargedShot6AO54(const FVector
 		Direction = SideProgress < Clearance ? (SideDirection - Aim * 0.15f).GetSafeNormal2D()
 			: (-Aim + SideDirection * FMath::Clamp((Clearance - SideProgress) / 100.f, -0.4f, 0.25f)).GetSafeNormal2D();
 	}
-	if (!Direction.IsNearlyZero()) AddMovementInput(Direction, 1.f);
+	if (!Direction.IsNearlyZero())
+    {
+        // Normal movement already turns toward input. Only supply yaw when
+        // automatic rotation is unavailable and no other turn owns the actor.
+        if (UnifiedShotUC7663() && !Movement->bOrientRotationToMovement &&
+            !Movement->bUseControllerDesiredRotation && !bUseControllerRotationYaw &&
+            !ShotSteerUC6842.bBorrowed && Early91.Instance==INDEX_NONE &&
+            Movement->IsMovingOnGround() && !IsPlayingRootMotion())
+        {
+            const float Budget7663=FMath::Max(90.f,FMath::Abs(Movement->RotationRate.Yaw))*
+                FMath::Clamp(GetWorld()->GetDeltaSeconds(),0.f,.05f);
+            SetActorRotation(FRotator(0.f,FMath::FixedTurn(GetActorRotation().Yaw,
+                Direction.Rotation().Yaw,Budget7663),0.f));
+        }
+        AddMovementInput(Direction,1.f);
+    }
 }
 
 void AThirdPersonCppCharacter::MoveTowardFreeChargedShot6AO2(const FVector& PursuitLocation, bool bCanKick)
@@ -17891,6 +17940,14 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	}
     const bool bPower7614=UsePowerVisualUC7614();
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (bPower7614 && UnifiedShotUC7663())
+    {
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7663_ROUTE"),
+            FString::Printf(TEXT("chargeId=%u distance=%.2f short=%d montage=%d profile=%d input=%.2f retry=%d"),
+            Charge7612,FVector::Dist2D(ControlledBall->GetActorLocation(),PendingKickTarget),
+            int(FVector::Dist2D(ControlledBall->GetActorLocation(),PendingKickTarget)<=ShortKickMaxDistance),
+            int(KickMontage!=nullptr),RunningProfileUC7662(KickMontage)+1,HorizontalSpeedToUse,int(bRetriedRunning7613)));
+    }
     if (bPower7614 && SoccerTraceBridge83::Active() && CVarAuditUC7615.GetValueOnGameThread())
     {
         UAnimMontage* Preview15=KickMontage?KickMontage:PowerVisualUC7614(PendingKickTarget,
@@ -20686,6 +20743,12 @@ void AThirdPersonCppCharacter::UpdateCameraQuickView(float DeltaTime)
 	}
 }
 
+bool AThirdPersonCppCharacter::UnifiedShotUC7663() const
+{
+    return CVarUnifiedUC7663.GetValueOnGameThread()!=0 && CVarSixUC7662.GetValueOnGameThread()!=0 &&
+        EnabledUC7617(Stride75.Mode) && UsePowerVisualUC7614();
+}
+
 bool AThirdPersonCppCharacter::UsePowerVisualUC7614() const
 {
     return Stride75.Mode==3 && bImmediateChargedFootShot6AO54 && !bIsChargingKickRelease &&
@@ -20741,20 +20804,20 @@ UAnimMontage* AThirdPersonCppCharacter::SelectKickMontageForPose6AO5(
 {
 	const float Distance2D = FVector::Dist2D(BallLocation, TargetLocation);
 
-    // Preserve legacy DIRECT impact timing. Its visual is played independently
-    // in the launch frame using the final profile-adjusted speed.
-	if (Distance2D <= ShortKickMaxDistance)
-	{
-		return nullptr;
-	}
-
+    const bool Short7663=Distance2D<=ShortKickMaxDistance;
+    // Keep ordinary direct touches and set pieces on their existing route.
+    if (Short7663 && !UnifiedShotUC7663()) return nullptr;
     if (UsePowerVisualUC7614())
     {
-        // Read-only preview. The actual profile adjustment still runs at impact.
+        // Read-only preview. Charge and profile adjustments at launch are unchanged.
         const float Input7614=GetDistanceAdjustedChargedKickSpeed(PendingKickHorizontalSpeedOverride,TargetLocation);
-        return PowerVisualUC7614(TargetLocation,BallLocation,Forward,bMoving,
-            GetProfileAdjustedTechnicalKickSpeed(Input7614,true),false);
+        UAnimMontage* const Selected7663=PowerVisualUC7614(TargetLocation,BallLocation,Forward,bMoving,
+            GetProfileAdjustedTechnicalKickSpeed(Input7614,true),Short7663);
+        // Only the six non-root-motion running profiles have calibrated contact.
+        if (Short7663 && RunningProfileUC7662(Selected7663)==INDEX_NONE) return nullptr;
+        return Selected7663;
     }
+    if (Short7663) return nullptr;
 
 	FVector PlayerForward = Forward;
 	PlayerForward.Z = 0.0f;

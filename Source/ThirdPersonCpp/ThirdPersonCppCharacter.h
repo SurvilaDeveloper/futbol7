@@ -279,6 +279,7 @@ protected:
 
     void ReplaceGroundShotUC76132();
     bool UsePowerVisualUC7614() const;
+    bool UnifiedShotUC7663() const;
     UAnimMontage* PowerVisualUC7614(const FVector& Aim7614,const FVector& Ball7614,
         const FVector& Forward7614,bool Moving7614,float Effective7614,bool VisualOnly7614) const;
 	void MoveTowardBall();
@@ -1704,6 +1705,7 @@ private:
     };
     struct FApproach764
     {
+        bool FinalTurn7663=false;
         bool Roll766=false,Delivered766=false;
         FVector V766=FVector::ZeroVector,Hit766=FVector::ZeroVector;
         uint32 Serial766=0,Touch766=0,Contact766=0;
