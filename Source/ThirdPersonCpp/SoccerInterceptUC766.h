@@ -34,19 +34,19 @@ namespace SoccerInterceptUC766
     // Sample reads a single prediction built this frame. Solve for the earliest
     // feasible montage start rather than repeatedly extrapolating a moving target.
     template<class FSample>
-    EResult Find(const FInput& I,FSample Sample,FPlan& Out)
+    EResult Find(const FInput& I,FSample Sample,FPlan& Out,float Lead=0.f)
     {
         Out=FPlan{};
         if (I.Profile<0 || I.Profile>=6 || !(I.Rate>.0f && I.Limit>0.f && I.Accel>0.f &&
             I.YawRate>0.f && I.Clearance>0.f) || !std::isfinite(I.Velocity.X) ||
             !std::isfinite(I.Velocity.Y)) return EResult::Invalid;
         const float Swing=.001f*SoccerInverseUC763::Profiles[I.Profile].ContactMs/I.Rate;
-        if (!(Swing>0.f && Swing<=.120f)) return EResult::Invalid;
+        if (!(Swing>0.f && Swing<=.120f && Lead>=0.f && Lead<=.05f)) return EResult::Invalid;
         int Trials=0;
         const auto Evaluate=[&](float T,FPlan& P)->bool
         {
             ++Trials;
-            if (!Sample(T+Swing,P.Hit) ||
+            if (!Sample(T+Lead+Swing,P.Hit) ||
                 !SoccerInverseUC763::Solve(I.Profile,P.Hit,I.Aim,I.Actor,I.Yaw,P.Pose)) return false;
             const auto& G=P.Pose;
             const float Along=G.Travel>.001f?((G.Center.X-I.Actor.X)*I.Velocity.X+
@@ -82,11 +82,17 @@ namespace SoccerInterceptUC766
         if (Out.Run-Out.Arrival>.012f && Out.Pose.Travel>3.f) return EResult::Residual;
         if (!Sample(Out.Run,Out.Launch)) return EResult::Path;
         FPoint Previous{};
-        const float End=Out.Run+Swing;
-        const int N=int(std::ceil(End/.02f));
+        const float End=Out.Run+Lead+Swing;
+        // The capsule stops at Run. Include that corner explicitly, otherwise
+        // a uniform chord across the turn can miss the closest approach.
+        const int Before=Lead>0.f?int(std::ceil(Out.Run/.02f)):0;
+        const int After=int(std::ceil((Lead>0.f?Lead+Swing:End)/.02f));
+        const int N=Before+After;
         for(int J=0;J<=N;++J)
         {
-            const float T=J==N?End:End*J/N;
+            float T=J==N?End:End*J/N;
+            if (Before>0 && J<N)
+                T=J<Before?Out.Run*J/Before:Out.Run+(Lead+Swing)*(J-Before)/After;
             FPoint Ball{};
             if (!Sample(T,Ball)) return EResult::Path;
             const float Travel=Out.Pose.Travel;

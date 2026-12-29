@@ -12,6 +12,7 @@
 #include "SoccerApproachUC764.h"
 #include "SoccerTimingUC765.h"
 #include "SoccerInterceptUC766.h"
+#include "SoccerSyncUC7661.h"
 #include "SoccerShotAuditUC7615.h"
 #endif
 #include "SoccerReverseShotUC7611.h"
@@ -206,6 +207,8 @@ namespace
     TAutoConsoleVariable<int32> CVarShotWaitUC682(TEXT("Soccer.UC682.Enabled"),1,
         TEXT("Adaptive contact for immediate human charged shot montages. 0 restores immediate dispatch."));
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarSyncUC7661(TEXT("Soccer.UC7661.Enabled"),0,
+        TEXT("Editor. Account for the launch frame and guard the rolling contact window."));
     TAutoConsoleVariable<int32> CVarRollingUC766(TEXT("Soccer.UC766.Enabled"),0,
         TEXT("Editor. Iterative ground ball interception for human running shots after release."));
     TAutoConsoleVariable<int32> CVarTimingUC765(TEXT("Soccer.UC765.Enabled"),0,
@@ -6122,6 +6125,7 @@ bool AThirdPersonCppCharacter::ApproachUC764(bool CanKick764)
         // The rolling ball came to rest. Continue the same approach using
         // the calibrated stationary contact and its timing protections.
         A764.Roll766=false;
+        A764.Lead7661=0.f;
         A764.At=B764;
         SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC766_STOP"),
             FString::Printf(TEXT("chargeId=%u updates=%d"),Charge7612,A764.Count766));
@@ -6157,7 +6161,9 @@ bool AThirdPersonCppCharacter::ApproachUC764(bool CanKick764)
             return true;
         };
         SoccerInterceptUC766::FPlan Plan766{};
-        const auto Result766=SoccerInterceptUC766::Find(In766,Sample766,Plan766);
+        A764.Lead7661=CVarSyncUC7661.GetValueOnGameThread()?
+            SoccerSyncUC7661::Lead(Frame7652):0.f;
+        const auto Result766=SoccerInterceptUC766::Find(In766,Sample766,Plan766,A764.Lead7661);
         if (Result766!=SoccerInterceptUC766::EResult::Ready)
         {
             SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC766_REJECT"),
@@ -6176,7 +6182,7 @@ bool AThirdPersonCppCharacter::ApproachUC764(bool CanKick764)
         const float Shift766=Start764?0.f:FVector::Dist2D(Impact766,A764.Hit766);
         if (Shift766>45.f) return Quit764(TEXT("JUMP766"));
         A764.Hit766=Impact766;
-        A764.Eta766=Plan766.Run+Plan766.Swing;
+        A764.Eta766=Plan766.Run+Plan766.Swing+A764.Lead7661;
         ++A764.Count766;
         SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC766_PLAN"),
             FString::Printf(TEXT("chargeId=%u order=%u profile=%d update=%d trials=%d speed=%.2f runMs=%.2f swingMs=%.2f ball=%.2f/%.2f impact=%.2f/%.2f shiftCm=%.2f travel=%.2f turn=%.2f"),
@@ -6222,6 +6228,12 @@ bool AThirdPersonCppCharacter::ApproachUC764(bool CanKick764)
         }
         if (!CanExecuteImmediateChargedFootShot6AO54()) return Quit764(TEXT("CONTACT"));
         UAnimMontage* const Planned764=A764.Clip.Get();
+        if (A764.Roll766 && A764.Lead7661>0.f)
+        {
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7661_START"),
+                FString::Printf(TEXT("chargeId=%u profile=%d leadMs=%.3f etaMs=%.3f centerCm=%.2f"),
+                Charge7612,A764.Profile+1,A764.Lead7661*1000.f,A764.Eta766*1000.f,Goal764.Travel));
+        }
         A764.Delivered766=true;
         Quit764(TEXT("READY"));
         // Only this synchronous attempt inherits the approach choice. Gates still run.
@@ -19028,15 +19040,36 @@ void AThirdPersonCppCharacter::ArmTimingUC765()
     }
 }
 
-bool AThirdPersonCppCharacter::TimingLiveUC765()
+bool AThirdPersonCppCharacter::TimingLiveUC765(float BeforePhysics7661)
 {
     auto& W765=ShotWaitUC682;
     if (!W765.Active || W765.Profile765==INDEX_NONE) return false;
     FVector Expected766=W765.Origin765;
     const bool Moving766=W765.RollingWait766;
     const float Age766=GetWorld()?GetWorld()->GetTimeSeconds()-W765.Start:0.f;
-    const bool Valid766=!Moving766 || (Run764.Roll766 && CVarRollingUC766.GetValueOnGameThread() &&
-        (Age766<=0.f || SamplePathUC683(Run764.Path766,Age766,Expected766)));
+    const bool Sync7661=Moving766 && Run764.Lead7661>0.f;
+    float PathAge7661=Age766;
+    bool Stable7661=true;
+    if (Sync7661)
+    {
+        const auto* Last7661=IsValid(MatchManager)?MatchManager->GetLastTouchCharacter():nullptr;
+        Stable7661=CVarSyncUC7661.GetValueOnGameThread()!=0 && IsValid(ControlledBall) &&
+            (IsValid(Last7661)?Last7661->GetUniqueID():0u)==Run764.Touch766 &&
+            ControlledBall->GetTargetKickLaunchSerial()==Run764.Serial766;
+        PathAge7661=SoccerSyncUC7661::PathAge(Age766,Run764.Lead7661,BeforePhysics7661);
+        // A synchronous poll can precede the very first integration.
+        if (Stable7661 && Age766<=0.f && BeforePhysics7661==0.f &&
+            FVector::Dist(W765.Origin765,ControlledBall->GetActorLocation())<.01f) PathAge7661=0.f;
+    }
+    const bool Valid766=!Moving766 || (Stable7661 && Run764.Roll766 && CVarRollingUC766.GetValueOnGameThread() &&
+        (PathAge7661<=0.f || SamplePathUC683(Run764.Path766,PathAge7661,Expected766)));
+    if (Sync7661 && IsValid(ControlledBall))
+    {
+        SOCCER_TRACE_EVENT83(this,0,W765.Instance,TEXT("HUMAN_UC7661_CLOCK"),
+            FString::Printf(TEXT("chargeId=%u pre=%d ageMs=%.3f pathMs=%.3f errorCm=%.3f stable=%d"),
+            W765.Charge765,int(BeforePhysics7661>0.f),Age766*1000.f,PathAge7661*1000.f,
+            Valid766?FVector::Dist(Expected766,ControlledBall->GetActorLocation()):-1.f,int(Stable7661)));
+    }
     if (CVarTimingUC765.GetValueOnGameThread() && CVarApproachUC764.GetValueOnGameThread() &&
         EnabledUC7617(Stride75.Mode) && W765.Charge765==Charge7612 && !bIsChargingKickRelease &&
         !bActiveKickHasImpactedBall && SoccerControlState==ESoccerPlayerControlState::Kicking &&
@@ -19080,7 +19113,7 @@ void AThirdPersonCppCharacter::TickTimingUC765(float Dt765)
 {
     RestoreTimingUC765();
     auto& W765=ShotWaitUC682;
-    if (W765.Used765 || !TimingLiveUC765() || !(Dt765>0.f && Dt765<=.100f) ||
+    if (W765.Used765 || !TimingLiveUC765(Dt765) || !(Dt765>0.f && Dt765<=.100f) ||
         !GetWorld() || GetWorld()->GetTimeSeconds()-W765.Start>.120f ||
         !GetMesh() || !CanWaitForShotUC682(Dt765)) return;
     UAnimInstance* Anim765=GetMesh()->GetAnimInstance();
@@ -19091,6 +19124,14 @@ void AThirdPersonCppCharacter::TickTimingUC765(float Dt765)
     const float Advance765=1000.f*Dt765*Rate765*Clip765->RateScale*GetMesh()->GlobalAnimRateScale;
     const float Cursor765=1000.f*Anim765->Montage_GetPosition(Clip765);
     float Scale765=Dt765<=.05f?SoccerTimingUC765::Factor(W765.Profile765,Cursor765,Advance765):1.f;
+    if (W765.RollingWait766 && Run764.Lead7661>0.f)
+    {
+        Scale765=SoccerSyncUC7661::Step(W765.Profile765,Cursor765,Advance765,Dt765,
+            GetWorld()->GetTimeSeconds()-W765.Start,W765.RunningLeg7613!=INDEX_NONE);
+        SOCCER_TRACE_EVENT83(this,0,W765.Instance,TEXT("HUMAN_UC7661_STEP"),
+            FString::Printf(TEXT("chargeId=%u profile=%d fromMs=%.3f normalMs=%.3f correctedMs=%.3f factor=%.4f"),
+            W765.Charge765,W765.Profile765+1,Cursor765,Cursor765+Advance765,Cursor765+Advance765*Scale765,Scale765));
+    }
     if (!W765.RollingWait766 && Scale765==1.f && W765.RunningLeg7613!=INDEX_NONE && Rate765>0.f)
     {
         Scale765=SoccerTimingUC765::PassStep7654(W765.Profile765,Cursor765,Advance765,
@@ -19120,7 +19161,11 @@ void AThirdPersonCppCharacter::TickTimingUC765(float Dt765)
 bool AThirdPersonCppCharacter::DeferTimingUC765(float Age765,float Dt765,float Gap765)
 {
     auto& W765=ShotWaitUC682;
-    if (W765.RollingWait766 || W765.Deferred765 || W765.Used765 || !TimingLiveUC765() ||
+    // Keep fast or separating contacts. Postpone only a slow, reachable
+    // rolling pass for one frame when the normal next sample is in-window.
+    if (W765.RollingWait766 && (Run764.Lead7661<=0.f || !IsValid(ControlledBall) ||
+        !(ControlledBall->GetBallPhysicsVelocity().Size()*Dt765<=2.f))) return false;
+    if (W765.Deferred765 || W765.Used765 || !TimingLiveUC765() ||
         W765.RunningLeg7613==INDEX_NONE || !GetMesh() || !CanWaitForShotUC682(Dt765)) return false;
     UAnimInstance* Anim765=GetMesh()->GetAnimInstance();
     UAnimMontage* Clip765=W765.Montage.Get();
@@ -19437,6 +19482,10 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
         const int32 Leg7613=ShotWaitUC682.RunningLeg7613;
         const float Gap7613=bPose682?Gaps75[Leg7613]:-999.f;
         float Effective17=Gap7613;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        const bool Closing7661=!ShotWaitUC682.RollingWait766 ||
+            (ShotWaitUC682.Age17>=0.f && Age682>ShotWaitUC682.Age17 && Gap7613<ShotWaitUC682.Gap17);
+#endif
         if (Active17 && bPose682)
         {
             auto& W17=ShotWaitUC682;
@@ -19472,7 +19521,7 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
                 FString::Printf(TEXT("chargeId=%u ageMs=%.3f cachedGap=%.3f"),Charge7612,Age682*1000.f,Gap7613));
         }
         if (Result7613==ERunningDecision7613::Contact && Active17 && !bFinishing682 &&
-            Effective17==Gap7613 && DeferTimingUC765(Age682,Step682,Gap7613))
+            Closing7661 && Effective17==Gap7613 && DeferTimingUC765(Age682,Step682,Gap7613))
             Result7613=ERunningDecision7613::Wait;
 #endif
         const bool bRetry7613=Result7613==ERunningDecision7613::Miss &&
@@ -19998,6 +20047,16 @@ void AThirdPersonCppCharacter::ApplyPendingImpactUC6878(bool bSideReach78)
                 FVector SameTime766;
                 const float Elapsed766=C7612.Hit-C7612.Start;
                 const bool Known766=SamplePathUC683(Run764.Path766,Elapsed766,SameTime766);
+                if (Run764.Lead7661>0.f)
+                {
+                    FVector Adjusted7661;
+                    const float Age7661=Elapsed766+Run764.Lead7661;
+                    const bool Valid7661=SamplePathUC683(Run764.Path766,Age7661,Adjusted7661);
+                    SOCCER_TRACE_EVENT83(this,0,C7612.Instance,TEXT("HUMAN_UC7661_IMPACT"),
+                        FString::Printf(TEXT("chargeId=%u id=%u leadMs=%.3f pathMs=%.3f adjustedErrorCm=%.3f"),
+                        C7612.Charge,C7612.Id,Run764.Lead7661*1000.f,Age7661*1000.f,
+                        Valid7661?FVector::Dist2D(C7612.Point,Adjusted7661):-1.f));
+                }
                 SOCCER_TRACE_EVENT83(this,0,C7612.Instance,TEXT("HUMAN_UC766_IMPACT"),
                     FString::Printf(TEXT("chargeId=%u id=%u updates=%d plannedMs=%.2f actualMs=%.2f plannedErrorCm=%.2f pathErrorCm=%.2f speed=%.2f"),
                     C7612.Charge,C7612.Id,Run764.Count766,Run764.Eta766*1000.f,Elapsed766*1000.f,

@@ -471,7 +471,7 @@ protected:
     FShotWaitUC682 ShotWaitUC682;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     void ArmTimingUC765();
-    bool TimingLiveUC765();
+    bool TimingLiveUC765(float BeforePhysics7661=0.f);
     void TickTimingUC765(float Dt765);
     void RestoreTimingUC765();
     bool DeferTimingUC765(float Age765,float Dt765,float Gap765);
@@ -1705,7 +1705,7 @@ private:
         FVector V766=FVector::ZeroVector,Hit766=FVector::ZeroVector;
         uint32 Serial766=0,Touch766=0,Contact766=0;
         int32 Count766=0;
-        float Eta766=0.f;
+        float Eta766=0.f,Lead7661=0.f;
         TArray<FSoccerBallTrajectorySample> Path766;
         int32 Profile=INDEX_NONE;
         uint32 Order=0;
