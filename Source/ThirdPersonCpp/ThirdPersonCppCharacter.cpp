@@ -11,6 +11,7 @@
 #include "SoccerApproachUC7663.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
 #include "SoccerPlantUC7667.h"
+#include "SoccerCapsuleUC7669.h"
 #include "SoccerSupportUC7666.h"
 #include "SoccerInverseUC763.h"
 #include "SoccerApproachUC764.h"
@@ -4806,6 +4807,7 @@ void AThirdPersonCppCharacter::PreShotUC7651(UWorld* World7651,ELevelTick Kind76
     if (ShotWaitUC682.Active)
     {
         TickTimingUC765(Dt7651);
+        TickCapsuleUC7669(Dt7651);
         return;
     }
     if (Run764.Profile==INDEX_NONE || !ShotSteerUC6842.bBorrowed ||
@@ -4845,6 +4847,8 @@ void AThirdPersonCppCharacter::PreShotUC7651(UWorld* World7651,ELevelTick Kind76
 
 namespace
 {
+    TAutoConsoleVariable<int32> CVarCapsuleUC7669(TEXT("Soccer.UC7669.Mode"),0,
+        TEXT("Horizontal capsule adjustment. 0 off, 1 audit, 2 apply. Change between kicks."));
     TAutoConsoleVariable<int32> CVarPlantUC7667(TEXT("Soccer.UC7667.Mode"),0,
         TEXT("Support foot IK. 0 off, 1 measure only, 2 apply. Change between kicks."));
 }
@@ -4887,6 +4891,126 @@ bool AThirdPersonCppCharacter::LivePlantUC7667(float& Ms67) const
     return Ms67>=P67.Last && Ms67<(P67.Profile>=4?145.f:185.f) && Ms67-P67.Last<=55.f;
 }
 
+void AThirdPersonCppCharacter::TickCapsuleUC7669(float Dt69)
+{
+    auto& S69=Plant67;
+    const auto& W69=ShotWaitUC682;
+    float Ms69=0.f;
+    if (!S69.Mode69 || S69.Mode69!=CVarCapsuleUC7669.GetValueOnGameThread() ||
+        CVarWindowUC7668.GetValueOnGameThread()!=2 || !CVarRecoveryUC76681.GetValueOnGameThread() ||
+        CVarSweepUC76683.GetValueOnGameThread()!=2 ||
+        !S69.Seen || S69.Lock<=0.f || !W69.Active || !W69.Calibrated7662 ||
+        W69.Profile7662!=S69.Profile || S69.Profile<0 || S69.Profile>=6 ||
+        W69.RunningLeg7613!=S69.Profile%2 || W69.Instance!=S69.Instance ||
+        W69.Montage.Get()!=S69.Clip.Get() || !LivePlantUC7667(Ms69) ||
+        Ms69<=S69.Cursor69 || Ms69>=SoccerInverseUC763::Profiles[S69.Profile].BeginMs ||
+        !(Dt69>=.002f && Dt69<=.03334f)) return;
+    S69.Cursor69=Ms69;
+    if (!IsValid(ControlledBall) || W69.Ball.Get()!=ControlledBall ||
+        ControlledBall->GetTargetKickLaunchSerial()!=W69.Serial || bActiveKickHasImpactedBall ||
+        !bActiveKickUsesChargedTrajectory || !EnabledUC7617(Stride75.Mode) ||
+        !IsHumanBallActionAllowedNow() || !IsValid(MatchManager) ||
+        MatchManager->GetSoccerBall()!=ControlledBall || MatchManager->CanHumanFootRestartTakerExecuteNow(this) ||
+        !MatchManager->CanCharacterTouchBallNow(this)) return;
+    auto* Owner69=MatchManager->GetPossessingCharacter();
+    auto* Touch69=MatchManager->GetLastTouchCharacter();
+    if ((IsValid(Owner69) && Owner69!=this) ||
+        (IsValid(Touch69) && Touch69!=this && Touch69->GetUniqueID()!=W69.Touch17)) return;
+    if (auto* Rondo69=ASoccerRondoGameMode::Find(this))
+        if (!Rondo69->CanHumanClaim(this)) return;
+
+    auto* K69=GetCapsuleComponent();
+    auto* Mesh69=GetMesh();
+    const FVector Body69=GetActorLocation();
+    if (GetRootComponent()!=K69 || !K69->IsQueryCollisionEnabled() ||
+        FVector::Dist(Body69,S69.Origin69+S69.Applied69)>.5f ||
+        FVector::DotProduct(GetActorForwardVector(),S69.Front69)<.999f) return;
+    const float Ground69=Body69.Z-K69->GetScaledCapsuleHalfHeight();
+    const float Radius69=ControlledBall->GetBallRadiusCm();
+    const float Rate69=Mesh69->GetAnimInstance()->Montage_GetPlayRate(S69.Clip.Get())*
+        S69.Clip->RateScale*Mesh69->GlobalAnimRateScale;
+    TArray<FSoccerBallTrajectorySample> Path69;
+    if (!ControlledBall->BuildPredictedTrajectory(.20f,.01f,Path69) || Path69.Num()<2) return;
+    auto Read69=[&](float Time69,SoccerCapsuleUC7669::FPoint& Out69)
+    {
+        FVector Point69;
+        if (Time69>Path69.Last().TimeFromNow+.0001f || !SamplePathUC683(Path69,Time69,Point69)) return false;
+        Out69={FVector::DotProduct(Point69-Body69,S69.Front69),
+            FVector::DotProduct(Point69-Body69,S69.Right69),Point69.Z-Ground69};
+        return true;
+    };
+    SoccerCapsuleUC7669::FStep Step69;
+    const auto Result69=SoccerCapsuleUC7669::Plan(S69.Profile,Ms69,Rate69,Dt69,Radius69,
+        FVector::DotProduct(S69.Applied69,S69.Front69),FVector::DotProduct(S69.Applied69,S69.Right69),
+        S69.Spent69,Read69,Step69);
+    const int32 Id69=S69.Instance;
+    const uint32 Charge69=S69.Charge;
+    SOCCER_TRACE_EVENT83(this,0,Id69,TEXT("HUMAN_UC7669_PLAN"),
+        FString::Printf(TEXT("chargeId=%u profile=%d mode=%d ms=%.3f status=%d at=%.2f before=%.3f after=%.3f height=%.3f dx=%.3f dy=%.3f spent=%.3f"),
+            Charge69,S69.Profile+1,S69.Mode69,Ms69,int32(Result69),Step69.Ms,Step69.Before,
+            Step69.After,Step69.Height,Step69.X,Step69.Y,S69.Spent69));
+    if (Result69!=SoccerCapsuleUC7669::EResult::Move) return;
+
+    FVector Delta69=S69.Front69*Step69.X+S69.Right69*Step69.Y;
+    auto Report69=[&](const TCHAR* Reason69,float Actual69)
+    {
+        SOCCER_TRACE_EVENT83(this,0,Id69,TEXT("HUMAN_UC7669_STEP"),
+            FString::Printf(TEXT("chargeId=%u reason=%s requested=%.3f actual=%.3f"),
+                Charge69,Reason69,Delta69.Size2D(),Actual69));
+    };
+    static const FName Bones69[]={TEXT("LeftUpLeg"),TEXT("LeftLeg"),TEXT("LeftFoot"),TEXT("LeftToeBase"),
+        TEXT("RightUpLeg"),TEXT("RightLeg"),TEXT("RightFoot"),TEXT("RightToeBase")};
+    FVector Leg69[4];
+    for (int32 J69=0;J69<4;++J69)
+    {
+        const FName Bone69=Bones69[4*(1-S69.Profile%2)+J69];
+        if (Mesh69->GetBoneIndex(Bone69)==INDEX_NONE) return Report69(TEXT("BONE"),0.f);
+        Leg69[J69]=Mesh69->GetBoneLocation(Bone69,EBoneSpaces::WorldSpace);
+        if (Leg69[J69].ContainsNaN()) return Report69(TEXT("POSE"),0.f);
+    }
+    if (FMath::Abs(Leg69[3].Z-Ground69)>4.f) return Report69(TEXT("LIFT"),0.f);
+    FVector Drift69=Leg69[3]-S69.Anchor;
+    Drift69.Z=0.f;
+    const float Alpha69=SoccerPlantUC7667::Weight(S69.Profile,S69.Lock,Ms69+Dt69*1000.f);
+    for (int32 Try69=0; ;++Try69)
+    {
+        if (SoccerCapsuleUC7669::Support(Leg69[0],Leg69[1],Leg69[2],Drift69,Delta69,Alpha69)) break;
+        if (Try69>=3 || Delta69.Size2D()<.2f) return Report69(TEXT("SUPPORT"),0.f);
+        Delta69*=.5f;
+    }
+    const FVector End69=Body69+Delta69;
+    const FVector Ball69=ControlledBall->GetActorLocation();
+    FVector Forecast69;
+    if (!SamplePathUC683(Path69,(Step69.Ms-Ms69)*.001f/Rate69,Forecast69) ||
+        !IsFreeShotContactAtPose6AO5(Forecast69,End69,ActiveKickTarget,0.f) ||
+        FVector::Dist2D(Ball69,End69)+.01f<FMath::Min(FVector::Dist2D(Ball69,Body69),
+            K69->GetScaledCapsuleRadius()+Radius69)) return Report69(TEXT("BALL"),0.f);
+
+    FCollisionQueryParams Params69(SCENE_QUERY_STAT(HumanCapsuleUC7669),false,this);
+    FCollisionResponseParams Responses69;
+    K69->InitSweepCollisionParams(Params69,Responses69);
+    Params69.AddIgnoredActor(this);
+    Params69.bFindInitialOverlaps=true;
+    FHitResult Hit69;
+    if (GetWorld()->SweepSingleByChannel(Hit69,Body69,End69,K69->GetComponentQuat(),
+        K69->GetCollisionObjectType(),FCollisionShape::MakeCapsule(K69->GetScaledCapsuleRadius(),
+        K69->GetScaledCapsuleHalfHeight()),Params69,Responses69)) return Report69(TEXT("BLOCK"),0.f);
+    if (S69.Mode69!=2) return Report69(TEXT("AUDIT"),0.f);
+
+    FHitResult ActualHit69;
+    K69->MoveComponent(Delta69,K69->GetComponentQuat(),true,&ActualHit69,MOVECOMP_NoFlags,ETeleportType::None);
+    if (S69.Instance!=Id69 || S69.Charge!=Charge69) return;
+    const FVector Actual69=GetActorLocation()-Body69;
+    S69.Applied69+=Actual69;
+    S69.Spent69+=Actual69.Size2D();
+    if (ActualHit69.bBlockingHit || !Actual69.Equals(Delta69,.01f))
+    {
+        S69.Mode69=0;
+        return Report69(TEXT("PARTIAL"),Actual69.Size2D());
+    }
+    Report69(TEXT("APPLIED"),Actual69.Size2D());
+}
+
 void AThirdPersonCppCharacter::ObservePlantUC7667()
 {
     auto& P67=Plant67;
@@ -4925,6 +5049,7 @@ bool AThirdPersonCppCharacter::ReadPlantUC7667(int32& Instance67,int32 Previous6
 {
     // PreUpdate runs on the game thread. The worker receives only copied values.
     auto& P67=Plant67;
+    if (Instance67==P67.Instance && (Previous67==1 || Previous67==3)) P67.Mode69=0;
     if (Previous67 && Instance67!=INDEX_NONE)
     {
         SOCCER_TRACE_EVENT83(this,0,Instance67,TEXT("HUMAN_UC7667_SOLVE"),
@@ -19113,6 +19238,14 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
             ShotWaitUC682.Start=GetWorld()->GetTimeSeconds();
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
             BeginPlantUC7667();
+            if (!KeepLeg7653 && !Forecast7664 && Plant67.Mode==2)
+            {
+                const int32 Mode69=CVarCapsuleUC7669.GetValueOnGameThread();
+                Plant67.Mode69=(Mode69==1 || Mode69==2)?Mode69:0;
+                Plant67.Origin69=GetActorLocation();
+                Plant67.Front69=GetActorForwardVector().GetSafeNormal2D();
+                Plant67.Right69=GetActorRightVector().GetSafeNormal2D();
+            }
             ShotWaitUC682.FastWait7664=Forecast7664;
             ArmTimingUC765();
 #endif

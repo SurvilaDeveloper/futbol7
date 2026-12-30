@@ -1702,9 +1702,14 @@ private:
         float Start=0.f,Lock=-1.f,Last=0.f;
         bool Seen=false;
         FVector Anchor=FVector::ZeroVector;
+        int32 Mode69=0;
+        float Spent69=0.f,Cursor69=-1.f;
+        FVector Origin69=FVector::ZeroVector,Applied69=FVector::ZeroVector;
+        FVector Front69=FVector::ZeroVector,Right69=FVector::ZeroVector;
     };
     FPlantUC7667 Plant67;
     void BeginPlantUC7667();
+    void TickCapsuleUC7669(float Dt69);
     bool LivePlantUC7667(float& Ms67) const;
     void ObservePlantUC7667();
     int32 ClipIndex7665=0, SampleIndex7665=0;
