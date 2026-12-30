@@ -439,6 +439,15 @@ protected:
 	void TurnCameraWithAcceleration(float Value);
 
     // UC6.8.2 owns only the interval before a charged open-play montage impact.
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    struct FMeasuredPose76683
+    {
+        float Age=-1.f,Cursor=0.f,Half=0.f,Gap=0.f;
+        FVector Heel=FVector::ZeroVector,Toe=FVector::ZeroVector;
+        FVector Body=FVector::ZeroVector,Front=FVector::ZeroVector;
+        FVector Ball=FVector::ZeroVector,Vel=FVector::ZeroVector;
+    };
+#endif
     struct FShotWaitUC682
     {
         TWeakObjectPtr<ASoccerBall> Ball;
@@ -456,6 +465,7 @@ protected:
         int32 Profile7662=INDEX_NONE;
         bool Calibrated7662=false;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+        FMeasuredPose76683 Previous683;
         int32 LowCount66=0;
         float LastMs66=-1.f;
         FVector Anchor66=FVector::ZeroVector, RawAnchor66=FVector::ZeroVector;
