@@ -489,6 +489,10 @@ protected:
         TWeakObjectPtr<ASoccerBall> Ball;
         uint32 Serial=0,Last=0;
         float Adjust=-1.f,Retry=-1.f;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        float FirstAdjust681=-1.f;
+        bool Resumed681=false;
+#endif
         TWeakObjectPtr<UAnimMontage> Clip17;
         FVector Offset17=FVector::ZeroVector, Velocity17=FVector::ZeroVector;
         float Yaw17=0.f;
@@ -1743,6 +1747,7 @@ private:
     };
     FApproach764 Run764;
     UAnimMontage* Commit764=nullptr;
+    bool WindowUC7668(UAnimMontage* Selected68);
     bool ApproachUC764(bool CanKick764);
     uint32 InverseId763=0, LastCharge763=0;
     float LastScan763=-1.f;
