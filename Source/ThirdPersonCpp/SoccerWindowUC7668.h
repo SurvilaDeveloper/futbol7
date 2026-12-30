@@ -15,8 +15,8 @@ namespace SoccerWindowUC7668
 
     // Short tangent around the calibrated contact. Never extrapolate beyond
     // the measured window. Include one physics integration before pose one.
-    template<class FSample>
-    FWindow Evaluate(int Profile,float Frame,float Rate,bool Synced,FSample Sample)
+    template<class FSample,class FVisit>
+    FWindow VisitWindow(int Profile,float Frame,float Rate,bool Synced,FSample Sample,FVisit Visit)
     {
         FWindow W;
         if (Profile<0 || Profile>=6 || !(Frame>=.002f && Frame<=.05f && Rate>0.f && Rate<=3.f)) return W;
@@ -43,11 +43,18 @@ namespace SoccerWindowUC7668
             const float Z=B.Z-P.FootZ;
             const float Gap=std::sqrt(X*X+Y*Y+Z*Z)-11.f;
             if (!std::isfinite(Gap)) return W;
+            Visit(Frame+Age,Cursor,B,FPoint{X,Y,Z},Gap);
             ++W.Count;
             if (Gap<W.Gap) { W.Gap=Gap; W.Time=Frame+Age; W.Cursor=Cursor; }
         }
         W.Complete=Synced?W.Count>0:W.Count==3;
         return W;
+    }
+
+    template<class FSample>
+    FWindow Evaluate(int Profile,float Frame,float Rate,bool Synced,FSample Sample)
+    {
+        return VisitWindow(Profile,Frame,Rate,Synced,Sample,[](float,float,FPoint,FPoint,float){});
     }
 
     inline bool Anticipate(const FWindow& W,float Approach,float Speed)

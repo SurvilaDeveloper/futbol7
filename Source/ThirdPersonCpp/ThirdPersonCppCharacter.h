@@ -1747,6 +1747,7 @@ private:
     };
     FApproach764 Run764;
     UAnimMontage* Commit764=nullptr;
+    int32 StepsTaken76682=0;
     bool WindowUC7668(UAnimMontage* Selected68);
     bool ApproachUC764(bool CanKick764);
     uint32 InverseId763=0, LastCharge763=0;
