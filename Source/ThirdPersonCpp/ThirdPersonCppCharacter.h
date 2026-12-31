@@ -467,6 +467,8 @@ protected:
         int32 Profile7662=INDEX_NONE;
         bool Calibrated7662=false;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+        TArray<FSoccerBallTrajectorySample> Path103;
+        float Lead103=0.f;
         FMeasuredPose76683 Previous683;
         int32 LowCount66=0;
         float LastMs66=-1.f;
@@ -1767,7 +1769,10 @@ private:
     FApproach764 Run764;
     UAnimMontage* Commit764=nullptr;
     int32 StepsTaken76682=0;
-    bool WindowUC7668(UAnimMontage* Selected68);
+    int32 StepsAway103=0;
+    float AwayTravel103=0.f;
+    uint64 LastAwayFrame103=0;
+    bool WindowUC7668(UAnimMontage* Selected68,UAnimMontage** OutClip103=nullptr);
     bool ApproachUC764(bool CanKick764);
     uint32 InverseId763=0, LastCharge763=0;
     float LastScan763=-1.f;
