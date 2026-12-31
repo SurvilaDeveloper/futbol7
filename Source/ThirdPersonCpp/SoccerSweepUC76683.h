@@ -19,7 +19,7 @@ namespace SoccerSweepUC76683
     // Solve in coordinates relative to the ball. All samples must be from
     // the same live montage, designated foot, ball and launch serial.
     template<class Frame,class DistanceFn>
-    FHit Find(int Profile,const Frame& A,const Frame& B,float Radius,float MinZ,float MaxZ,DistanceFn Distance)
+    FHit Find(int Profile,const Frame& A,const Frame& B,float Radius,float MinZ,float MaxZ,DistanceFn Distance,bool Elevated=false)
     {
         FHit H;
         const float Dt=B.Age-A.Age,Ds=B.Cursor-A.Cursor;
@@ -42,7 +42,7 @@ namespace SoccerSweepUC76683
         { H.Status=EStatus::Rebound;return H; }
         if ((B.Vel-A.Vel).Size()>100.f ||
             ((B.Ball-A.Ball)-(A.Vel+B.Vel)*(.5f*Dt)).Size()>3.f) return H;
-        if (!(B.Gap>=-Radius && B.Gap<=22.f && ZB<=Radius+15.f && ZB>=MinZ && ZB<=MaxZ))
+        if (!(B.Gap>=-Radius && B.Gap<=22.f && ZB<=(Elevated?40.f:Radius+15.f) && ZB>=MinZ && ZB<=MaxZ))
         { H.Status=EStatus::Remote;return H; }
 
         const float Lo=std::fmax(0.f,(P.BeginMs-A.Cursor)/Ds);
@@ -58,7 +58,7 @@ namespace SoccerSweepUC76683
             {
                 const float U=J==N?Right:Left+J*Step;
                 const float Height=ZA+U*(ZB-ZA);
-                if (!(Height>=Radius-3.f && Height<=Radius+15.f && Height>=MinZ && Height<=MaxZ)) continue;
+                if (!(Height>=Radius-3.f && Height<=(Elevated?40.f:Radius+15.f) && Height>=MinZ && Height<=MaxZ)) continue;
                 const auto Heel=At(A.Heel,B.Heel,U),Toe=At(A.Toe,B.Toe,U);
                 if ((Toe-Heel).Size()<.1f) continue;
                 const float Gap=Distance(At(A.Ball,B.Ball,U),Heel,Toe)-Radius;

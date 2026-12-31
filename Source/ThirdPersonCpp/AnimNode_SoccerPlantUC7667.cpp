@@ -2,6 +2,7 @@
 #include "ThirdPersonCppCharacter.h"
 #include "SoccerPlantUC7667.h"
 #include "SoccerFootUC76610.h"
+#include "SoccerLiftUC7673.h"
 #include "SoccerTraceBridge83.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimInstanceProxy.h"
@@ -54,6 +55,13 @@ void FAnimNode_SoccerPlantUC7667::PreUpdate(const UAnimInstance* InAnimInstance)
             Profile610+1,Phase610,At610,Apply610?2:1,Report610,Before610,After610,
             (Last610-UpCS67*FVector::DotProduct(Last610,UpCS67)).Size(),FVector::DotProduct(Last610,UpCS67)));
     }
+    if (Lift7673 && Report610 && Instance610!=INDEX_NONE)
+    {
+        SOCCER_TRACE_EVENT83(Player67,0,Instance610,TEXT("HUMAN_UC7673_FOOT"),
+            FString::Printf(TEXT("profile=%d phase=%d ms=%.2f status=%d highest=%.2f lift=%.2f"),
+                Profile610+1,Phase610,At610,Report610,Peak7673,FVector::DotProduct(Last610,UpCS67)));
+    }
+    Lift7673=false;
     Report610=0;
     const int32 Old610=Instance610;
     const bool OldApply610=Apply610;
@@ -62,7 +70,7 @@ void FAnimNode_SoccerPlantUC7667::PreUpdate(const UAnimInstance* InAnimInstance)
     FVector World610=FVector::ZeroVector;
     const FTransform Mesh67=Player67->GetMesh()->GetComponentTransform();
     if (!Mesh67.GetScale3D().Equals(FVector::OneVector,.001f)) { Last610=FVector::ZeroVector; return; }
-    if (Player67->ReadFootUC76610(Instance610,Profile610,Phase610,At610,Dt610,Radius610,World610,Apply610))
+    if (Player67->ReadFootUC76610(Instance610,Profile610,Phase610,At610,Dt610,Radius610,World610,Apply610,Lift7673,LiftEnabled7673))
     {
         if (Old610!=Instance610 || OldApply610!=Apply610 || At610<=OldTime610 || At610-OldTime610>55.f)
             Last610=FVector::ZeroVector;
@@ -95,6 +103,7 @@ void FAnimNode_SoccerPlantUC7667::EvaluateLeg610(FPoseContext& Output,int32 Side
     if (Striker610)
     {
         Last610=FVector::ZeroVector;
+        Peak7673=-1.f;
         Before610=After610=-1.f;
         Report610=1;
     }
@@ -123,6 +132,7 @@ void FAnimNode_SoccerPlantUC7667::EvaluateLeg610(FPoseContext& Output,int32 Side
     const FVector H67=A67.GetLocation(),K67=B67.GetLocation(),F67=C67.GetLocation();
     const FVector T67=(Pose67[Toe67]*C67).GetLocation();
     FVector Delta67=FVector::ZeroVector;
+    bool Raised7673=false;
     if (Striker610)
     {
         const bool Live610=Phase610==SoccerFootUC76610::Live;
@@ -131,9 +141,21 @@ void FAnimNode_SoccerPlantUC7667::EvaluateLeg610(FPoseContext& Output,int32 Side
         {
             const FVector Error610=SoccerFootUC76610::Residual(Target610,F67,T67);
             Before610=After610=Error610.Size()-Radius610;
-            Wanted610=SoccerFootUC76610::Goal(Error610,UpCS67,Radius610);
+            Wanted610=Lift7673 ? SoccerLiftUC7673::Goal(Error610,UpCS67,Radius610) :
+                SoccerFootUC76610::Goal(Error610,UpCS67,Radius610);
         }
-        Delta67=SoccerFootUC76610::Advance(Prior610,Wanted610,Dt610,Phase610==SoccerFootUC76610::Release);
+        const float Top7673=FMath::Max(FVector::DotProduct(F67-FloorCS67,UpCS67),
+            FVector::DotProduct(T67-FloorCS67,UpCS67));
+        Peak7673=Top7673;
+        Raised7673=Lift7673 || FVector::DotProduct(Prior610,UpCS67)>8.001f;
+        Delta67=Raised7673 ? SoccerLiftUC7673::Step(Prior610,Wanted610,UpCS67,Dt610,Top7673,
+            Phase610==SoccerFootUC76610::Release) :
+            SoccerFootUC76610::Advance(Prior610,Wanted610,Dt610,Phase610==SoccerFootUC76610::Release);
+        if (!Raised7673 && LiftEnabled7673)
+        {
+            const float Over7673=FVector::DotProduct(Delta67,UpCS67)-FMath::Max(0.f,40.f-Top7673);
+            if (Over7673>0.f) Delta67-=UpCS67*Over7673;
+        }
         if (Delta67.Size()<.02f) { Report610=2; return; }
         Report610=3;
     }
@@ -150,7 +172,7 @@ void FAnimNode_SoccerPlantUC7667::EvaluateLeg610(FPoseContext& Output,int32 Side
         Status67=3;
     }
     FVector NewK67,NewF67;
-    if (!SoccerPlantUC7667::Solve(H67,K67,F67,Delta67,NewK67,NewF67)) return;
+    if (!SoccerPlantUC7667::Solve(H67,K67,F67,Delta67,NewK67,NewF67,Raised7673)) return;
     const FQuat Upper67=FQuat::FindBetweenNormals((K67-H67).GetSafeNormal(),(NewK67-H67).GetSafeNormal())*A67.GetRotation();
     const FQuat Lower67=FQuat::FindBetweenNormals((F67-K67).GetSafeNormal(),(NewF67-NewK67).GetSafeNormal())*B67.GetRotation();
     const FQuat U67=(Parent67.GetRotation().Inverse()*Upper67).GetNormalized();
@@ -171,6 +193,7 @@ void FAnimNode_SoccerPlantUC7667::EvaluateLeg610(FPoseContext& Output,int32 Side
                 return;
             }
         }
+        Peak7673+=FVector::DotProduct(Applied610,UpCS67);
         Last610=Applied610;
         Report610=Apply610?5:4;
         if (!Apply610) return;

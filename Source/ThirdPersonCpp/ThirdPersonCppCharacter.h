@@ -66,7 +66,7 @@ public:
     virtual void MoveBlockedBy(const FHitResult& ImpactUC63) override;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     bool ReadFootUC76610(int32& Id610,int32& Profile610,int32& Phase610,
-        float& At610,float& Dt610,float& Radius610,FVector& Target610,bool& Apply610);
+        float& At610,float& Dt610,float& Radius610,FVector& Target610,bool& Apply610,bool& Lift7673,bool& LiftEnabled7673);
     bool ReadPlantUC7667(int32& Instance67,int32 Previous67,float Before67,float After67,
         float Move67,FVector& Anchor67,int32& Side67,float& Alpha67,bool& Apply67);
     FString DescribeBallAuditUC64(const ASoccerBall* ObservedBallUC64) const;

@@ -6,16 +6,16 @@ namespace SoccerRecoveryUC76681
 {
     // Height of ball center relative to capsule bottom. The old ground
     // branch remains independent. This only adds the low bounce band.
-    inline bool Low(float Height,float Radius,float MinZ,float MaxZ)
+    inline bool Low(float Height,float Radius,float MinZ,float MaxZ,bool Elevated=false)
     {
         return std::fabs(Radius-11.f)<=.1f && Height>Radius+3.f &&
-            Height<=Radius+15.f && Height>=MinZ && Height<=MaxZ;
+            Height<=(Elevated?40.f:Radius+15.f) && Height>=MinZ && Height<=MaxZ;
     }
     inline bool Contact(int Profile,float Cursor,float Age,float Gap,float Forward,
-                        float Height,float Radius,float MinZ,float MaxZ)
+                        float Height,float Radius,float MinZ,float MaxZ,bool Elevated=false)
     {
         if (Profile<0 || Profile>=6 || !(Age>0.f && Age<=.120f && Gap>=-Radius &&
-            Gap<=10.f && Forward>0.f && Low(Height,Radius,MinZ,MaxZ))) return false;
+            Gap<=10.f && Forward>0.f && Low(Height,Radius,MinZ,MaxZ,Elevated))) return false;
         const auto& P=SoccerInverseUC763::Profiles[Profile];
         return Cursor>=P.BeginMs && Cursor<=P.EndMs;
     }

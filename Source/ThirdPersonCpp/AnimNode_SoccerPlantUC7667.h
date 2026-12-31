@@ -23,7 +23,8 @@ private:
     void EvaluateLeg610(FPoseContext& Output,int32 Side610,bool Striker610);
     int32 Kick610=INDEX_NONE,Instance610=INDEX_NONE,Profile610=INDEX_NONE,Phase610=0,Report610=0;
     float At610=0.f,Dt610=0.f,Radius610=11.f,Before610=-1.f,After610=-1.f;
-    bool Apply610=false;
+    bool Apply610=false,Lift7673=false,LiftEnabled7673=false;
+    float Peak7673=-1.f;
     FVector Target610=FVector::ZeroVector,Last610=FVector::ZeroVector;
     FBoneReference Chain67[8];
     int32 Support67=INDEX_NONE;

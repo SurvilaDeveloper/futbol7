@@ -27,11 +27,11 @@ namespace SoccerPlantUC7667
     // Two rigid links, original knee plane, no stretch. Shorten an infeasible
     // translation instead of projecting the ankle vertically onto a sphere.
     template<class V>
-    bool Solve(const V& Hip,const V& Knee,const V& Ankle,const V& Delta,V& OutKnee,V& OutAnkle)
+    bool Solve(const V& Hip,const V& Knee,const V& Ankle,const V& Delta,V& OutKnee,V& OutAnkle,bool StrikerLift=false)
     {
         const V Upper=Knee-Hip,Lower=Ankle-Knee,Axis=Ankle-Hip;
         const float A=Upper.Size(),B=Lower.Size(),L=Axis.Size();
-        if (!(A>1.f && B>1.f && L>1.f && Delta.Size()>.001f && Delta.Size()<=9.001f)) return false;
+        if (!(A>1.f && B>1.f && L>1.f && Delta.Size()>.001f && Delta.Size()<=(StrikerLift?16.77f:9.001f))) return false;
         const V U=Axis/L;
         const V Pole=Upper-U*V::DotProduct(Upper,U);
         if (!(Pole.Size()>.5f)) return false;
@@ -47,10 +47,11 @@ namespace SoccerPlantUC7667
             const float Along=(A*A-B*B+D*D)/(2.f*D);
             const float Lift=std::sqrt(std::fmax(0.f,A*A-Along*Along));
             const V Joint=Hip+N*Along+Bend*Lift;
-            // cos(12 degrees), applied to each segment relative to the input pose.
+            // Keep support at 12 degrees. Allow 20 only during an elevated strike.
+            const float Limit=StrikerLift?.93969262f:.9781476f;
             if (Joint.ContainsNaN() || Target.ContainsNaN() ||
-                V::DotProduct(Joint-Hip,Upper)<.9781476f*A*A ||
-                V::DotProduct(Target-Joint,Lower)<.9781476f*B*B) return false;
+                V::DotProduct(Joint-Hip,Upper)<Limit*A*A ||
+                V::DotProduct(Target-Joint,Lower)<Limit*B*B) return false;
             OutKnee=Joint;
             OutAnkle=Target;
             return true;
