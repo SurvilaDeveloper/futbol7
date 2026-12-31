@@ -12,6 +12,7 @@
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
 #include "SoccerPlantUC7667.h"
 #include "SoccerCapsuleUC7669.h"
+#include "SoccerAlignmentUC76691.h"
 #include "SoccerSupportUC7666.h"
 #include "SoccerInverseUC763.h"
 #include "SoccerApproachUC764.h"
@@ -206,6 +207,8 @@ namespace
         TEXT("Shorten the last human shot wait step if high-confidence separation increases. 0 restores UC6.8.5."));
     bool EnabledUC7616(int32 Mode16);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarAlignmentUC76691(TEXT("Soccer.UC76691.Mode"),0,
+        TEXT("Close lateral contact. 0 off, 1 audit, 2 apply. Requires UC76683 mode 2."));
     TAutoConsoleVariable<int32> CVarSweepUC76683(TEXT("Soccer.UC76683.Mode"),0,
         TEXT("Clipped foot/ball sweep. 0 legacy, 1 audit, 2 apply. Requires UC7668 mode 2 and UC76681."));
     TAutoConsoleVariable<int32> CVarStartUC76682(TEXT("Soccer.UC76682.Mode"),0,
@@ -20534,8 +20537,49 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
                     FString::Printf(TEXT("chargeId=%u leg=%d live=%.3f effective=%.3f sweep=%d side=%d"),
                     Charge7612,Leg7613,Gap7613,Effective17,int(Effective17<Gap7613),int(Side17)));
 #endif
+            bool AllowSide691=Side17;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+            const int32 Mode691=CVarAlignmentUC76691.GetValueOnGameThread();
+            const bool Audit691=(Mode691==1 || Mode691==2) && Replace683;
+            const int32 Instance691=ShotWaitUC682.Instance;
+            const uint32 Charge691=Charge7612;
+            const TWeakObjectPtr<ASoccerBall> Ball691=ShotWaitUC682.Ball;
+            const uint32 Before691=Audit691?ControlledBall->GetChargedLaunchCountUC6861():0u;
+            if (Audit691)
+            {
+                const float Body691=FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),Offset76131);
+                const float Forward691=FVector::DotProduct(Offset76131,Aim76131);
+                const float Side691=FVector::CrossProduct(Aim76131,Offset76131).Z;
+                const bool Aligned691=IsChargedKickBallPositionAligned(Ball76131,ActiveKickTarget);
+                const bool Direct691=ReadyPose7664 && bPose682 && !Early7662 && !Interpolated683 &&
+                    !Bounce681 && Effective17==Gap7613 && !bFinishing682;
+                const bool Candidate691=Direct691 && !Aligned691 && !Side17 && !bRadius76131 &&
+                    !Aim76131.IsNearlyZero() && !ActiveKickTarget.IsNearlyZero() &&
+                    ((Profile7662==2 && Montage682==RunningLeftLegSidePassMontage) ||
+                     (Profile7662==3 && Montage682==RunningRightLegSidePassMontage)) &&
+                    IsBallWithinHumanFootPhysicalContact(ControlledBall) &&
+                    SoccerAlignmentUC76691::NearPlane(Profile7662,Cursor7662,Age682,Gap7613,
+                        Dist76131,Body691,Forward691,Side691,
+                        FMath::Min(ChargedKickAlignedMaxDistance,GetHumanFootImpactMaxDistance3432()),
+                        ChargedKickAlignedMaxLateralOffset,ChargedKickAlignedRearTolerance);
+                AllowSide691=Side17 || (Mode691==2 && Candidate691);
+                SOCCER_TRACE_EVENT83(this,0,Instance691,TEXT("HUMAN_UC76691_ALIGN"),
+                    FString::Printf(TEXT("chargeId=%u profile=%d mode=%d cursorMs=%.3f gap=%.3f distance=%.3f body=%.3f forward=%.3f side=%.3f direct=%d aligned=%d extended=%d lateral=%d candidate=%d applied=%d"),
+                    Charge691,Profile7662+1,Mode691,Cursor7662,Gap7613,Dist76131,Body691,Forward691,Side691,
+                    int(Direct691),int(Aligned691),int(bRadius76131),int(Side17),int(Candidate691),int(AllowSide691 && !Side17)));
+            }
+#endif
             ResetShotWaitUC682(nullptr);
-            ApplyPendingImpactUC6878(bRadius76131 || Side17);
+            ApplyPendingImpactUC6878(bRadius76131 || AllowSide691);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+            if (Audit691)
+            {
+                const bool Launched691=Ball691.IsValid() && Ball691->GetChargedLaunchCountUC6861()==Before691+1u;
+                SOCCER_TRACE_EVENT83(this,0,Instance691,TEXT("HUMAN_UC76691_RESULT"),
+                    FString::Printf(TEXT("chargeId=%u applied=%d launched=%d"),Charge691,
+                        int(AllowSide691 && !Side17),int(Launched691)));
+            }
+#endif
             return;
         }
         // Consume the impact before finishing. Never launch on timeout.
