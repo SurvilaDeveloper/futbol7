@@ -1751,6 +1751,9 @@ private:
     };
     struct FApproach764
     {
+        bool Meeting767=false,Rejected767=false,Committed767=false;
+        float Entry767=0.f,Deadline767=0.f,Cut767=0.f,Period767=0.f;
+        FVector Support767=FVector::ZeroVector;
         bool FinalTurn7663=false,Fast7664=false;
         bool Roll766=false,Delivered766=false;
         FVector V766=FVector::ZeroVector,Hit766=FVector::ZeroVector;
@@ -1780,6 +1783,7 @@ private:
     } StepAudit104;
     uint64 LastAwayFrame103=0;
     bool WindowUC7668(UAnimMontage* Selected68,UAnimMontage** OutClip103=nullptr);
+    bool MeetUC767(bool Allowed767);
     bool ApproachUC764(bool CanKick764);
     uint32 InverseId763=0, LastCharge763=0;
     float LastScan763=-1.f;
