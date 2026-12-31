@@ -20,6 +20,11 @@ struct THIRDPERSONCPP_API FAnimNode_SoccerPlantUC7667 : public FAnimNode_Base
     virtual bool HasPreUpdate() const override { return true; }
     virtual void PreUpdate(const UAnimInstance* InAnimInstance) override;
 private:
+    void EvaluateLeg610(FPoseContext& Output,int32 Side610,bool Striker610);
+    int32 Kick610=INDEX_NONE,Instance610=INDEX_NONE,Profile610=INDEX_NONE,Phase610=0,Report610=0;
+    float At610=0.f,Dt610=0.f,Radius610=11.f,Before610=-1.f,After610=-1.f;
+    bool Apply610=false;
+    FVector Target610=FVector::ZeroVector,Last610=FVector::ZeroVector;
     FBoneReference Chain67[8];
     int32 Support67=INDEX_NONE;
     float Alpha67=0.f;

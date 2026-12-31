@@ -65,6 +65,8 @@ public:
         FVector HitNormalUC63,FVector NormalImpulseUC63,const FHitResult& HitUC63) override;
     virtual void MoveBlockedBy(const FHitResult& ImpactUC63) override;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    bool ReadFootUC76610(int32& Id610,int32& Profile610,int32& Phase610,
+        float& At610,float& Dt610,float& Radius610,FVector& Target610,bool& Apply610);
     bool ReadPlantUC7667(int32& Instance67,int32 Previous67,float Before67,float After67,
         float Move67,FVector& Anchor67,int32& Side67,float& Alpha67,bool& Apply67);
     FString DescribeBallAuditUC64(const ASoccerBall* ObservedBallUC64) const;
@@ -1702,6 +1704,8 @@ private:
         float Start=0.f,Lock=-1.f,Last=0.f;
         bool Seen=false;
         FVector Anchor=FVector::ZeroVector;
+        uint64 Frame610=0;
+        FVector StartBall610=FVector::ZeroVector;
         int32 Mode69=0;
         float Spent69=0.f,Cursor69=-1.f;
         FVector Origin69=FVector::ZeroVector,Applied69=FVector::ZeroVector;

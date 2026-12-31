@@ -13,6 +13,7 @@
 #include "SoccerPlantUC7667.h"
 #include "SoccerCapsuleUC7669.h"
 #include "SoccerAlignmentUC76691.h"
+#include "SoccerFootUC76610.h"
 #include "SoccerSupportUC7666.h"
 #include "SoccerInverseUC763.h"
 #include "SoccerApproachUC764.h"
@@ -207,6 +208,8 @@ namespace
         TEXT("Shorten the last human shot wait step if high-confidence separation increases. 0 restores UC6.8.5."));
     bool EnabledUC7616(int32 Mode16);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarFootUC76610(TEXT("Soccer.UC76610.Mode"),0,
+        TEXT("Striking foot correction. 0 off, 1 audit, 2 apply. Requires UC7667 and UC76683 mode 2."));
     TAutoConsoleVariable<int32> CVarAlignmentUC76691(TEXT("Soccer.UC76691.Mode"),0,
         TEXT("Close lateral contact. 0 off, 1 audit, 2 apply. Requires UC76683 mode 2."));
     TAutoConsoleVariable<int32> CVarSweepUC76683(TEXT("Soccer.UC76683.Mode"),0,
@@ -4810,6 +4813,12 @@ void AThirdPersonCppCharacter::PreShotUC7651(UWorld* World7651,ELevelTick Kind76
     if (ShotWaitUC682.Active)
     {
         TickTimingUC765(Dt7651);
+        if (Plant67.Instance!=INDEX_NONE && IsValid(ControlledBall) &&
+            CVarFootUC76610.GetValueOnGameThread()>0)
+        {
+            Plant67.Frame610=GFrameCounter;
+            Plant67.StartBall610=ControlledBall->GetActorLocation();
+        }
         TickCapsuleUC7669(Dt7651);
         return;
     }
@@ -5045,6 +5054,96 @@ void AThirdPersonCppCharacter::ObservePlantUC7667()
             P67.Charge,P67.Profile+1,P67.Mode,int32(P67.Seen),Ms67,P67.Lock,Height67,Drift67));
     if ((P67.Lock<0.f && Ms67>55.f) || (P67.Lock>=0.f && (FMath::Abs(Height67)>=6.f || Drift67>=24.f)))
         P67=FPlantUC7667();
+}
+
+bool AThirdPersonCppCharacter::ReadFootUC76610(int32& Id610,int32& Profile610,int32& Phase610,
+    float& At610,float& Dt610,float& Radius610,FVector& Target610,bool& Apply610)
+{
+    const auto& P610=Plant67;
+    const auto& W610=ShotWaitUC682;
+    float Ms610=0.f;
+    const int32 Mode610=CVarFootUC76610.GetValueOnGameThread();
+    if ((Mode610!=1 && Mode610!=2) || P610.Mode!=2 || P610.Profile<0 || P610.Profile>=6 ||
+        !LivePlantUC7667(Ms610)) return false;
+    Dt610=GetWorld()->GetDeltaSeconds();
+    if (!(Dt610>.001f && Dt610<=.04f)) return false;
+    const float Rate610=GetMesh()->GetAnimInstance()->Montage_GetPlayRate(P610.Clip.Get())*
+        P610.Clip->RateScale*GetMesh()->GlobalAnimRateScale;
+    if (!(Rate610>=.5f && Rate610<=2.f)) return false;
+    Id610=P610.Instance;
+    Profile610=P610.Profile;
+    Apply610=Mode610==2;
+    Phase610=SoccerFootUC76610::Release;
+    At610=Ms610>P610.Last+.001f?Ms610:Ms610+1000.f*Dt610*Rate610;
+    const int32 Next610=SoccerFootUC76610::Phase(Profile610,At610);
+    // Keep the same chain available for the return after ShotWait is cleared.
+    if (!Next610 || !W610.Active || !W610.Calibrated7662 || W610.Instance!=Id610 ||
+        W610.Profile7662!=Profile610 || W610.RunningLeg7613!=Profile610%2 ||
+        W610.Montage.Get()!=P610.Clip.Get() || !EnabledUC7617(Stride75.Mode) ||
+        CVarWindowUC7668.GetValueOnGameThread()!=2 || CVarSweepUC76683.GetValueOnGameThread()!=2 ||
+        !CVarRecoveryUC76681.GetValueOnGameThread() || bActiveKickHasImpactedBall ||
+        !bActiveKickUsesChargedTrajectory || !IsValid(ControlledBall) ||
+        W610.Ball.Get()!=ControlledBall || W610.Serial!=ControlledBall->GetTargetKickLaunchSerial() ||
+        !IsHumanBallActionAllowedNow() || !IsValid(MatchManager) ||
+        MatchManager->GetSoccerBall()!=ControlledBall || MatchManager->CanHumanFootRestartTakerExecuteNow(this) ||
+        !MatchManager->CanCharacterTouchBallNow(this)) return true;
+    auto* Owner610=MatchManager->GetPossessingCharacter();
+    auto* Touch610=MatchManager->GetLastTouchCharacter();
+    if ((IsValid(Owner610) && Owner610!=this) ||
+        (IsValid(Touch610) && Touch610!=this && Touch610->GetUniqueID()!=W610.Touch17)) return true;
+    if (auto* Rondo610=ASoccerRondoGameMode::Find(this))
+        if (!Rondo610->CanHumanClaim(this)) return true;
+    Radius610=ControlledBall->GetBallRadiusCm();
+    const FVector Body610=GetActorLocation();
+    const FVector Front610=GetActorForwardVector().GetSafeNormal2D();
+    const FVector Right610=GetActorRightVector().GetSafeNormal2D();
+    const float Ground610=Body610.Z-GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const FVector Here610=ControlledBall->GetActorLocation();
+    if (!(Radius610>=10.9f && Radius610<=11.1f && FVector::DotProduct(Here610-Body610,Front610)>0.f)) return true;
+    // The ball may have ticked between world pre-tick and animation PreUpdate.
+    const bool Advanced610=P610.Frame610==GFrameCounter && !Here610.Equals(P610.StartBall610,.01f);
+    const float Lead610=Advanced610?0.f:Dt610;
+    const auto& Clip610=SoccerInverseUC763::Profiles[Profile610];
+    TArray<FSoccerBallTrajectorySample> Path610;
+    if ((Lead610>0.f || Next610==SoccerFootUC76610::Setup) &&
+        (!ControlledBall->BuildPredictedTrajectory(.15f,.01f,Path610) || Path610.Num()<2)) return true;
+    const bool Setup610=Next610==SoccerFootUC76610::Setup;
+    const int32 Count610=Setup610?Clip610.EndMs-Clip610.BeginMs+1:1;
+    float Best610=MAX_flt;
+    FVector BestBall610=Here610,Error610=FVector::ZeroVector;
+    for (int32 I610=0;I610<Count610;++I610)
+    {
+        const float Sample610=Setup610?float(Clip610.BeginMs+I610):At610;
+        const float T610=Lead610+.001f*(Sample610-At610)/Rate610;
+        FVector Ball610=Here610;
+        if (T610>0.f && (Path610.Num()<2 || T610>Path610.Last().TimeFromNow+.0001f ||
+            !SamplePathUC683(Path610,T610,Ball610))) return true;
+        if (Ball610.ContainsNaN()) return true;
+        if (!Setup610) { BestBall610=Ball610; Best610=0.f; break; }
+        const FVector Local610=Ball610-Body610;
+        const auto E610=SoccerCapsuleUC7669::Residual(Profile610,Sample610-Clip610.ContactMs,
+            {FVector::DotProduct(Local610,Front610),FVector::DotProduct(Local610,Right610),Ball610.Z-Ground610});
+        const FVector Offset610=Front610*E610.X+Right610*E610.Y+FVector::UpVector*E610.Z;
+        if (Offset610.SizeSquared()<Best610)
+        {
+            Best610=Offset610.SizeSquared();
+            Error610=Offset610;
+            BestBall610=Ball610;
+        }
+    }
+    const float Height610=BestBall610.Z-Ground610;
+    if (!(Best610<MAX_flt && Height610>=8.f && Height610<=45.f &&
+        Height610>=HumanFootContactMinimumHeight && Height610<=HumanFootContactMaximumHeight &&
+        FVector::DotProduct(BestBall610-Body610,Front610)>0.f &&
+        FVector::Dist2D(BestBall610,Body610)<=FMath::Min(90.f,GetHumanFootImpactMaxDistance3432()))) return true;
+    if (Setup610)
+    {
+        const float Ramp610=SoccerPlantUC7667::Smooth(1.f-(Clip610.BeginMs-At610)/32.f);
+        Target610=SoccerFootUC76610::Goal(Error610,FVector::UpVector,Radius610)*Ramp610;
+    }
+    else Target610=BestBall610;
+    Phase610=Next610;
+    return true;
 }
 
 bool AThirdPersonCppCharacter::ReadPlantUC7667(int32& Instance67,int32 Previous67,float Before67,
