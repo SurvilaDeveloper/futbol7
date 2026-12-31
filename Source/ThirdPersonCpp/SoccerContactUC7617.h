@@ -1,15 +1,34 @@
 #pragma once
 #include <cmath>
+#include "SoccerRunningContactUC7613.h"
 
 namespace SoccerContactUC7617
 {
     // Side passes only. Keep the normal radius and both forward tests.
+    inline bool LateralGeometry(float Distance,float BodyFront,float AimFront,float Side,
+                                float Radius,float Width)
+    {
+        return Distance>0.f && Distance<=Radius && BodyFront>0.f && AimFront>=0.f &&
+            std::fabs(Side)>Width && std::fabs(Side)<=Width+10.f;
+    }
+
     inline bool Lateral(float Gap,float Distance,float BodyFront,float AimFront,float Side,
                         float Radius,float Width)
     {
-        return std::isfinite(Gap) && Gap<=8.f && Distance>0.f && Distance<=Radius &&
-            BodyFront>0.f && AimFront>=0.f && std::fabs(Side)>Width &&
-            std::fabs(Side)<=Width+10.f;
+        return std::isfinite(Gap) && Gap<=8.f &&
+            LateralGeometry(Distance,BodyFront,AimFront,Side,Radius,Width);
+    }
+
+    // Only the additional band above 8 cm. Use the direct contact decision
+    // (including its time limit) without extending the lateral envelope.
+    inline bool ExtraDirectUC766101(bool Direct,float Age,float Gap,float Distance,
+        float BodyFront,float AimFront,float Side,float Radius,float Width)
+    {
+        return Direct && Age>0.f && Gap>8.f &&
+            SoccerRunningContactUC7613::Evaluate(Age,true,Gap,false)==
+                SoccerRunningContactUC7613::EDecision::Contact &&
+            std::isfinite(BodyFront) && std::isfinite(AimFront) && std::isfinite(Radius) &&
+            Width>0.f && LateralGeometry(Distance,BodyFront,AimFront,Side,Radius,Width);
     }
 
     inline bool Repeat(bool SameClip,float Movement,float Turn,float SpeedChange)

@@ -208,6 +208,8 @@ namespace
         TEXT("Shorten the last human shot wait step if high-confidence separation increases. 0 restores UC6.8.5."));
     bool EnabledUC7616(int32 Mode16);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarLateralUC766101(TEXT("Soccer.UC766101.Mode"),0,
+        TEXT("Direct Side Pass gap. 0 legacy, 1 audit, 2 apply. Requires UC76691 and UC76683 mode 2."));
     TAutoConsoleVariable<int32> CVarFootUC76610(TEXT("Soccer.UC76610.Mode"),0,
         TEXT("Striking foot correction. 0 off, 1 audit, 2 apply. Requires UC7667 and UC76683 mode 2."));
     TAutoConsoleVariable<int32> CVarAlignmentUC76691(TEXT("Soccer.UC76691.Mode"),0,
@@ -20640,6 +20642,10 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
             const int32 Mode691=CVarAlignmentUC76691.GetValueOnGameThread();
             const bool Audit691=(Mode691==1 || Mode691==2) && Replace683;
+            const int32 Mode6101=CVarLateralUC766101.GetValueOnGameThread();
+            const bool Audit6101=Audit691 && Mode691==2 && (Mode6101==1 || Mode6101==2) &&
+                (Profile7662==2 || Profile7662==3);
+            bool Applied6101=false;
             const int32 Instance691=ShotWaitUC682.Instance;
             const uint32 Charge691=Charge7612;
             const TWeakObjectPtr<ASoccerBall> Ball691=ShotWaitUC682.Ball;
@@ -20652,20 +20658,34 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
                 const bool Aligned691=IsChargedKickBallPositionAligned(Ball76131,ActiveKickTarget);
                 const bool Direct691=ReadyPose7664 && bPose682 && !Early7662 && !Interpolated683 &&
                     !Bounce681 && Effective17==Gap7613 && !bFinishing682;
-                const bool Candidate691=Direct691 && !Aligned691 && !Side17 && !bRadius76131 &&
+                const bool SideEligible6101=Direct691 && !Aligned691 && !Side17 && !bRadius76131 &&
                     !Aim76131.IsNearlyZero() && !ActiveKickTarget.IsNearlyZero() &&
                     ((Profile7662==2 && Montage682==RunningLeftLegSidePassMontage) ||
                      (Profile7662==3 && Montage682==RunningRightLegSidePassMontage)) &&
-                    IsBallWithinHumanFootPhysicalContact(ControlledBall) &&
+                    IsBallWithinHumanFootPhysicalContact(ControlledBall);
+                const bool Candidate691=SideEligible6101 &&
                     SoccerAlignmentUC76691::NearPlane(Profile7662,Cursor7662,Age682,Gap7613,
                         Dist76131,Body691,Forward691,Side691,
                         FMath::Min(ChargedKickAlignedMaxDistance,GetHumanFootImpactMaxDistance3432()),
                         ChargedKickAlignedMaxLateralOffset,ChargedKickAlignedRearTolerance);
+                if (Audit6101)
+                {
+                    const bool Candidate6101=SideEligible6101 && !Candidate691 &&
+                        SoccerContactUC7617::ExtraDirectUC766101(Direct691,Age682,Gap7613,Dist76131,
+                            Body691,Forward691,Side691,FMath::Min(ChargedKickAlignedMaxDistance,
+                            GetHumanFootImpactMaxDistance3432()),ChargedKickAlignedMaxLateralOffset);
+                    Applied6101=Mode6101==2 && Candidate6101;
+                    SOCCER_TRACE_EVENT83(this,0,Instance691,TEXT("HUMAN_UC766101_SIDE"),
+                        FString::Printf(TEXT("chargeId=%u profile=%d mode=%d cursorMs=%.3f gap=%.3f direct=%d candidate=%d applied=%d"),
+                            Charge691,Profile7662+1,Mode6101,Cursor7662,Gap7613,int(Direct691),
+                            int(Candidate6101),int(Applied6101)));
+                }
                 AllowSide691=Side17 || (Mode691==2 && Candidate691);
                 SOCCER_TRACE_EVENT83(this,0,Instance691,TEXT("HUMAN_UC76691_ALIGN"),
                     FString::Printf(TEXT("chargeId=%u profile=%d mode=%d cursorMs=%.3f gap=%.3f distance=%.3f body=%.3f forward=%.3f side=%.3f direct=%d aligned=%d extended=%d lateral=%d candidate=%d applied=%d"),
                     Charge691,Profile7662+1,Mode691,Cursor7662,Gap7613,Dist76131,Body691,Forward691,Side691,
                     int(Direct691),int(Aligned691),int(bRadius76131),int(Side17),int(Candidate691),int(AllowSide691 && !Side17)));
+                AllowSide691=AllowSide691 || Applied6101;
             }
 #endif
             ResetShotWaitUC682(nullptr);
@@ -20674,9 +20694,15 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
             if (Audit691)
             {
                 const bool Launched691=Ball691.IsValid() && Ball691->GetChargedLaunchCountUC6861()==Before691+1u;
+                if (Audit6101)
+                {
+                    SOCCER_TRACE_EVENT83(this,0,Instance691,TEXT("HUMAN_UC766101_RESULT"),
+                        FString::Printf(TEXT("chargeId=%u applied=%d launched=%d"),Charge691,
+                            int(Applied6101),int(Launched691)));
+                }
                 SOCCER_TRACE_EVENT83(this,0,Instance691,TEXT("HUMAN_UC76691_RESULT"),
                     FString::Printf(TEXT("chargeId=%u applied=%d launched=%d"),Charge691,
-                        int(AllowSide691 && !Side17),int(Launched691)));
+                        int(AllowSide691 && !Side17 && !Applied6101),int(Launched691)));
             }
 #endif
             return;
