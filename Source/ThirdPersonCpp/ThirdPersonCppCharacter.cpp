@@ -208,6 +208,8 @@ namespace
         TEXT("Shorten the last human shot wait step if high-confidence separation increases. 0 restores UC6.8.5."));
     bool EnabledUC7616(int32 Mode16);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarSideAuditUC766102(TEXT("Soccer.UC766102.Audit"),0,
+        TEXT("Editor only. 1 records Side Pass poses before impact. No gameplay changes."));
     TAutoConsoleVariable<int32> CVarLateralUC766101(TEXT("Soccer.UC766101.Mode"),0,
         TEXT("Direct Side Pass gap. 0 legacy, 1 audit, 2 apply. Requires UC76691 and UC76683 mode 2."));
     TAutoConsoleVariable<int32> CVarFootUC76610(TEXT("Soccer.UC76610.Mode"),0,
@@ -20495,6 +20497,26 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
             Current683.Ball=ControlledBall->GetActorLocation();
             Current683.Vel=ControlledBall->GetBallPhysicsVelocity();
             const auto& Prev683=Wait683.Previous683;
+            // Record incoming geometry before any impact, deferral or sweep. The
+            // exporter may sample the ball after launch on this same frame.
+            if ((Profile7662==2 || Profile7662==3) && Age682<=.120f &&
+                CVarSideAuditUC766102.GetValueOnGameThread()==1 && SoccerTraceBridge83::Active())
+            {
+                const auto& P6102=SoccerInverseUC763::Profiles[Profile7662];
+                const int32 Phase6102=Cursor7662<P6102.BeginMs?-1:(Cursor7662>P6102.EndMs?1:0);
+                const FVector& H6102=Current683.Heel;
+                const FVector& T6102=Current683.Toe;
+                const FVector& B6102=Current683.Ball;
+                const FVector& V6102=Current683.Vel;
+                const FVector& C6102=Current683.Body;
+                const FVector Aim6102=(ActiveKickTarget-B6102).GetSafeNormal2D();
+                SOCCER_TRACE_EVENT83(this,0,Wait683.Instance,TEXT("HUMAN_UC766102_SAMPLE"),
+                    FString::Printf(TEXT("chargeId=%u profile=%d phase=%d age=%.4f ms=%.4f weight=%.5f gap=%.4f support=%.4f radius=%.3f ready=%d h=%.4f/%.4f/%.4f t=%.4f/%.4f/%.4f b=%.4f/%.4f/%.4f v=%.4f/%.4f/%.4f c=%.4f/%.4f/%.4f aim=%.5f/%.5f/%.5f"),
+                        Charge7612,Profile7662+1,Phase6102,Age682*1000.f,Cursor7662,Inst682->GetWeight(),
+                        Gap7613,Gaps75[1-Leg7613],ControlledBall->GetBallRadiusCm(),int(ReadyPose7664),
+                        H6102.X,H6102.Y,H6102.Z,T6102.X,T6102.Y,T6102.Z,B6102.X,B6102.Y,B6102.Z,
+                        V6102.X,V6102.Y,V6102.Z,C6102.X,C6102.Y,C6102.Z,Aim6102.X,Aim6102.Y,Aim6102.Z));
+            }
             // Keep the direct live test first. A rejected high pose may still
             // bound an eligible crossing inside the calibrated interval.
             if (Prev683.Age>0.f && !(ReadyPose7664 && Gap7613<=10.f))
