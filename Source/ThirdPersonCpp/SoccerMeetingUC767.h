@@ -54,6 +54,28 @@ namespace SoccerMeetingUC767
             Travel*std::fabs(std::sin(Delta*.01745329252f))<=3.f && std::fabs(Turn)<=70.f;
     }
 
+    // UC7.6.7.2: keep the old limits unless the extension is explicitly on.
+    inline bool SpeedOK7672(float Speed,float Dt,bool Extended)
+    {
+        return Speed<=1200.f || (Extended && Speed<=1400.f && Dt>0.f && Speed*Dt<=24.f);
+    }
+    inline bool Near7672(bool First,bool Free,float Distance,float Speed)
+    {
+        return First && Free && Distance>=0.f && Distance<55.f &&
+            Speed>50.f && std::isfinite(Speed);
+    }
+    enum class ENear7672 { Track, Exit, Expire };
+    inline ENear7672 NearStep7672(float Age,float Range)
+    {
+        if (!(Age>=0.f && Age<.30f && Range>=0.f && Range<=911.f)) return ENear7672::Expire;
+        return Range>=55.f ? ENear7672::Exit : ENear7672::Track;
+    }
+    inline bool HoldStand7672(int MissLeg,int StandLeg,float Gap,float Shift,float Turn)
+    {
+        return (MissLeg==0 || MissLeg==1) && MissLeg==StandLeg && Gap>10.f &&
+            Shift<10.f && std::fabs(Turn)<10.f;
+    }
+
     // At a landing, N alternating steps must finish on the non-kicking leg.
     // BasePeriod is measured before shortening. The capsule speed is unchanged.
     inline int Shorten(int Land,int Kick,float BasePeriod,float Run,float& Cut)

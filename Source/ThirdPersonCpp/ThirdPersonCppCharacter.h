@@ -507,6 +507,10 @@ protected:
         float FirstAdjust681=-1.f;
         float ChaseStart7671=-1.f;
         uint32 ChaseCharge7671=0;
+        bool Near7672=false;
+        int32 MissLeg7672=INDEX_NONE;
+        FVector MissOffset7672=FVector::ZeroVector;
+        float MissYaw7672=0.f;
         bool Resumed681=false;
 #endif
         TWeakObjectPtr<UAnimMontage> Clip17;
