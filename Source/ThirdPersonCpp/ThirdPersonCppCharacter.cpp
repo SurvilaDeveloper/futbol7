@@ -209,6 +209,8 @@ namespace
         TEXT("Shorten the last human shot wait step if high-confidence separation increases. 0 restores UC6.8.5."));
     bool EnabledUC7616(int32 Mode16);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarViabilityUC766104(TEXT("Soccer.UC766104.Mode"),0,
+        TEXT("Receding shot viability. 0 keeps 10.3, 1 audit, 2 apply. Requires UC766103.Mode 2."));
     TAutoConsoleVariable<int32> CVarAwayUC766103(TEXT("Soccer.UC766103.Mode"),0,
         TEXT("Receding ball. 0 off, 1 audit, 2 apply. Requires UC7668 and UC76683 mode 2."));
     TAutoConsoleVariable<int32> CVarSideAuditUC766102(TEXT("Soccer.UC766102.Audit"),0,
@@ -1180,6 +1182,18 @@ void AThirdPersonCppCharacter::UpdateCadenceUC72(float Dt72)
 
 void AThirdPersonCppCharacter::Tick(float DeltaTime)
 {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (StepAudit104.Pending && StepAudit104.Frame<GFrameCounter)
+    {
+        const FVector Delta104=GetActorLocation()-StepAudit104.Start;
+        const FVector Request104=StepAudit104.Request;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC766104_STEP"),
+            FString::Printf(TEXT("chargeId=%u frames=%d requested=%.3f actual=%.3f errorXY=%.3f reqX=%.3f reqY=%.3f actualX=%.3f actualY=%.3f"),
+                StepAudit104.Charge,int32(GFrameCounter-StepAudit104.Frame),Request104.Size2D(),
+                Delta104.Size2D(),FVector::Dist2D(Request104,Delta104),Request104.X,Request104.Y,Delta104.X,Delta104.Y));
+        StepAudit104.Pending=false;
+    }
+#endif
     ReleaseSteeringUC6842();
     UC12DriveCap=-1.f;
 	Super::Tick(DeltaTime);
@@ -6636,7 +6650,38 @@ bool AThirdPersonCppCharacter::WindowUC7668(UAnimMontage* Selected68,UAnimMontag
             In103.Rates[J103]=Clip103->RateScale*GetMesh()->GlobalAnimRateScale;
         }
         SoccerAwayUC766103::FChoice Old103;
-        const auto Plan103=SoccerAwayUC766103::Search(In103,Read103,Old103);
+        auto Plan103=SoccerAwayUC766103::Search(In103,Read103,Old103);
+        const int32 Mode104=CVarViabilityUC766104.GetValueOnGameThread();
+        const bool Track104=AwayMode103==2 && (Mode104==1 || Mode104==2);
+        // Second pass only when the original plan failed and its nominal
+        // foot separation exceeds the protected range. Never replace a 10.3 plan.
+        if (Track104 && Plan103.Index<0 && Old103.Index>=0 && Old103.Gap>18.f)
+        {
+            SoccerAwayUC766103::FAudit104 Audit104;
+            Audit104.Remaining=FMath::Max(0.f,30.f-AwayTravel103);
+            SoccerAwayUC766103::FChoice Original104;
+            const auto Choice104=SoccerAwayUC766103::Search(In103,Read103,Original104,&Audit104);
+            const bool Allow104=Choice104.Index>=0 && Mode104==2 &&
+                (!Choice104.Steps || LastAwayFrame103!=GFrameCounter);
+            const TCHAR* Why104=Choice104.Index>=0?
+                (Audit104.Partial?TEXT("APPROACH"):(Choice104.Steps?TEXT("STEP"):TEXT("PAIR"))):
+                (Old103.Aligned && Audit104.Foot[0].Window<=10.f?TEXT("WINDOW"):
+                (In103.Budget<=0?TEXT("BUDGET"):(Audit104.Steps?TEXT("NO_PLAN"):TEXT("NO_STRIDE"))));
+            for (int32 Leg104=0;Leg104<2;++Leg104)
+            {
+                const auto& Note104=Audit104.Foot[Leg104];
+                const auto& Pose104=Note104.Immediate;
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC766104_CHECK"),
+                    FString::Printf(TEXT("chargeId=%u mode=%d pick=%d profile=%d gap=%.2f window=%.2f aligned=%d score=%.2f strides=%d block=%d remaining=%.2f rate=%d path=%d motion=%d start=%d clearance=%d align=%d far=%d viable=%d reason=%s choice=%d steps=%d nextGap=%.2f apply=%d"),
+                    Charge7612,Mode104,Pick68+1,(Pick68^Leg104)+1,Pose104.Index>=0?Pose104.Gap:-999.f,
+                    Note104.Window<1.e5f?Note104.Window:-999.f,int32(Pose104.Aligned),
+                    Pose104.Index>=0?Pose104.Score:-999.f,Audit104.Steps,Audit104.StrideBlock,Audit104.Remaining,
+                    Note104.Rate,Note104.Path,Note104.Motion,Note104.Start,Note104.Clearance,
+                    Note104.Alignment,Note104.Gap,Note104.Viable,Why104,Choice104.Index+1,
+                    Choice104.Steps,Choice104.Index>=0?Choice104.Gap:-999.f,int32(Allow104)));
+            }
+            if (Allow104) Plan103=Choice104;
+        }
         const bool Found103=Plan103.Index>=0;
         const FVector Goal103=Body68+Front68*Plan103.X+Right68*Plan103.Y;
         const bool Apply103=Found103 && AwayMode103==2 &&
@@ -6660,6 +6705,14 @@ bool AThirdPersonCppCharacter::WindowUC7668(UAnimMontage* Selected68,UAnimMontag
             AwayTravel103+=FVector::Dist2D(Body68,Goal103)/Plan103.Steps;
             ++StepsAway103;
             const FVector Step103=(Goal103-Body68)/(Dt68*Plan103.Steps);
+            if (Track104)
+            {
+                StepAudit104.Start=Body68;
+                StepAudit104.Request=Step103*Dt68;
+                StepAudit104.Frame=GFrameCounter;
+                StepAudit104.Charge=Charge7612;
+                StepAudit104.Pending=true;
+            }
             auto& Steer103=ShotSteerUC6842;
             if (!Steer103.bBorrowed)
             {

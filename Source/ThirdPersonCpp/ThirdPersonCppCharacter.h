@@ -1771,6 +1771,13 @@ private:
     int32 StepsTaken76682=0;
     int32 StepsAway103=0;
     float AwayTravel103=0.f;
+    struct FStepAudit104
+    {
+        FVector Start=FVector::ZeroVector,Request=FVector::ZeroVector;
+        uint64 Frame=0;
+        uint32 Charge=0;
+        bool Pending=false;
+    } StepAudit104;
     uint64 LastAwayFrame103=0;
     bool WindowUC7668(UAnimMontage* Selected68,UAnimMontage** OutClip103=nullptr);
     bool ApproachUC764(bool CanKick764);
