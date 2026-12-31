@@ -21,6 +21,39 @@ namespace SoccerMeetingUC767
     enum class EResult { Ready, Invalid, NoRoot, Path, Blocked, Turn, Residual };
     inline float Length(float X,float Y){return std::sqrt(X*X+Y*Y);}
 
+    // UC7.6.7.1. A chase after a local setup timeout is distinct from
+    // replaying a failed animation. Never extend a retry or an existing chase.
+    inline bool Resume7671(bool FirstAttempt,bool Free,bool Ready,float Distance,
+                           float Speed,float ChaseStart)
+    {
+        return FirstAttempt && Free && !Ready && ChaseStart<0.f &&
+            Distance>=55.f && Distance<=911.f && Speed>50.f && std::isfinite(Speed);
+    }
+    inline bool ChaseExpired7671(float Now,float Start,float Adjust)
+    {
+        return Now<Start || Now-Start>=2.f ||
+            (Adjust>=0.f && (Now<Adjust || Now-Adjust>=.30f));
+    }
+    inline bool LowRise7671(float Height,float Radius,float Vz)
+    {
+        return std::fabs(Radius-11.f)<=.1f && Height>=Radius-3.f &&
+            Height<=Radius+15.f && Vz>5.f && Vz<=135.f;
+    }
+    inline bool CanRefit7671(float Error,float VelocityChange,float OldX,float OldY,
+                             float X,float Y)
+    {
+        const float A=Length(OldX,OldY),B=Length(X,Y);
+        return Error<=14.f && VelocityChange<=180.f && A>50.f && B>50.f &&
+            OldX*X+OldY*Y>=.96f*A*B;
+    }
+    // Do not swing the torso toward a tiny lateral residual before the final
+    // turn. Movement still goes to the computed point, with sweep and speed cap.
+    inline bool LastStep7671(float Travel,float Delta,float Turn)
+    {
+        return Travel>0.f && Travel<=20.f && std::fabs(Delta)<=40.f &&
+            Travel*std::fabs(std::sin(Delta*.01745329252f))<=3.f && std::fabs(Turn)<=70.f;
+    }
+
     // At a landing, N alternating steps must finish on the non-kicking leg.
     // BasePeriod is measured before shortening. The capsule speed is unchanged.
     inline int Shorten(int Land,int Kick,float BasePeriod,float Run,float& Cut)
@@ -40,7 +73,7 @@ namespace SoccerMeetingUC767
     // Sample uses one native forecast per update. Distance is taken to the
     // capsule underneath the desired support ankle, never to the ball itself.
     template<class FSample>
-    EResult Find(const FInput& I,FSample Sample,FPlan& Out)
+    EResult Find(const FInput& I,FSample Sample,FPlan& Out,bool LastStep=false)
     {
         Out=FPlan{};
         if (I.Profile<0 || I.Profile>=6 || !(I.Speed>0.f && std::isfinite(I.Speed) &&
@@ -98,6 +131,8 @@ namespace SoccerMeetingUC767
                 if (Out.Error>.05f) return EResult::Residual;
             }
         }
+        if (LastStep && Out.Run>0.f && LastStep7671(Out.Pose.Travel,
+            SoccerInverseUC763::Wrap(Out.Heading-I.Yaw),Out.Pose.Turn)) Out.Heading=I.Yaw;
         if (std::fabs(SoccerInverseUC763::Wrap(Out.Pose.Yaw-Out.Heading))>70.f)
             return EResult::Turn;
         if (!Sample(Out.Run,Out.StartBall)) return EResult::Path;

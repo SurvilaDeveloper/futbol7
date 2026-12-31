@@ -210,6 +210,8 @@ namespace
         TEXT("Shorten the last human shot wait step if high-confidence separation increases. 0 restores UC6.8.5."));
     bool EnabledUC7616(int32 Mode16);
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    TAutoConsoleVariable<int32> CVarContinueUC7671(TEXT("Soccer.UC7671.Enabled"),0,
+        TEXT("Low bounce refit and one bounded loose-ball chase. Requires UC767.Mode 2."));
     TAutoConsoleVariable<int32> CVarMeetingUC767(TEXT("Soccer.UC767.Mode"),0,
         TEXT("Human support/contact intercept. 0 legacy, 1 preview, 2 apply."));
     TAutoConsoleVariable<int32> CVarViabilityUC766104(TEXT("Soccer.UC766104.Mode"),0,
@@ -6977,14 +6979,37 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
         FMath::Abs(Radius767-11.f)>.1f || (!Live767 && (Dist767>911.f || Dist767<90.f ||
         FVector::DotProduct(GetActorForwardVector(),V767.GetSafeNormal2D())<.985f)))
         return Fail767(TEXT("ENTRY"));
+    const bool Enhanced7671=Mode767==2 && CVarContinueUC7671.GetValueOnGameThread()!=0;
+    const auto Note7671=[&](const TCHAR* Why7671,int32 Index7671,float Value7671)
+    {
+        if (Enhanced7671 && (Live767 || Dist767<=150.f))
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7671_DETAIL"),
+                FString::Printf(TEXT("chargeId=%u profile=%d reason=%s value=%.3f distance=%.2f vz=%.2f"),
+                    Charge7612,Index7671+1,Why7671,Value7671,Dist767,BV767.Z));
+    };
     if (Live767 && (!A767.Clip.IsValid() || A767.Order!=OrderUC741 ||
         A767.Ball.Get()!=ControlledBall || A767.Serial766!=Serial767 || A767.Touch766!=TouchId767 ||
         !PendingKickTarget.Equals(A767.Aim,.5f) || Now767-A767.Last>.08f || Now767<A767.Last ||
-        Now767>A767.Deadline767 || FVector::Dist2D(A767.At+A767.V766*(Now767-A767.Last),Ball767)>8.f ||
-        (BV767-A767.V766).Size2D()>110.f)) return Fail767(TEXT("CHANGED"));
+        Now767>A767.Deadline767)) return Fail767(TEXT("CHANGED"));
+    if (Live767)
+    {
+        const float Error7671=FVector::Dist2D(A767.At+A767.V766*(Now767-A767.Last),Ball767);
+        const float Diff7671=(BV767-A767.V766).Size2D();
+        if (Error7671>8.f || Diff7671>110.f)
+        {
+            const bool Refit7671=Enhanced7671 && SoccerMeetingUC767::CanRefit7671(
+                Error7671,Diff7671,A767.V766.X,A767.V766.Y,BV767.X,BV767.Y);
+            Note7671(Refit7671?TEXT("REFIT"):TEXT("DEVIATION"),A767.Profile,Error7671);
+            if (!Refit7671) return Fail767(TEXT("CHANGED"));
+        }
+    }
     const bool Still767=SoccerInverseUC763::Stationary(BV767.Size(),Ball767.Z-Ground767,Radius767);
+    const bool Low7671=Enhanced7671 && CVarRecoveryUC76681.GetValueOnGameThread()!=0 &&
+        CVarWindowUC7668.GetValueOnGameThread()==2;
+    const bool Rise7671=Low7671 && SoccerMeetingUC767::LowRise7671(Ball767.Z-Ground767,Radius767,BV767.Z);
     if (!Still767 && (!(BV767.Size2D()<=1200.f) || Ball767.Z-Ground767>Radius767+17.f ||
-        BV767.Z>5.f || BV767.Z< -300.f)) return Fail767(TEXT("FLIGHT"));
+        (BV767.Z>5.f && !Rise7671) || BV767.Z< -300.f)) return Fail767(TEXT("FLIGHT"));
+    if (Rise7671 && Live767) Note7671(TEXT("RISE"),A767.Profile,Ball767.Z-Ground767);
     float Dummy767=0.f;
     UAnimMontage* const First767=Live767?A767.Clip.Get():
         SelectKickMontageForPose6AO5(PendingKickTarget,Ball767,GetActorForwardVector(),true,Dummy767);
@@ -7028,7 +7053,7 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
             {PendingKickTarget.X,PendingKickTarget.Y},Yaw767,Speed767,Rate767,Dt767,
             K767->GetScaledCapsuleRadius()+Radius767,Horizon767,I767};
         SoccerMeetingUC767::FPlan Plan767{};
-        const auto Result767=SoccerMeetingUC767::Find(Input767,Sample767,Plan767);
+        const auto Result767=SoccerMeetingUC767::Find(Input767,Sample767,Plan767,Enhanced7671 && Live767);
         if (Result767!=SoccerMeetingUC767::EResult::Ready)
         {
             if (Live767 || Dist767<=150.f)
@@ -7039,15 +7064,28 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
         const auto& Pose767=Plan767.Pose;
         FVector Hit767,Open767;
         if (!Read767(Plan767.Contact,Hit767) ||
-            !Read767(Plan767.Run+Dt767+.001f*P767.BeginMs/Rate767,Open767) ||
-            !SoccerInverseUC763::Stationary(0.f,Hit767.Z-Ground767,Radius767) ||
-            !SoccerInverseUC763::Stationary(0.f,Open767.Z-Ground767,Radius767)) continue;
+            !Read767(Plan767.Run+Dt767+.001f*P767.BeginMs/Rate767,Open767))
+        { Note7671(TEXT("SAMPLE"),I767,Plan767.Contact); continue; }
+        const auto HeightOK7671=[&](float Z7671)
+        {
+            return SoccerInverseUC763::Stationary(0.f,Z7671-Ground767,Radius767) ||
+                (Low7671 && SoccerRecoveryUC76681::Low(Z7671-Ground767,Radius767,
+                    HumanFootContactMinimumHeight,HumanFootContactMaximumHeight));
+        };
+        if (!HeightOK7671(Open767.Z) || !HeightOK7671(Hit767.Z))
+        { Note7671(TEXT("HEIGHT"),I767,FMath::Max(Open767.Z,Hit767.Z)-Ground767); continue; }
         const FVector Center767(Pose767.Center.X,Pose767.Center.Y,Body767.Z);
-        if (!IsFreeShotContactAtPose6AO5(Hit767,Center767,PendingKickTarget,0.f) ||
-            (Live767 && FVector::Dist2D(A767.Hit766,Hit767)>45.f) ||
-            (Plan767.Run>0.f && (FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw767,Plan767.Heading))>
-                (Live767?22.f:35.f) || FVector::DotProduct((Center767-Body767).GetSafeNormal2D(),
-                V767.GetSafeNormal2D())<.75f))) continue;
+        if (!IsFreeShotContactAtPose6AO5(Hit767,Center767,PendingKickTarget,0.f))
+        { Note7671(TEXT("POSE"),I767,Pose767.Travel); continue; }
+        const float Shift7671=FVector::Dist2D(A767.Hit766,Hit767);
+        if (Live767 && Shift7671>45.f)
+        { Note7671(TEXT("SHIFT"),I767,Shift7671); continue; }
+        const float Heading7671=FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw767,Plan767.Heading));
+        if (Plan767.Run>0.f && Heading7671>(Live767?22.f:35.f))
+        { Note7671(TEXT("HEADING"),I767,Heading7671); continue; }
+        const float Dot7671=FVector::DotProduct((Center767-Body767).GetSafeNormal2D(),V767.GetSafeNormal2D());
+        if (Plan767.Run>0.f && Dot7671<.75f)
+        { Note7671(TEXT("PATH_DOT"),I767,Dot7671); continue; }
         const float Score767=Plan767.Contact+.001f*FMath::Abs(Pose767.Turn)+.015f*J767;
         if (Score767<Cost767) { Best767=Plan767; Id767=I767; Cost767=Score767; Impact767=Hit767; }
     }
@@ -8143,7 +8181,14 @@ void AThirdPersonCppCharacter::RememberShotUC7616()
 bool AThirdPersonCppCharacter::StopStaleShotUC7616()
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
-    const bool Tracking681=Gate7616.FirstAdjust681>=0.f;
+    const bool Chasing7671=Gate7616.ChaseStart7671>=0.f;
+    if (Chasing7671 && Gate7616.ChaseCharge7671!=Charge7612)
+    {
+        // A replacement order owns its own timers.
+        Gate7616=FShotGate7616();
+        return false;
+    }
+    const bool Tracking681=Gate7616.FirstAdjust681>=0.f || Chasing7671;
 #else
     constexpr bool Tracking681=false;
 #endif
@@ -8166,6 +8211,15 @@ bool AThirdPersonCppCharacter::StopStaleShotUC7616()
     else if (IsValid(Last16) && Last16!=this && Last16->GetUniqueID()!=Gate7616.Last) Why16=TEXT("TOUCH");
     else if (Gate7616.Serial!=ControlledBall->GetTargetKickLaunchSerial()) Why16=TEXT("LAUNCH");
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    else if (Chasing7671)
+    {
+        if (CVarContinueUC7671.GetValueOnGameThread()==0 || CVarMeetingUC767.GetValueOnGameThread()!=2 ||
+            !IsValid(MatchManager) || MatchManager->GetSoccerBall()!=ControlledBall ||
+            !MatchManager->CanCharacterTouchBallNow(this) || !IsHumanBallActionAllowedNow())
+            Why16=TEXT("RULE7671");
+        else if (SoccerMeetingUC767::ChaseExpired7671(Now16,Gate7616.ChaseStart7671,Gate7616.Adjust))
+            Why16=TEXT("CHASE_LIMIT7671");
+    }
     else if (Tracking681)
     {
         const bool Eligible681=CVarRecoveryUC76681.GetValueOnGameThread()!=0 &&
@@ -8195,6 +8249,38 @@ bool AThirdPersonCppCharacter::StopStaleShotUC7616()
     else if (SoccerShotGateUC7616::Expired(Now16,Gate7616.Adjust,Gate7616.Retry)) Why16=TEXT("TIME");
     if (!Why16) return false;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (CVarContinueUC7671.GetValueOnGameThread()!=0 && CVarMeetingUC767.GetValueOnGameThread()==2 &&
+        FCString::Strcmp(Why16,TEXT("TIME"))==0 && !Chasing7671 && IsValid(ControlledBall) &&
+        (Gate7616.Adjust<0.f || Now16>=Gate7616.Adjust) && Now16>=Gate7616.FirstAdjust681 &&
+        UnifiedShotUC7663() && IsPlayerControlled() && !PendingKickTarget.IsNearlyZero() &&
+        IsValid(MatchManager) && MatchManager->GetSoccerBall()==ControlledBall &&
+        MatchManager->CanCharacterTouchBallNow(this) && IsHumanBallActionAllowedNow() &&
+        SoccerControlState==ESoccerPlayerControlState::ChasingBall && !IsKicking() &&
+        !IsTackleActive() && !IsTackleFallReactionActive() && !IsTackleEvasionActive() &&
+        !IsPlayingRootMotion() && Early91.Instance==INDEX_NONE && GetCharacterMovement() &&
+        GetCharacterMovement()->IsMovingOnGround())
+    {
+        const float Range7671=FVector::Dist2D(GetActorLocation(),ControlledBall->GetActorLocation());
+        const float Speed7671=ControlledBall->GetBallPhysicsVelocity().Size2D();
+        const bool Resume7671=SoccerMeetingUC767::Resume7671(!bRetriedRunning7613 && Gate7616.Retry<0.f,
+            !IsValid(Owner16),CanExecuteImmediateChargedFootShot6AO54(),Range7671,Speed7671,Gate7616.ChaseStart7671);
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7671_CHASE"),
+            FString::Printf(TEXT("chargeId=%u resume=%d distance=%.2f speed=%.2f adjustMs=%.2f firstMs=%.2f"),
+            Charge7612,int(Resume7671),Range7671,Speed7671,
+            Gate7616.Adjust>=0.f?(Now16-Gate7616.Adjust)*1000.f:-1.f,
+            Tracking681?(Now16-Gate7616.FirstAdjust681)*1000.f:-1.f));
+        if (Resume7671)
+        {
+            Gate7616.ChaseStart7671=Now16;
+            Gate7616.ChaseCharge7671=Charge7612;
+            Gate7616.Adjust=Gate7616.FirstAdjust681=-1.f;
+            Gate7616.Resumed681=true;
+            SetupUntil76131=-1.f;
+            ReleaseSteeringUC6842();
+            Run764=FApproach764();
+            return false;
+        }
+    }
     SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7616_END"),
         FString::Printf(TEXT("chargeId=%u order=%u reason=%s retry=%d"),Charge7612,OrderUC741,Why16,int(bRetriedRunning7613)));
 #endif
@@ -19645,6 +19731,8 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
     Gate7616.Retry=-1.f;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     Gate7616.FirstAdjust681=-1.f;
+    Gate7616.ChaseStart7671=-1.f;
+    Gate7616.ChaseCharge7671=0;
     Gate7616.Resumed681=false;
 #endif
     // Resolve again after every possible pair switch. Stand recovery retains its own rules.

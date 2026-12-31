@@ -505,6 +505,8 @@ protected:
         float Adjust=-1.f,Retry=-1.f;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
         float FirstAdjust681=-1.f;
+        float ChaseStart7671=-1.f;
+        uint32 ChaseCharge7671=0;
         bool Resumed681=false;
 #endif
         TWeakObjectPtr<UAnimMontage> Clip17;
