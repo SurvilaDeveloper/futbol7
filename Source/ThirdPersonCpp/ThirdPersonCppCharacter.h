@@ -401,6 +401,7 @@ protected:
 	bool IsAutoPassTouchCooldownReady3433() const;
 	bool CheckHumanFootGeometry3433(const TCHAR* Route, bool bEnforce);
 	void LogAutoPassCooldownWait3433();
+    void ApplyReceptionTouchUC76741(ASoccerBall* Ball741,const FVector& Direction741,float Input741,const TCHAR* Route741);
 	void StartControlledReceptionCarry(
 		float CarryDuration,
 		float CarryStartSpeedMultiplier,
@@ -1704,6 +1705,7 @@ private:
     uint32 Serial7612=0, Charge7612=0;
     bool UsedCushion74=false;
     bool TryCushionUC7674(bool Adjust74);
+    bool ReceiveUC76741(const FVector* Stable741);
     bool bLoggedHold7612=false;
     void BeginContact7612(UAnimMontage* Clip7612,const TCHAR* Reason7612,float Lead7612);
     void ObserveContact7612();

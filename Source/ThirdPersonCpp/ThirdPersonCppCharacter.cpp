@@ -17,6 +17,7 @@
 #include "SoccerFootUC76610.h"
 #include "SoccerLiftUC7673.h"
 #include "SoccerCushionUC7674.h"
+#include "SoccerReceptionUC76741.h"
 #include "SoccerSupportUC7666.h"
 #include "SoccerInverseUC763.h"
 #include "SoccerApproachUC764.h"
@@ -4930,6 +4931,8 @@ namespace
 {
     TAutoConsoleVariable<int32> CVarCapsuleUC7669(TEXT("Soccer.UC7669.Mode"),0,
         TEXT("Horizontal capsule adjustment. 0 off, 1 audit, 2 apply. Change between kicks."));
+    TAutoConsoleVariable<int32> CVarReceiveUC76741(TEXT("Soccer.UC76741.Mode"),0,
+        TEXT("Anticipate reception and protect direct charged kicks. 0 off, 1 audit, 2 apply."));
     TAutoConsoleVariable<int32> CVarCushionUC7674(TEXT("Soccer.UC7674.Mode"),0,
         TEXT("Fast incoming ball. 0 off, 1 audit, 2 control before shooting."));
     TAutoConsoleVariable<int32> CVarBounceUC76731(TEXT("Soccer.UC76731.Mode"),0,
@@ -8632,6 +8635,7 @@ bool AThirdPersonCppCharacter::AdjustShotUC7617(const FVector& At16,const FVecto
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     if (TryCushionUC7674(true)) return true;
+    if (ReceiveUC76741(nullptr)) return true;
 #endif
     const FVector Body16=GetActorLocation();
     const FVector Face16=GetActorForwardVector().GetSafeNormal2D();
@@ -9049,6 +9053,85 @@ void AThirdPersonCppCharacter::UpdateLeadUC68791(bool bReady91,bool bAllowed91)
 }
 
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+bool AThirdPersonCppCharacter::ReceiveUC76741(const FVector* Stable741)
+{
+    const int32 Mode741=CVarReceiveUC76741.GetValueOnGameThread();
+    if ((Mode741!=1 && Mode741!=2) || CVarCushionUC7674.GetValueOnGameThread()!=2 ||
+        !LiftActiveUC7673() || !UnifiedShotUC7663() || !IsPlayerControlled() ||
+        !IsValid(ControlledBall) || !GetWorld() || !GetCapsuleComponent() || !GetCharacterMovement() ||
+        !GetCharacterMovement()->IsMovingOnGround() || IsPlayingRootMotion() ||
+        SoccerControlState!=ESoccerPlayerControlState::ChasingBall ||
+        UsedCushion74 || bRetriedRunning7613 || Commit764 || Run764.Meeting767 ||
+        Run764.Delivered766 || ShotWaitUC682.Active || Early91.Instance!=INDEX_NONE ||
+        !IsValid(MatchManager) || MatchManager->GetSoccerBall()!=ControlledBall ||
+        IsValid(MatchManager->GetPossessingCharacter()) || !MatchManager->CanCharacterTouchBallNow(this) ||
+        !IsHumanBallActionAllowedNow() || IsTackleActive() || IsTackleFallReactionActive() ||
+        IsTackleEvasionActive() || !ControlledBall->IsAvailableForTrajectoryPrediction() ||
+        GetWorld()->GetTimeSeconds()-LastKickTime<RepossessDelayAfterKick) return false;
+
+    const FVector Body741=GetActorLocation(),Ball741=ControlledBall->GetActorLocation();
+    const FVector Vel741=ControlledBall->GetBallPhysicsVelocity();
+    const FVector To741=(Ball741-Body741).GetSafeNormal2D();
+    const float Distance741=FVector::Dist2D(Body741,Ball741);
+    const float Closing741=-FVector::DotProduct(To741,Vel741.GetSafeNormal2D());
+    if (!SoccerReceptionUC76741::Approach(Vel741.Size2D(),Distance741,Closing741)) return false;
+
+    // Reuse the pursuit solution already computed for both mouse buttons.
+    // In its direct-chase zone it returns the live ball. Refine that case
+    // using the actual trajectory and a receiving offset in front of the body.
+    FVector Intercept741=Ball741;
+    if (Stable741) Intercept741=*Stable741;
+    else if (Distance741>220.f)
+    {
+        if (Mode741==1) return false; // Do not refresh live pursuit state for audit.
+        ResolveStableBallPursuitTarget(ControlledBall,Intercept741);
+    }
+    FVector Goal741=Intercept741;
+    float Time741=-1.f;
+    const FVector Toward741=-Vel741.GetSafeNormal2D();
+    auto* Move741=GetCharacterMovement();
+    if (Distance741<=220.f || FVector::Dist2D(Intercept741,Ball741)<1.f)
+    {
+        TArray<FSoccerBallTrajectorySample> Path741;
+        if (!ControlledBall->BuildPredictedTrajectory(.36f,.015f,Path741)) return false;
+        const float Ground741=Body741.Z-GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+        const FVector Drift741=GetVelocity().GetSafeNormal2D()*GetVelocity().Size2D();
+        for (const auto& Point741:Path741)
+        {
+            if (Point741.bHitObstacle || Point741.bTrajectoryTerminated || Point741.Location.ContainsNaN() ||
+                FVector::DotProduct(Point741.Velocity,Toward741)>=0.f) break;
+            const float T741=Point741.TimeFromNow;
+            const FVector At741=Point741.Location-Toward741*36.f;
+            if (FVector::DotProduct(At741-Body741,Toward741)<-12.f) break;
+            if (!SoccerReceptionUC76741::Reachable(T741,Point741.Location.Z-Ground741,
+                FVector::Dist2D(Body741,At741),Move741->MaxWalkSpeed,
+                FVector::Dist2D(Body741+Drift741*T741,At741),Move741->GetMaxAcceleration())) continue;
+            Goal741=At741;
+            Time741=T741;
+            break;
+        }
+        if (Time741<0.f) return false;
+    }
+    if (Goal741.ContainsNaN()) return false;
+    const float Travel741=FVector::Dist2D(Goal741,Body741);
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76741_INTERCEPT"),
+        FString::Printf(TEXT("chargeId=%u mode=%d speed=%.2f distance=%.2f refine=%d etaMs=%.2f travel=%.2f goal=%s"),
+        Charge7612,Mode741,Vel741.Size2D(),Distance741,int(Time741>0.f),Time741*1000.f,Travel741,*Goal741.ToString()));
+    if (Mode741!=2) return false;
+    ReleaseSteeringUC6842();
+    ConsumeMovementInputVector();
+    const FVector Dir741=(Goal741-Body741).GetSafeNormal2D();
+    if (Travel741>4.f) AddMovementInput(Dir741,1.f);
+    const FVector Face741=Time741>0.f?Toward741:Dir741;
+    if (!Face741.IsNearlyZero() && (!Move741->bOrientRotationToMovement || Travel741<=4.f))
+    {
+        const float Turn741=FMath::Max(90.f,FMath::Abs(Move741->RotationRate.Yaw))*
+            FMath::Clamp(GetWorld()->GetDeltaSeconds(),0.f,.05f);
+        SetActorRotation(FRotator(0.f,FMath::FixedTurn(GetActorRotation().Yaw,Face741.Rotation().Yaw,Turn741),0.f));
+    }
+    return true;
+}
+
 bool AThirdPersonCppCharacter::TryCushionUC7674(bool Adjust74)
 {
     const int32 Mode74=CVarCushionUC7674.GetValueOnGameThread();
@@ -9180,12 +9263,7 @@ bool AThirdPersonCppCharacter::TryCushionUC7674(bool Adjust74)
     ReleaseSteeringUC6842();
     ConsumeMovementInputVector();
     Move74->StopMovementImmediately();
-    ASoccerRondoGameMode::Report(this,B74,ERondoContact::Dribble,Start74);
-    {
-        const FSoccerHumanKickScope34222 Scope74(this,B74,TEXT("DRIB"),TEXT("CONTROL7674"),
-            GetHumanFootImpactMaxDistance3432(),SelectedMovementSpeed);
-        B74->DribbleTouch(Direction74,Input74,0.f);
-    }
+    ApplyReceptionTouchUC76741(B74,Direction74,Input74,TEXT("CONTROL7674"));
     if (B74->GetTrajectoryRevision()==Revision74)
     { Log74(TEXT("FAILED"),-1,0.f,0.f,0.f); return true; }
     // Preserve the pending shot exactly. Remove only the pre-touch approach.
@@ -9237,6 +9315,7 @@ void AThirdPersonCppCharacter::MoveTowardImmediateChargedShot6AO54(const FVector
 	const bool bReady6842 = bCanKick && CanExecuteImmediateChargedFootShot6AO54();
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     if (bCanKick && bFoot && !bReady6842 && TryCushionUC7674(false)) return;
+    if (bCanKick && !bReady6842 && ReceiveUC76741(&PursuitLocation)) return;
 #endif
     UpdateLeadUC68791(bReady6842,bCanKick && FacingDot>=0.f && !ShotSteerUC6842.bActive);
     if (SteerRearShotUC6842(Aim,bFoot,bAligned,bCanKick,bReady6842)) return;
@@ -13804,6 +13883,18 @@ bool AThirdPersonCppCharacter::RedirectAutoPassBallTowardTargetIfNeeded(float Di
 	return true;
 }
 
+// Both buttons use the same physical reception. Possession, follow-through
+// and pending shot state belong to the caller, never to the impulse.
+void AThirdPersonCppCharacter::ApplyReceptionTouchUC76741(ASoccerBall* Ball741,
+    const FVector& Direction741,float Input741,const TCHAR* Route741)
+{
+    if (!IsValid(Ball741) || Ball741!=ControlledBall || !IsBallWithinHumanFootPhysicalContact(Ball741)) return;
+    ASoccerRondoGameMode::Report(this,Ball741,ERondoContact::Dribble,Ball741->GetActorLocation());
+    const FSoccerHumanKickScope34222 Scope741(this,Ball741,TEXT("DRIB"),Route741,
+        GetHumanFootImpactMaxDistance3432(),SelectedMovementSpeed);
+    Ball741->DribbleTouch(Direction741,FMath::Max(0.f,Input741),0.f);
+}
+
 void AThirdPersonCppCharacter::StartControlledReceptionCarry(
 	float CarryDuration,
 	float CarryStartSpeedMultiplier,
@@ -13867,17 +13958,8 @@ void AThirdPersonCppCharacter::StartControlledReceptionCarry(
 	// Reception always starts from the ball's real rigid-body location. The
 	// controlled touch changes only its physical velocity; no location is set.
 	CheckHumanFootGeometry3433(TEXT("RECEPTION"), false);
-	ASoccerRondoGameMode::Report(this, ControlledBall, ERondoContact::Dribble, ControlledBall->GetActorLocation());
-	{
-		const FSoccerHumanKickScope34222 HumanKickScope34222(this, ControlledBall,
-			TEXT("DRIB"),
-			TEXT("RECEPTION"), GetHumanFootImpactMaxDistance3432(), SelectedMovementSpeed);
-		ControlledBall->DribbleTouch(
-			Forward,
-			FMath::Max(0.0f, SoftTouchSpeed),
-			0.0f
-		);
-	}
+	ApplyReceptionTouchUC76741(ControlledBall,Forward,SoftTouchSpeed,TEXT("RECEPTION"));
+
 	LogHumanPossessionDebugEvent(
 		TEXT("TOUCH_APPLIED"),
 		ReceptionReason,
@@ -19571,6 +19653,66 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
 	}
     const bool bPower7614=UsePowerVisualUC7614();
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    // Only an open-play charged DIRECT release. No rule touch, launch or
+    // cosmetic montage may precede the measured foot test.
+    UAnimMontage* Verified741=nullptr;
+    const int32 Mode741=CVarReceiveUC76741.GetValueOnGameThread();
+    if ((Mode741==1 || Mode741==2) && !KickMontage && bImmediateChargedShot6AO54 &&
+        bUseChargedTrajectory && !bHumanRestartExecution && IsPlayerControlled() &&
+        UnifiedShotUC7663() && EnabledUC7616(Stride75.Mode))
+    {
+        UAnimMontage* const Pick741=PowerVisualUC7614(PendingKickTarget,ControlledBall->GetActorLocation(),
+            GetActorForwardVector(),GetVelocity().Size2D()>=RunningKickMinSpeed,
+            GetProfileAdjustedTechnicalKickSpeed(HorizontalSpeedToUse,true),true);
+        UAnimMontage* const Pairs741[][2]={
+            {StandLeftLegPassMontage,StandRightLegPassMontage},
+            {StandLeftLegSidePassMontage,StandRightLegSidePassMontage},
+            {RunningLeftLegPassMontage,RunningRightLegPassMontage},
+            {RunningLeftLegSidePassMontage,RunningRightLegSidePassMontage},
+            {StrikeLeftLegForwardJogMontage,StrikeRightLegForwardJogMontage}};
+        int32 Preferred741=INDEX_NONE;
+        UAnimMontage* Other741=nullptr;
+        for (const auto& Pair741:Pairs741)
+        {
+            if (!Pick741 || (Pair741[0]!=Pick741 && Pair741[1]!=Pick741)) continue;
+            if (Preferred741!=INDEX_NONE || Pair741[0]==Pair741[1])
+            { Preferred741=INDEX_NONE; Other741=nullptr; break; }
+            Preferred741=Pair741[0]==Pick741?0:1;
+            Other741=Pair741[1-Preferred741];
+        }
+        float Gap741=-999.f,Feet741[2]={-999.f,-999.f};
+        FVector Centers741[2]={FVector::ZeroVector,FVector::ZeroVector};
+        const bool Pose741=IsBallWithinHumanFootPhysicalContact(ControlledBall) &&
+            ReadShotGapUC682(GetMesh(),ControlledBall,Gap741,Feet741,Centers741);
+        const bool PairOK741=IsValid(Other741) && !Other741->HasRootMotion() && Other741->GetPlayLength()>0.f;
+        const int32 Leg741=Pose741?SoccerReceptionUC76741::ContactLeg(Preferred741,PairOK741,
+            Feet741[0],Feet741[1],ControlledBall->GetBallRadiusCm()):INDEX_NONE;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76741_DIRECT"),
+            FString::Printf(TEXT("chargeId=%u mode=%d pose=%d left=%.2f right=%.2f preferred=%d leg=%d decision=%s"),
+            Charge7612,Mode741,int(Pose741),Feet741[0],Feet741[1],Preferred741,Leg741,
+            Leg741==INDEX_NONE?TEXT("BLOCK"):(Leg741==Preferred741?TEXT("KEEP"):TEXT("SWITCH"))));
+        if (Mode741==2)
+        {
+            if (Leg741==INDEX_NONE)
+            {
+                RememberShotUC7616();
+                if (Gate7616.Adjust<0.f) Gate7616.Adjust=GetWorld()->GetTimeSeconds();
+                if (!GetCharacterMovement() || !GetCharacterMovement()->IsMovingOnGround() ||
+                    IsPlayingRootMotion() || Early91.Instance!=INDEX_NONE) return;
+                const FVector At741=ControlledBall->GetActorLocation();
+                if (Pose741 && Preferred741!=INDEX_NONE && ControlledBall->GetBallPhysicsVelocity().Size2D()<=200.f)
+                {
+                    const int32 SetupLeg741=PairOK741 && Feet741[1-Preferred741]+5.f<Feet741[Preferred741]?
+                        1-Preferred741:Preferred741;
+                    const FVector Setup741=GetActorLocation()+At741-Centers741[SetupLeg741];
+                    AdjustShotUC7617(At741,&Setup741);
+                }
+                else AdjustShotUC7617(At741);
+                return;
+            }
+            Verified741=Leg741==Preferred741?Pick741:Other741;
+        }
+    }
     if (bPower7614 && UnifiedShotUC7663())
     {
         SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7663_ROUTE"),
@@ -19584,6 +19726,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
         UAnimMontage* Preview15=KickMontage?KickMontage:PowerVisualUC7614(PendingKickTarget,
             ControlledBall->GetActorLocation(),GetActorForwardVector(),GetVelocity().Size2D()>=RunningKickMinSpeed,
             GetProfileAdjustedTechnicalKickSpeed(HorizontalSpeedToUse,true),true);
+        if (Verified741) Preview15=Verified741;
         AuditShotUC7615(PendingKickTarget,Preview15,!KickMontage,nullptr);
     }
     if (bPower7614 && KickMontage)
@@ -19740,6 +19883,9 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
                 // or drive actor movement from a DIRECT visual.
                 UAnimMontage* Visual7614=PowerVisualUC7614(IntendedTarget34393,ControlledBall->GetActorLocation(),
                     GetActorForwardVector(),GetVelocity().Size2D()>=RunningKickMinSpeed,HorizontalSpeedToUse,true);
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+                if (Verified741) Visual7614=Verified741;
+#endif
                 const float Played7614=Visual7614?PlayAnimMontage(Visual7614,1.f):0.f;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
                 if (Played7614>0.f) BindShotUC7615(Visual7614);
