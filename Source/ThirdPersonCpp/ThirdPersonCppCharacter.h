@@ -21,6 +21,7 @@ class ASoccerBall;
 class USpringArmComponent;
 class UCameraComponent;
 class UAnimMontage;
+class UAnimSequence;
 class UAnimInstance;
 class USkeletalMeshComponent;
 class AActor;
@@ -514,6 +515,7 @@ protected:
         uint32 ChaseCharge7671=0;
         bool Near7672=false;
         float ReadyAge75=-1.f;
+        bool PositionStand76=false;
         float ReceiveUntil742=-1.f,CarryDuration742=-1.f,CarrySpeed742=0.f;
         FVector CarryDirection742=FVector::ZeroVector;
         bool Settling74=false;
@@ -536,6 +538,23 @@ protected:
     bool AdjustShotUC7617(const FVector& At16,const FVector* Goal7662=nullptr);
     bool bRetriedRunning7613=false;
     bool bLimitShotRetry76131=false;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    struct FBackstep761
+    {
+        TWeakObjectPtr<UAnimMontage> Clip;
+        TWeakObjectPtr<ASoccerBall> Ball;
+        FVector At=FVector::ZeroVector,Previous=FVector::ZeroVector,Aim=FVector::ZeroVector;
+        uint32 Order=0,Charge=0,Serial=0,Touch=0;
+        uint64 Frame=0;
+        float Start=0.f,Sign=1.f,Travel=0.f;
+        bool Active=false,Tried=false;
+    };
+    FBackstep761 Backstep761;
+    bool TryBackstepUC76761(float Dt761);
+    void StopBackstepUC76761(const TCHAR* Reason761);
+    int32 GuardStandLeg76=INDEX_NONE;
+    bool PositionStandUC7676();
+#endif
     float SetupUntil76131=-1.f;
     const TCHAR* CheckWindowUC68785(UAnimMontage* Clip85,int32 Leg85,float Initial85,float Live85,
         float Age85,float Step85,float& First85,float& Last85,float TrialMargin851=-1.f,
@@ -1313,6 +1332,12 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Kick Animations")
 		UAnimMontage* StandLeftLegPassMontage = nullptr;
+
+    UPROPERTY(EditDefaultsOnly, Category="Soccer|Backstep", meta=(DisplayName="Retroceso UC76761"))
+    UAnimSequence* BackstepAnimationUC76761 = nullptr;
+
+    UPROPERTY(EditDefaultsOnly, Category="Soccer|Backstep", meta=(ClampMin="1.0", DisplayName="Velocidad base retroceso UC76761"))
+    float BackstepReferenceSpeedUC76761 = 250.f;
 
 	UPROPERTY(EditAnywhere, Category = "Soccer|Kick Animations")
 		UAnimMontage* StandLeftLegSidePassMontage = nullptr;

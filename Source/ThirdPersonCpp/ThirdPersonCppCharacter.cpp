@@ -12,6 +12,11 @@
 #include "SoccerApproachUC7663.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
 #include "SoccerReleaseUC7675.h"
+#include "SoccerStandUC7676.h"
+#include "SoccerBackstepUC76761.h"
+#include "Animation/AnimSequence.h"
+#include "Engine/SkeletalMesh.h"
+#include "Misc/ScopeExit.h"
 #include "SoccerPlantUC7667.h"
 #include "SoccerAwayUC766103.h"
 #include "SoccerCapsuleUC7669.h"
@@ -219,6 +224,10 @@ namespace
         TEXT("Near-ball recovery, fast intercept and stand retry checks. Requires UC7671 and UC767.Mode 2."));
     TAutoConsoleVariable<int32> CVarContinueUC7671(TEXT("Soccer.UC7671.Enabled"),0,
         TEXT("Low bounce refit and one bounded loose-ball chase. Requires UC767.Mode 2."));
+    TAutoConsoleVariable<int32> CVarBackstepUC76761(TEXT("Soccer.UC76761.Enabled"),0,
+        TEXT("1 allows short autonomous backsteps before stationary charged shots."));
+    TAutoConsoleVariable<int32> CVarStandUC7676(TEXT("Soccer.UC7676.Enabled"),0,
+        TEXT("1 checks the kicking foot on stationary charged stand shots and adjusts front passes."));
     TAutoConsoleVariable<int32> CVarReleaseUC7675(TEXT("Soccer.UC7675.Enabled"),0,
         TEXT("End the UC76742 carry early after two playable observations. 0 preserves the full carry."));
     TAutoConsoleVariable<int32> CVarStepUC76744(TEXT("Soccer.UC76744.Enabled"),0,
@@ -1211,6 +1220,11 @@ void AThirdPersonCppCharacter::UpdateCadenceUC72(float Dt72)
 void AThirdPersonCppCharacter::Tick(float DeltaTime)
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    ON_SCOPE_EXIT
+    {
+        if (Backstep761.Active && Backstep761.Frame!=GFrameCounter)
+            StopBackstepUC76761(TEXT("INTERRUPTED"));
+    };
     if (StepAudit104.Pending && StepAudit104.Frame<GFrameCounter)
     {
         const FVector Delta104=GetActorLocation()-StepAudit104.Start;
@@ -2575,6 +2589,9 @@ void AThirdPersonCppCharacter::OnAerialBallContactResolved(
 
 void AThirdPersonCppCharacter::EnterManualControl()
 {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    StopBackstepUC76761(TEXT("EnterManualControl"));
+#endif
     UC42CarryBall.Reset();
 	ResetAutoPassRecovery34392(TEXT("MANUAL"));
 	if (bAutoPassCarry34392) CancelReceptionCarryForAction34392(TEXT("MANUAL"));
@@ -3562,6 +3579,9 @@ namespace
 
 void AThirdPersonCppCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    StopBackstepUC76761(TEXT("EndPlay"));
+#endif
     RestoreTimingUC765();
     WatchShotUC6872(false);
     if (PreHandleUC7651.IsValid())
@@ -8606,6 +8626,161 @@ bool AThirdPersonCppCharacter::StopStaleShotUC7616(bool CanResume75)
     return true;
 }
 
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+void AThirdPersonCppCharacter::StopBackstepUC76761(const TCHAR* Reason761)
+{
+    auto& B761=Backstep761;
+    if (!B761.Active) return;
+    B761.Active=false;
+    UAnimMontage* Clip761=B761.Clip.Get();
+    B761.Clip.Reset();
+    UAnimInstance* Anim761=GetMesh()?GetMesh()->GetAnimInstance():nullptr;
+    if (Clip761 && Anim761 && Anim761->Montage_IsPlaying(Clip761))
+        Anim761->Montage_Stop(.10f,Clip761);
+    ReleaseSteeringUC6842();
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76761_END"),
+        FString::Printf(TEXT("chargeId=%u reason=%s travel=%.2f"),B761.Charge,Reason761,B761.Travel));
+}
+
+bool AThirdPersonCppCharacter::TryBackstepUC76761(float Dt761)
+{
+    auto& B761=Backstep761;
+    auto* Move761=GetCharacterMovement();
+    auto* Mesh761=GetMesh();
+    auto* Anim761=Mesh761?Mesh761->GetAnimInstance():nullptr;
+    if (CVarBackstepUC76761.GetValueOnGameThread()!=1 || Stride75.Mode!=3 ||
+        !IsPlayerControlled() || !IsValid(ControlledBall) || !IsValid(MatchManager) ||
+        !Move761 || !Move761->IsMovingOnGround() || !Anim761 || !GetWorld() ||
+        !GetCurrentMovementInputVector().IsNearlyZero() || bUseControllerRotationYaw ||
+        !bImmediateChargedFootShot6AO54 || PendingKickMode!=ESoccerPendingKickMode::KickAndRelease ||
+        bIsChargingKickRelease || !bHasPendingKickHorizontalSpeedOverride || PendingKickTarget.IsNearlyZero() ||
+        SoccerControlState!=ESoccerPlayerControlState::ChasingBall || IsPlayingRootMotion() ||
+        bIsHumanStealAttemptActive || IsTackleActive() || IsTackleFallReactionActive() ||
+        IsTackleEvasionActive() || IsAerialActionQueuedOrPlaying() || IsAerialActionApproaching() ||
+        bHumanJumpHeaderRequestActive || !IsHumanBallActionAllowedNow() ||
+        MatchManager->CanHumanFootRestartTakerExecuteNow(this) || MatchManager->IsPenaltyKickRestartActive() ||
+        !MatchManager->CanCharacterTouchBallNow(this) || MatchManager->GetSoccerBall()!=ControlledBall ||
+        Gate7616.Adjust>=0.f || Gate7616.Retry>=0.f || Gate7616.ChaseStart7671>=0.f ||
+        Run764.Meeting767 || Commit764 || ShotWaitUC682.Active || Early91.Instance!=INDEX_NONE ||
+        ShotSteerUC6842.bActive || !GetCapsuleComponent() || !(Dt761>0.f && Dt761<=.05f))
+        return false;
+    const auto* Owner761=MatchManager->GetPossessingCharacter();
+    if (IsValid(Owner761) && Owner761!=this) return false;
+    const FVector At761=ControlledBall->GetActorLocation(),Body761=GetActorLocation();
+    const float V761=ControlledBall->GetBallPhysicsVelocity().Size();
+    if (!SoccerInverseUC763::Stationary(V761,At761.Z-Body761.Z+
+        GetCapsuleComponent()->GetScaledCapsuleHalfHeight(),ControlledBall->GetBallRadiusCm())) return false;
+    const float Now761=GetWorld()->GetTimeSeconds();
+    const FVector Axis761=(PendingKickTarget-At761).GetSafeNormal2D();
+    const FVector Right761=FVector::CrossProduct(FVector::UpVector,Axis761);
+    const float Front761=FVector::DotProduct(At761-Body761,Axis761);
+    const float Side761=FVector::DotProduct(At761-Body761,Right761);
+    const float Speed761=GetVelocity().Size2D();
+    const float Dot761=FVector::DotProduct(GetActorForwardVector(),Axis761);
+    const auto* Last761=MatchManager->GetLastTouchCharacter();
+    const uint32 Touch761=IsValid(Last761)?Last761->GetUniqueID():0u;
+    if (!B761.Active)
+    {
+        if ((B761.Tried && B761.Order==OrderUC741) || Anim761->IsAnyMontagePlaying() ||
+            !SoccerBackstepUC76761::CanStart(Front761,Side761,Dot761,Speed761,V761)) return false;
+        B761=FBackstep761();
+        B761.Tried=true;
+        B761.Order=OrderUC741;
+        B761.Charge=Charge7612;
+        UAnimSequence* Sequence761=BackstepAnimationUC76761;
+        if (!IsValid(Sequence761) || Sequence761->HasRootMotion() || !Mesh761->SkeletalMesh ||
+            !Sequence761->GetSkeleton() || Sequence761->GetSkeleton()!=Mesh761->SkeletalMesh->Skeleton ||
+            Sequence761->RateScale<=0.f)
+        {
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76761_SKIP"),
+                FString::Printf(TEXT("chargeId=%u reason=SEQUENCE"),Charge7612));
+            return false;
+        }
+        B761.Clip=Anim761->PlaySlotAnimationAsDynamicMontage(Sequence761,FName(TEXT("DefaultSlot")),
+            .10f,.10f,.1f,1000,-1.f,0.f);
+        if (!B761.Clip.IsValid()) return false;
+        B761.Active=true;
+        B761.Ball=ControlledBall;
+        B761.Serial=ControlledBall->GetTargetKickLaunchSerial();
+        B761.Touch=Touch761;
+        B761.Start=Now761;
+        B761.At=At761;
+        B761.Previous=Body761;
+        B761.Aim=PendingKickTarget;
+        B761.Sign=Side761<0.f?-1.f:1.f;
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76761_BEGIN"),
+            FString::Printf(TEXT("chargeId=%u front=%.2f side=%.2f"),Charge7612,Front761,Side761));
+    }
+    B761.Travel+=FVector::Dist2D(Body761,B761.Previous);
+    B761.Previous=Body761;
+    if (B761.Order!=OrderUC741 || B761.Ball.Get()!=ControlledBall || B761.Touch!=Touch761 ||
+        B761.Serial!=ControlledBall->GetTargetKickLaunchSerial() || B761.Charge!=Charge7612 ||
+        !B761.Aim.Equals(PendingKickTarget,.5f) || FVector::Dist(B761.At,At761)>1.f ||
+        Now761<B761.Start || Now761-B761.Start>.85f || Dot761<.8f ||
+        !B761.Clip.IsValid() || !Anim761->Montage_IsPlaying(B761.Clip.Get())) return false;
+    const auto Step761=SoccerBackstepUC76761::Plan(Front761,Side761,B761.Sign,Dt761,Move761->MaxWalkSpeed);
+    if (Step761.Done)
+    {
+        StopBackstepUC76761(TEXT("ARRIVED"));
+        ConsumeMovementInputVector();
+        Move761->StopMovementImmediately();
+        return false;
+    }
+    if (!(Step761.Cap>0.f) || B761.Travel>=SoccerBackstepUC76761::Reach) return false;
+    const float Rate761=SoccerBackstepUC76761::Rate(Speed761,BackstepReferenceSpeedUC76761);
+    Anim761->Montage_SetPlayRate(B761.Clip.Get(),Rate761);
+    auto& Borrow761=ShotSteerUC6842;
+    if (!Borrow761.bBorrowed)
+    {
+        Borrow761.bOrient=Move761->bOrientRotationToMovement;
+        Borrow761.bDesired=Move761->bUseControllerDesiredRotation;
+        Borrow761.PreviousMax=Move761->MaxWalkSpeed;
+        Borrow761.bBorrowed=true;
+    }
+    Move761->bOrientRotationToMovement=false;
+    Move761->bUseControllerDesiredRotation=false;
+    Borrow761.Cap=FMath::Min(Step761.Cap,(SoccerBackstepUC76761::Reach-B761.Travel)/Dt761);
+    Move761->MaxWalkSpeed=Borrow761.Cap;
+    const FVector Dir761=Axis761*Step761.Forward+Right761*Step761.Right;
+    ConsumeMovementInputVector();
+    AddMovementInput(Dir761,1.f);
+    const float Yaw761=FMath::FixedTurn(GetActorRotation().Yaw,Axis761.Rotation().Yaw,Dt761*180.f);
+    SetActorRotation(FRotator(0.f,Yaw761,0.f));
+    B761.Frame=GFrameCounter;
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76761_STEP"),
+        FString::Printf(TEXT("chargeId=%u front=%.2f side=%.2f cap=%.2f speed=%.2f rate=%.3f travel=%.2f"),
+        Charge7612,Front761,Side761,Borrow761.Cap,Speed761,Rate761,B761.Travel));
+    return true;
+}
+#endif
+
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+bool AThirdPersonCppCharacter::PositionStandUC7676()
+{
+    Gate7616.PositionStand76=false;
+    if (CVarStandUC7676.GetValueOnGameThread()!=1 || !EnabledUC7616(Stride75.Mode) ||
+        !IsValid(ControlledBall) || !GetCharacterMovement() || !GetWorld() ||
+        !GetCharacterMovement()->IsMovingOnGround() || IsPlayingRootMotion() ||
+        Early91.Instance!=INDEX_NONE || ControlledBall->GetBallPhysicsVelocity().Size()>1.f)
+        return false;
+    const FVector Ball76=ControlledBall->GetActorLocation();
+    const FVector Offset76=Ball76-GetActorLocation();
+    const FVector Facing76=GetActorForwardVector().GetSafeNormal2D();
+    const FVector Right76=FVector::CrossProduct(FVector::UpVector,Facing76);
+    const float Front76=FVector::DotProduct(Offset76,Facing76);
+    const float Side76=FVector::DotProduct(Offset76,Right76);
+    if (!SoccerStandUC7676::NeedsRoom(Front76,Side76)) return false;
+    // Only an approach goal. The real foot must still reach the ball.
+    const FVector Goal76=Ball76-Facing76*46.f-Right76*SoccerStandUC7676::SideGoal(Side76);
+    RememberShotUC7616();
+    Gate7616.PositionStand76=true;
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7676_SETUP"),
+        FString::Printf(TEXT("chargeId=%u front=%.2f side=%.2f travel=%.2f"),
+        Charge7612,Front76,Side76,FVector::Dist2D(Goal76,GetActorLocation())));
+    return AdjustShotUC7617(Ball76,&Goal76);
+}
+#endif
+
 bool AThirdPersonCppCharacter::PrepareShotUC7616(UAnimMontage*& Clip16,bool KeepLeg7653)
 {
     if (!IsValid(Clip16) || !IsValid(ControlledBall) || !GetMesh() || !GetCapsuleComponent() ||
@@ -8679,6 +8854,10 @@ bool AThirdPersonCppCharacter::PrepareShotUC7616(UAnimMontage*& Clip16,bool Keep
             Group16=G16;
             Leg16=J16;
         }
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    // First attempt too. Keep lateral passes free to use their own geometry.
+    if (Group16==2 && IsPlayerControlled() && PositionStandUC7676()) return true;
+#endif
     if (Group16==INDEX_NONE || (Group16>=2 && !bRetriedRunning7613 &&
         SetupUntil76131<0.f && Gate7616.Adjust<0.f)) return false;
 
@@ -9589,6 +9768,18 @@ void AThirdPersonCppCharacter::MoveTowardImmediateChargedShot6AO54(const FVector
 	const float FacingDot = FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(), Aim);
 
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (bCanKick && TryBackstepUC76761(GetWorld()->GetDeltaSeconds())) return;
+    if (Backstep761.Active) StopBackstepUC76761(TEXT("FALLBACK"));
+    if (Gate7616.PositionStand76)
+    {
+        if (bCanKick && PositionStandUC7676()) return;
+        Gate7616.PositionStand76=false;
+        if (ControlledBall->GetBallPhysicsVelocity().Size()<=1.f)
+        {
+            ConsumeMovementInputVector();
+            Movement->StopMovementImmediately();
+        }
+    }
     if (Distance<=600.f && CVarPoseUC763.GetValueOnGameThread()>0 && UsePowerVisualUC7614())
         PreviewInverseUC763(0,nullptr,PendingKickTarget);
     if (Distance<=400.f && !bIsChargingKickRelease && bHasPendingKickHorizontalSpeedOverride &&
@@ -18929,6 +19120,9 @@ void AThirdPersonCppCharacter::HandleLeftClickTarget()
 
 void AThirdPersonCppCharacter::StartChargedKickRelease()
 {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    StopBackstepUC76761(TEXT("StartChargedKickRelease"));
+#endif
 	if (IsTackleActive() || IsTackleFallReactionActive())
 	{
 		return;
@@ -19182,6 +19376,9 @@ bool AThirdPersonCppCharacter::GetKickChargePercent(float& OutPercent) const
 
 void AThirdPersonCppCharacter::StoreKickTarget(ESoccerPendingKickMode KickMode)
 {
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    StopBackstepUC76761(TEXT("StoreKickTarget"));
+#endif
 	if (!IsHumanBallActionAllowedNow())
 	{
 		ClearBallActionsForMatchRestriction();
@@ -20366,6 +20563,24 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
     const uint32 UC42OriginalSerial=UC42OriginalBall.IsValid()?UC42OriginalBall->GetTargetKickLaunchSerial():0;
     ResetShotWaitUC682(TEXT("SUPERSEDED"));
     bLimitShotRetry76131=bImmediate76131;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    GuardStandLeg76=INDEX_NONE;
+    if (CVarStandUC7676.GetValueOnGameThread()==1 && bImmediate76131 &&
+        IsPlayerControlled() && IsValid(KickMontage) && IsValid(ControlledBall) &&
+        ControlledBall->GetBallPhysicsVelocity().Size()<=1.f)
+    {
+        if (KickMontage==StandLeftLegPassMontage || KickMontage==StandLeftLegSidePassMontage)
+            GuardStandLeg76=0;
+        else if (KickMontage==StandRightLegPassMontage || KickMontage==StandRightLegSidePassMontage)
+            GuardStandLeg76=1;
+        if (GuardStandLeg76!=INDEX_NONE)
+        {
+            RememberShotUC7616();
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7676_ARM"),
+                FString::Printf(TEXT("chargeId=%u leg=%d clip=%s"),Charge7612,GuardStandLeg76,*GetNameSafe(KickMontage)));
+        }
+    }
+#endif
     float Elapsed91=0.f;
     if (Early91.Instance!=INDEX_NONE)
     {
@@ -20519,7 +20734,7 @@ void AThirdPersonCppCharacter::ExecutePendingKick()
     // A recovery or setup can change Running to Stand. Verify that foot too.
     const bool bCheckStand76131=bRetriedRunning7613 || SetupUntil76131>=0.f ||
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
-        Gate7616.Resumed681 ||
+        GuardStandLeg76!=INDEX_NONE || Gate7616.Resumed681 ||
 #endif
         (EnabledUC7616(Stride75.Mode) && Gate7616.Adjust>=0.f);
     Gate7616.Adjust=-1.f;
@@ -21781,6 +21996,14 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
         bool ReadyPose7664=bPose682 && !Early7662;
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
         ReadyPose7664=ReadyPose7664 && (Ground7664 || Bounce681);
+        if (GuardStandLeg76!=INDEX_NONE)
+        {
+            const float Front76=FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),
+                ControlledBall->GetActorLocation()-GetActorLocation());
+            ReadyPose7664=ReadyPose7664 && GuardStandLeg76==Leg7613 && Age682>0.f &&
+                Anim682->Montage_GetPosition(Montage682)>0.f &&
+                SoccerStandUC7676::Contact(bPose682,Front76,Gap7613,ControlledBall->GetBallRadiusCm());
+        }
         auto& Wait683=ShotWaitUC682;
         const int32 Mode683=CVarSweepUC76683.GetValueOnGameThread();
         const bool Calibrated683=Active17 && Wait683.Calibrated7662 && Profile7662>=0 && Profile7662<6 &&
@@ -22050,6 +22273,14 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
 #endif
             return;
         }
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+        if (GuardStandLeg76!=INDEX_NONE)
+        {
+            SOCCER_TRACE_EVENT83(this,0,ShotWaitUC682.Instance,TEXT("HUMAN_UC7676_MISS"),
+                FString::Printf(TEXT("chargeId=%u leg=%d gap=%.2f ageMs=%.2f retry=%d"),
+                Charge7612,Leg7613,Gap7613,Age682*1000.f,int(bRetry7613)));
+        }
+#endif
         // Consume the impact before finishing. Never launch on timeout.
         ResetShotWaitUC682(TEXT("NO_RUNNING_CONTACT7613"));
         bActiveKickHasImpactedBall=true;
@@ -22318,6 +22549,20 @@ void AThirdPersonCppCharacter::ApplyPendingImpactUC6878(bool bSideReach78)
 	}
     const float Front7611=FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(),
         ControlledBall->GetActorLocation()-GetActorLocation());
+    bool MissStand76=false;
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (GuardStandLeg76!=INDEX_NONE && bActiveKickUsesChargedTrajectory &&
+        !bActiveKickWasHumanRestartExecution && ActiveKickMode==ESoccerPendingKickMode::KickAndRelease)
+    {
+        float Near76=0.f,Gaps76[2]={};
+        const bool Measured76=ReadShotGapUC682(GetMesh(),ControlledBall,Near76,Gaps76);
+        const float Gap76=Measured76?Gaps76[GuardStandLeg76]:-999.f;
+        MissStand76=!SoccerStandUC7676::Contact(Measured76,Front7611,Gap76,ControlledBall->GetBallRadiusCm());
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7676_CHECK"),
+            FString::Printf(TEXT("chargeId=%u leg=%d front=%.2f gap=%.2f measured=%d accepted=%d"),
+            Charge7612,GuardStandLeg76,Front7611,Gap76,int(Measured76),int(!MissStand76)));
+    }
+#endif
     const bool bBlocked7611=bActiveKickUsesChargedTrajectory && !bActiveKickWasHumanRestartExecution &&
         ActiveKickMode==ESoccerPendingKickMode::KickAndRelease &&
         RearBallUC7611(Stride75.Mode,Front7611,ChargedKickAlignedRearTolerance);
@@ -22338,7 +22583,7 @@ void AThirdPersonCppCharacter::ApplyPendingImpactUC6878(bool bSideReach78)
 	if (
 		!bActiveKickWasHumanRestartExecution &&
 		(
-            bUC11ImpactRejected || bBlocked7611 ||
+            bUC11ImpactRejected || bBlocked7611 || MissStand76 ||
 			!IsBallWithinHumanFootPhysicalContact(ControlledBall) ||
 			(
 				bActiveKickUsesChargedTrajectory && !bSideReach78 &&
@@ -22350,7 +22595,7 @@ void AThirdPersonCppCharacter::ApplyPendingImpactUC6878(bool bSideReach78)
 	)
 	{
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
-        if (IsValid(ControlledBall)) ControlledBall->CancelShotUC681(this,bBlocked7611?TEXT("BALL_BEHIND7611"):!IsBallWithinHumanFootPhysicalContact(ControlledBall)?TEXT("PHYSICAL_CONTACT"):TEXT("ALIGNMENT"));
+        if (IsValid(ControlledBall)) ControlledBall->CancelShotUC681(this,MissStand76?TEXT("STAND_MISS7676"):bBlocked7611?TEXT("BALL_BEHIND7611"):!IsBallWithinHumanFootPhysicalContact(ControlledBall)?TEXT("PHYSICAL_CONTACT"):TEXT("ALIGNMENT"));
 #endif
 		if (bActiveKickUsesChargedTrajectory)
 		{
