@@ -401,6 +401,10 @@ protected:
 	bool IsAutoPassTouchCooldownReady3433() const;
 	bool CheckHumanFootGeometry3433(const TCHAR* Route, bool bEnforce);
 	void LogAutoPassCooldownWait3433();
+    void PursueInitialBallUC76742(const FVector& Goal742,bool Within742);
+    FVector BeginReceptionMotionUC76742(float CarryDuration,float CarryStartSpeedMultiplier,
+        float CarryMinSpeed,float SoftTouchSpeed,const TCHAR* Route742);
+    void DriveReceptionUC76742(const FVector& Direction742,float Speed742,float Age742,float Duration742);
     void ApplyReceptionTouchUC76741(ASoccerBall* Ball741,const FVector& Direction741,float Input741,const TCHAR* Route741);
 	void StartControlledReceptionCarry(
 		float CarryDuration,
@@ -509,6 +513,8 @@ protected:
         float ChaseStart7671=-1.f;
         uint32 ChaseCharge7671=0;
         bool Near7672=false;
+        float ReceiveUntil742=-1.f,CarryDuration742=-1.f,CarrySpeed742=0.f;
+        FVector CarryDirection742=FVector::ZeroVector;
         bool Settling74=false;
         int32 MissLeg7672=INDEX_NONE;
         FVector MissOffset7672=FVector::ZeroVector;
@@ -1705,6 +1711,7 @@ private:
     uint32 Serial7612=0, Charge7612=0;
     bool UsedCushion74=false;
     bool TryCushionUC7674(bool Adjust74);
+    bool SharedShotUC76742(const FVector* Stable742,bool Live742);
     bool ReceiveUC76741(const FVector* Stable741);
     bool bLoggedHold7612=false;
     void BeginContact7612(UAnimMontage* Clip7612,const TCHAR* Reason7612,float Lead7612);

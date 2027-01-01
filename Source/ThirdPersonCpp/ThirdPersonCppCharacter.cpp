@@ -8,6 +8,7 @@
 #include "SoccerShotGateUC7616.h"
 #include "SoccerContactUC7617.h"
 #include "SoccerContactUC7662.h"
+#include "SoccerSharedReceptionUC76742.h"
 #include "SoccerApproachUC7663.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
 #include "SoccerPlantUC7667.h"
@@ -2745,6 +2746,17 @@ void AThirdPersonCppCharacter::ReplaceGroundShotUC76132()
 #endif
 }
 
+void AThirdPersonCppCharacter::PursueInitialBallUC76742(const FVector& Goal742,bool Within742)
+{
+    FVector To742=ControlledBall->GetActorLocation()-GetActorLocation();
+    To742.Z=0.f;
+    const bool Direct742=SoccerSharedReceptionUC76742::UseLiveBall(Within742,To742.Size(),
+        BallPossessionDistance,GetHumanFootImpactMaxDistance3432());
+    const FVector Dir742=Direct742?To742.GetSafeNormal():(Goal742-GetActorLocation()).GetSafeNormal2D();
+    AddMovementInput(Dir742,1.f);
+    if (!Dir742.IsNearlyZero()) SetActorRotation(FRotator(0.f,Dir742.Rotation().Yaw,0.f));
+}
+
 void AThirdPersonCppCharacter::MoveTowardBall()
 {
 	if (ControlledBall == nullptr)
@@ -3125,6 +3137,11 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 		return;
 	}
 
+    if (!bHasPendingKick && !bRestart3432 && !bIsAutoPassFollowActive && !bIsHumanStealAttemptActive)
+    {
+        PursueInitialBallUC76742(PursuitLocation,bWithinContact3432);
+        return;
+    }
 	FVector DirectionToPursuitTarget =
 		(!bWithinContact3432 && DistanceToBall <= FMath::Max(RequiredDistanceToBall, GetHumanFootImpactMaxDistance3432()))
 		? ToBall.GetSafeNormal() : ToPursuitTarget.GetSafeNormal();
@@ -4931,6 +4948,8 @@ namespace
 {
     TAutoConsoleVariable<int32> CVarCapsuleUC7669(TEXT("Soccer.UC7669.Mode"),0,
         TEXT("Horizontal capsule adjustment. 0 off, 1 audit, 2 apply. Change between kicks."));
+    TAutoConsoleVariable<int32> CVarSharedUC76742(TEXT("Soccer.UC76742.Enabled"),0,
+        TEXT("Share first-click pursuit and reception with released shots. 0 legacy, 1 shared."));
     TAutoConsoleVariable<int32> CVarReceiveUC76741(TEXT("Soccer.UC76741.Mode"),0,
         TEXT("Anticipate reception and protect direct charged kicks. 0 off, 1 audit, 2 apply."));
     TAutoConsoleVariable<int32> CVarCushionUC7674(TEXT("Soccer.UC7674.Mode"),0,
@@ -8319,6 +8338,28 @@ bool AThirdPersonCppCharacter::StopStaleShotUC7616()
             Why16=TEXT("RULE7671");
         else if (SoccerMeetingUC767::ChaseExpired7671(Now16,Gate7616.ChaseStart7671,Gate7616.Adjust))
             Why16=TEXT("CHASE_LIMIT7671");
+        else if (Gate7616.CarryDuration742>=0.f)
+        {
+            const float Age742=Now16-Gate7616.ChaseStart7671;
+            if (!GetCharacterMovement() || !GetCharacterMovement()->IsMovingOnGround() ||
+                IsTackleActive() || IsTackleFallReactionActive() || IsTackleEvasionActive() || IsPlayingRootMotion())
+                Why16=TEXT("INTERRUPTED76742");
+            else if (Age742<Gate7616.CarryDuration742 && Gate7616.CarryDuration742>KINDA_SMALL_NUMBER)
+            {
+                ConsumeMovementInputVector();
+                DriveReceptionUC76742(Gate7616.CarryDirection742,Gate7616.CarrySpeed742,
+                    Age742,Gate7616.CarryDuration742);
+                return true;
+            }
+            else
+            {
+                Gate7616.CarryDuration742=-1.f;
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76742_RESUME"),
+                    FString::Printf(TEXT("chargeId=%u elapsedMs=%.2f distance=%.2f power=%.2f target=%s"),
+                    Charge7612,Age742*1000.f,FVector::Dist2D(GetActorLocation(),ControlledBall->GetActorLocation()),
+                    PendingKickHorizontalSpeedOverride,*PendingKickTarget.ToString()));
+            }
+        }
         else if (Gate7616.Settling74)
         {
             const float Elapsed74=Now16-Gate7616.ChaseStart7671;
@@ -8634,8 +8675,11 @@ bool AThirdPersonCppCharacter::RepeatedShotUC7617(UAnimMontage* Clip17) const
 bool AThirdPersonCppCharacter::AdjustShotUC7617(const FVector& At16,const FVector* Goal7662)
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
-    if (TryCushionUC7674(true)) return true;
-    if (ReceiveUC76741(nullptr)) return true;
+    if (CVarSharedUC76742.GetValueOnGameThread()==1)
+    {
+        if (SharedShotUC76742(nullptr,false)) return true;
+    }
+    else if (TryCushionUC7674(true) || ReceiveUC76741(nullptr)) return true;
 #endif
     const FVector Body16=GetActorLocation();
     const FVector Face16=GetActorForwardVector().GetSafeNormal2D();
@@ -9053,6 +9097,120 @@ void AThirdPersonCppCharacter::UpdateLeadUC68791(bool bReady91,bool bAllowed91)
 }
 
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+// Only reached after the first-time solvers declined, or while completing
+// a previously chosen reception. Never turn a prediction into an impulse.
+bool AThirdPersonCppCharacter::SharedShotUC76742(const FVector* Stable742,bool Live742)
+{
+    using SoccerSharedReceptionUC76742::EAction;
+    const bool Locked742=Gate7616.ReceiveUntil742>=0.f;
+    if (Gate7616.ReceiveUntil742==-2.f) return false;
+    if (!UnifiedShotUC7663() || !EnabledUC7616(Stride75.Mode) || !LiftActiveUC7673() || !IsPlayerControlled() ||
+        !GetWorld() || !IsValid(ControlledBall) || !GetCharacterMovement() ||
+        !GetCharacterMovement()->IsMovingOnGround() || IsPlayingRootMotion() ||
+        SoccerControlState!=ESoccerPlayerControlState::ChasingBall ||
+        UsedCushion74 || bRetriedRunning7613 || Commit764 || Run764.Meeting767 ||
+        Run764.Delivered766 || ShotWaitUC682.Active || Early91.Instance!=INDEX_NONE ||
+        !IsValid(MatchManager) || MatchManager->GetSoccerBall()!=ControlledBall ||
+        IsValid(MatchManager->GetPossessingCharacter()) || !MatchManager->CanCharacterTouchBallNow(this) ||
+        !IsHumanBallActionAllowedNow() || IsTackleActive() || IsTackleFallReactionActive() ||
+        IsTackleEvasionActive() || !IsBallAtPlayablePossessionHeight(ControlledBall) ||
+        GetWorld()->GetTimeSeconds()-LastKickTime<RepossessDelayAfterKick)
+    {
+        Gate7616.ReceiveUntil742=-1.f;
+        return false;
+    }
+    ASoccerBall* const Ball742=ControlledBall;
+    const FVector Delta742=Ball742->GetActorLocation()-GetActorLocation();
+    const FVector V742=Ball742->GetBallPhysicsVelocity();
+    const float Speed742=V742.Size2D(),Distance742=Delta742.Size2D();
+    const float Closing742=-FVector::DotProduct(V742.GetSafeNormal2D(),Delta742.GetSafeNormal2D());
+    const float Now742=GetWorld()->GetTimeSeconds();
+    const bool Within742=IsBallWithinHumanFootPhysicalContact(Ball742);
+    const auto Action742=SoccerSharedReceptionUC76742::Decide(Locked742,
+        Now742>=Gate7616.ReceiveUntil742,Within742,Live742,Speed742,Closing742,Distance742,BallPossessionDistance);
+    if (Action742==EAction::Shot) return false;
+    if (Action742==EAction::Lost)
+    {
+        Gate7616.ReceiveUntil742=-2.f; // No re-lock after a missed crossing on this order.
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76742_LOST"),
+            FString::Printf(TEXT("chargeId=%u distance=%.2f speed=%.2f closing=%.3f"),Charge7612,Distance742,Speed742,Closing742));
+        return false;
+    }
+    ReleaseSteeringUC6842();
+    bFreeChargedShotFastRun6AO3=false;
+    UpdateEnergyAdjustedMovementSpeed();
+    if (Action742==EAction::Pursue)
+    {
+        if (!Locked742 && Distance742<=215.f)
+        {
+            RememberShotUC7616();
+            Gate7616.ReceiveUntil742=Now742+.45f;
+            Gate7616.Adjust=-1.f;
+            Gate7616.FirstAdjust681=-1.f;
+            if (Gate7616.ChaseStart7671<0.f)
+            {
+                Gate7616.ChaseStart7671=Now742;
+                Gate7616.ChaseCharge7671=Charge7612;
+            }
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76742_LOCK"),
+                FString::Printf(TEXT("chargeId=%u distance=%.2f speed=%.2f"),Charge7612,Distance742,Speed742));
+        }
+        FVector Goal742;
+        if (Stable742) Goal742=*Stable742;
+        else ResolveStableBallPursuitTarget(Ball742,Goal742);
+        PursueInitialBallUC76742(Goal742,Within742);
+        return true;
+    }
+
+    const uint32 Key742=Charge7612;
+    const int32 Revision742=Ball742->GetTrajectoryRevision();
+    const FVector Target742=PendingKickTarget;
+    const float Power742=PendingKickHorizontalSpeedOverride;
+    float Gap742=-999.f,Feet742[2]={};
+    ReadShotGapUC682(GetMesh(),Ball742,Gap742,Feet742);
+    if (!TryRegisterHumanKickTouchForRules()) return true;
+    if (!IsValid(Ball742) || Ball742!=ControlledBall || !IsValid(MatchManager) ||
+        MatchManager->GetSoccerBall()!=Ball742 || IsValid(MatchManager->GetPossessingCharacter()) ||
+        Ball742->GetTrajectoryRevision()!=Revision742 || Charge7612!=Key742 ||
+        !PendingKickTarget.Equals(Target742,.01f) || PendingKickHorizontalSpeedOverride!=Power742 ||
+        !UnifiedShotUC7663() || !IsBallWithinHumanFootPhysicalContact(Ball742) ||
+        FVector::Dist2D(Ball742->GetActorLocation(),GetActorLocation())>BallPossessionDistance) return true;
+
+    ConsumeMovementInputVector();
+    ClearBallPursuitTarget();
+    ClearControlledReceptionCarryState();
+    BeginReceptionMotionUC76742(InitialReceptionCarryDuration,InitialReceptionCarryStartSpeedMultiplier,
+        InitialReceptionCarryMinSpeed,InitialReceptionSoftTouchSpeed,TEXT("SHOT_RECEIVE76742"));
+    // Carry belongs to this charge. The generic possession tick cancels
+    // ordinary carries when it sees a pending kick.
+    const FVector Direction742=ControlledReceptionCarryDirection;
+    const float Start742=ControlledReceptionCarryStartSpeed;
+    const float Duration742=bIsControlledReceptionCarrying?ControlledReceptionCarryDuration:0.f;
+    ClearControlledReceptionCarryState();
+    if (!IsValid(Ball742) || ControlledBall!=Ball742 || Charge7612!=Key742 ||
+        Ball742->GetTrajectoryRevision()==Revision742) return true;
+    UsedCushion74=true;
+    bInitialClickControlledReceptionPending=false;
+    ResetFreeShotPlan6AO5(true);
+    Run764=FApproach764();
+    StepsTaken76682=StepsAway103=0;
+    AwayTravel103=0.f;
+    LastAwayFrame103=0;
+    SetupUntil76131=-1.f;
+    Gate7616=FShotGate7616();
+    RememberShotUC7616();
+    Gate7616.ChaseStart7671=Now742;
+    Gate7616.ChaseCharge7671=Key742;
+    Gate7616.CarryDuration742=Duration742;
+    Gate7616.CarrySpeed742=Start742;
+    Gate7616.CarryDirection742=Direction742;
+    if (Duration742>KINDA_SMALL_NUMBER) DriveReceptionUC76742(Direction742,Start742,0.f,Duration742);
+    SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76742_TOUCH"),
+        FString::Printf(TEXT("chargeId=%u locked=%d speed=%.2f out=%.2f distance=%.2f gap=%.2f carry=%.2f duration=%.3f power=%.2f target=%s"),
+        Key742,int(Locked742),Speed742,Ball742->GetBallPhysicsVelocity().Size2D(),Distance742,Gap742,Start742,Duration742,Power742,*Target742.ToString()));
+    return true;
+}
+
 bool AThirdPersonCppCharacter::ReceiveUC76741(const FVector* Stable741)
 {
     const int32 Mode741=CVarReceiveUC76741.GetValueOnGameThread();
@@ -9306,6 +9464,9 @@ void AThirdPersonCppCharacter::MoveTowardImmediateChargedShot6AO54(const FVector
     if (Distance<=400.f && !bIsChargingKickRelease && bHasPendingKickHorizontalSpeedOverride &&
         PendingKickMode==ESoccerPendingKickMode::KickAndRelease)
         ScanShotUC683(PendingKickTarget,nullptr,false,bCanKick,1.f);
+    const bool Shared742=CVarSharedUC76742.GetValueOnGameThread()==1;
+    if (Shared742 && bCanKick && Gate7616.ReceiveUntil742>=0.f &&
+        SharedShotUC76742(&PursuitLocation,false)) return;
     if (MeetUC767(bCanKick)) return;
     if (ApproachUC764(bCanKick)) return;
     if (bCanKick && Distance<=215.f && WindowUC7668(nullptr)) return;
@@ -9314,8 +9475,15 @@ void AThirdPersonCppCharacter::MoveTowardImmediateChargedShot6AO54(const FVector
 	// No ETA, fixed preparation pose, stand-off timer or safety-margin prediction.
 	const bool bReady6842 = bCanKick && CanExecuteImmediateChargedFootShot6AO54();
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
-    if (bCanKick && bFoot && !bReady6842 && TryCushionUC7674(false)) return;
-    if (bCanKick && !bReady6842 && ReceiveUC76741(&PursuitLocation)) return;
+    if (Shared742 && bCanKick)
+    {
+        float Gap742=-999.f,Feet742[2]={};
+        const bool Live742=bReady6842 && ReadShotGapUC682(GetMesh(),ControlledBall,Gap742,Feet742) &&
+            SoccerCushionUC7674::Contact(Gap742,ControlledBall->GetBallRadiusCm());
+        if (SharedShotUC76742(&PursuitLocation,Live742)) return;
+    }
+    else if (bCanKick && !bReady6842 && ((bFoot && TryCushionUC7674(false)) ||
+        ReceiveUC76741(&PursuitLocation))) return;
 #endif
     UpdateLeadUC68791(bReady6842,bCanKick && FacingDot>=0.f && !ShotSteerUC6842.bActive);
     if (SteerRearShotUC6842(Aim,bFoot,bAligned,bCanKick,bReady6842)) return;
@@ -13895,32 +14063,9 @@ void AThirdPersonCppCharacter::ApplyReceptionTouchUC76741(ASoccerBall* Ball741,
     Ball741->DribbleTouch(Direction741,FMath::Max(0.f,Input741),0.f);
 }
 
-void AThirdPersonCppCharacter::StartControlledReceptionCarry(
-	float CarryDuration,
-	float CarryStartSpeedMultiplier,
-	float CarryMinSpeed,
-	float SoftTouchSpeed,
-	const TCHAR* ReceptionReason
-)
+FVector AThirdPersonCppCharacter::BeginReceptionMotionUC76742(float CarryDuration,float CarryStartSpeedMultiplier,
+    float CarryMinSpeed,float SoftTouchSpeed,const TCHAR* Route742)
 {
-	ClearControlledReceptionCarryState();
-
-	if (
-		GetWorld() == nullptr ||
-		ControlledBall == nullptr ||
-		!IsPossessingBall()
-	)
-	{
-		return;
-	}
-	// Even a logical possession is not permission to change a distant ball's velocity.
-	if (!IsBallWithinHumanFootPhysicalContact(ControlledBall))
-	{
-		LogHumanPossessionDebugEvent(TEXT("TOUCH_WAIT"), TEXT("ReceptionOutsideImpactReach3432"));
-		return;
-	}
-
-
     ControlledReceptionCarryDirection=SoccerAutoPassApproach34310537::CarryDirection(GetVelocity(),GetActorForwardVector());
 
 	ControlledReceptionCarryDuration = FMath::Max(0.0f, CarryDuration);
@@ -13958,7 +14103,50 @@ void AThirdPersonCppCharacter::StartControlledReceptionCarry(
 	// Reception always starts from the ball's real rigid-body location. The
 	// controlled touch changes only its physical velocity; no location is set.
 	CheckHumanFootGeometry3433(TEXT("RECEPTION"), false);
-	ApplyReceptionTouchUC76741(ControlledBall,Forward,SoftTouchSpeed,TEXT("RECEPTION"));
+	ApplyReceptionTouchUC76741(ControlledBall,Forward,SoftTouchSpeed,Route742);
+    return Forward;
+}
+
+void AThirdPersonCppCharacter::StartControlledReceptionCarry(
+	float CarryDuration,
+	float CarryStartSpeedMultiplier,
+	float CarryMinSpeed,
+	float SoftTouchSpeed,
+	const TCHAR* ReceptionReason
+)
+{
+	ClearControlledReceptionCarryState();
+
+	if (
+		GetWorld() == nullptr ||
+		ControlledBall == nullptr ||
+		!IsPossessingBall()
+	)
+	{
+		return;
+	}
+	// Even a logical possession is not permission to change a distant ball's velocity.
+	if (!IsBallWithinHumanFootPhysicalContact(ControlledBall))
+	{
+		LogHumanPossessionDebugEvent(TEXT("TOUCH_WAIT"), TEXT("ReceptionOutsideImpactReach3432"));
+		return;
+	}
+
+
+#if WITH_EDITOR && WITH_EDITORONLY_DATA
+    if (CVarSharedUC76742.GetValueOnGameThread()==1 && SoccerTraceBridge83::Active() &&
+        ReceptionReason && FCString::Strcmp(ReceptionReason,TEXT("InitialClickControlledReception"))==0)
+    {
+        float Gap742=-999.f,Feet742[2]={};
+        ReadShotGapUC682(GetMesh(),ControlledBall,Gap742,Feet742);
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76742_INITIAL"),
+            FString::Printf(TEXT("charging=%d speed=%.2f distance=%.2f gap=%.2f"),
+            int(bIsChargingKickRelease),ControlledBall->GetBallPhysicsVelocity().Size2D(),
+            FVector::Dist2D(GetActorLocation(),ControlledBall->GetActorLocation()),Gap742));
+    }
+#endif
+    const FVector Forward=BeginReceptionMotionUC76742(CarryDuration,CarryStartSpeedMultiplier,
+        CarryMinSpeed,SoftTouchSpeed,TEXT("RECEPTION"));
 
 	LogHumanPossessionDebugEvent(
 		TEXT("TOUCH_APPLIED"),
@@ -14011,11 +14199,13 @@ void AThirdPersonCppCharacter::UpdateControlledReceptionCarry()
 		return;
 	}
 
-    const float CurrentCarrySpeed=SoccerAutoPassApproach34310537::CarrySpeed(ControlledReceptionCarryStartSpeed,
+    DriveReceptionUC76742(ControlledReceptionCarryDirection,ControlledReceptionCarryStartSpeed,
         CurrentTime-ControlledReceptionCarryStartTime,ControlledReceptionCarryDuration);
+}
 
-	FVector NewVelocity =
-		ControlledReceptionCarryDirection * CurrentCarrySpeed;
+void AThirdPersonCppCharacter::DriveReceptionUC76742(const FVector& Direction742,float Speed742,float Age742,float Duration742)
+{
+    FVector NewVelocity=Direction742*SoccerAutoPassApproach34310537::CarrySpeed(Speed742,Age742,Duration742);
 	NewVelocity.Z = GetCharacterMovement()->Velocity.Z;
 
 	GetCharacterMovement()->Velocity = NewVelocity;
