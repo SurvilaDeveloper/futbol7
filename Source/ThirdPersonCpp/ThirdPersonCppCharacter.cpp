@@ -218,6 +218,8 @@ namespace
         TEXT("Near-ball recovery, fast intercept and stand retry checks. Requires UC7671 and UC767.Mode 2."));
     TAutoConsoleVariable<int32> CVarContinueUC7671(TEXT("Soccer.UC7671.Enabled"),0,
         TEXT("Low bounce refit and one bounded loose-ball chase. Requires UC767.Mode 2."));
+    TAutoConsoleVariable<int32> CVarStepUC76744(TEXT("Soccer.UC76744.Enabled"),0,
+        TEXT("Preview a final stride reversal during UC76743. 1 shortens the preceding step."));
     TAutoConsoleVariable<int32> CVarAccelUC76743(TEXT("Soccer.UC76743.Enabled"),0,
         TEXT("Use character acceleration and energy-limited speed during UC767. Change between tests."));
     TAutoConsoleVariable<int32> CVarMeetingUC767(TEXT("Soccer.UC767.Mode"),0,
@@ -4932,8 +4934,9 @@ void AThirdPersonCppCharacter::PreShotUC7651(UWorld* World7651,ELevelTick Kind76
         if (!Motion743.Valid() || Distance7651<=0.f || Speed7651<=0.f ||
             FMath::Abs(Speed7651-Old7651)>1.f ||
             FVector::DotProduct(Delta7651.GetSafeNormal2D(),Move7651->Velocity.GetSafeNormal2D())<.98f) return;
-        const float Step743=Motion743.Step(Dt7651,Distance7651);
-        Run764.Entry767=Motion743.NextSpeed(Dt7651,Distance7651);
+        const float Remaining744=Run764.StepLimit744>0.f?FMath::Min(Distance7651,Run764.StepLimit744):Distance7651;
+        const float Step743=Motion743.Step(Dt7651,Remaining744);
+        Run764.Entry767=Motion743.NextSpeed(Dt7651,Remaining744);
         Run764.Mean743=Step743;
         ShotSteerUC6842.Cap=Move7651->MaxWalkSpeed=Step743;
         Move7651->Velocity.X*=Step743/Speed7651;
@@ -7175,6 +7178,7 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
     SoccerMeetingUC767::FPlan Best767{};
     int32 Id767=INDEX_NONE;
     float Cost767=MAX_flt;
+    float Limit744=0.f;
     FVector Impact767=Ball767;
     for (int32 J767=0;J767<(Live767?1:2);++J767)
     {
@@ -7194,6 +7198,13 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
         const auto Result767=SoccerMeetingUC767::Find(Input767,Sample767,Plan767,Enhanced7671 && Live767);
         if (Result767!=SoccerMeetingUC767::EResult::Ready)
         {
+            if (Live767 && Result767==SoccerMeetingUC767::EResult::Turn &&
+                CVarStepUC76744.GetValueOnGameThread()==1)
+            {
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76744_TURN"),
+                    FString::Printf(TEXT("chargeId=%u profile=%d dt=%.6f remaining=%.3f yaw=%.2f heading=%.2f poseYaw=%.2f priorLimit=%.3f"),
+                    Charge7612,I767+1,Dt767,Plan767.Pose.Travel,Yaw767,Plan767.Heading,Plan767.Pose.Yaw,A767.StepLimit744));
+            }
             if (Live767 || Dist767<=150.f)
                 SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC767_REJECT"),
                     FString::Printf(TEXT("chargeId=%u profile=%d code=%d"),Charge7612,I767+1,int(Result767)));
@@ -7229,7 +7240,27 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
         if (Plan767.Run>0.f && Dot7671<.75f)
         { Note7671(TEXT("PATH_DOT"),I767,Dot7671); continue; }
         const float Score767=Plan767.Contact+.001f*FMath::Abs(Pose767.Turn)+.015f*J767;
-        if (Score767<Cost767) { Best767=Plan767; Id767=I767; Cost767=Score767; Impact767=Hit767; }
+        if (Score767<Cost767)
+        {
+            Best767=Plan767; Id767=I767; Cost767=Score767; Impact767=Hit767;
+            if (Live767 && Enhanced7671 && Accelerate743 && !Still767 &&
+                CVarStepUC76744.GetValueOnGameThread()==1)
+            {
+                Limit744=SoccerMeetingUC767::Shorten744(Input767,Plan767,Sample767);
+                if (Limit744>0.f)
+                {
+                    FVector Open744,Hit744;
+                    if (!Read767(3.f*Dt767+.001f*P767.BeginMs/Rate767,Open744) ||
+                        !Read767(3.f*Dt767+.001f*P767.ContactMs/Rate767,Hit744) ||
+                        !HeightOK7671(Open744.Z) || !HeightOK7671(Hit744.Z) ||
+                        FVector::Dist2D(A767.Hit766,Hit744)>45.f ||
+                        (Vertical7673 && Hit744.Z-Ground767>26.f &&
+                        SoccerLiftUC7673::EstimatedGap(I767,float(P767.ContactMs),P767.BallX,P767.BallY,
+                            Hit744.Z-Ground767,Rate767,Dt767)>10.f))
+                        Limit744=0.f;
+                }
+            }
+        }
     }
     if (Id767==INDEX_NONE) return Fail767(TEXT("NO_SAFE_MEETING"));
     const auto& Goal767=Best767.Pose;
@@ -7272,6 +7303,7 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
         A767.Aim=PendingKickTarget;
         Sequence76=SoccerStrideSequenceUC76::FSequence();
     }
+    A767.StepLimit744=Limit744;
     A767.Last=Now767;
     A767.At=Ball767;
     A767.Center=Stop767;
@@ -7331,8 +7363,15 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
         A767.StartSpeed743=Speed767;
         A767.MaxSpeed743=Max743;
         A767.Accel743=Motion743.Accel;
-        A767.Entry767=Motion743.NextSpeed(Dt767,Goal767.Travel);
-        A767.Mean743=Motion743.Step(Dt767,Goal767.Travel);
+        const float Remaining744=Limit744>0.f?Limit744:Goal767.Travel;
+        A767.Entry767=Motion743.NextSpeed(Dt767,Remaining744);
+        A767.Mean743=Motion743.Step(Dt767,Remaining744);
+        if (Limit744>0.f)
+        {
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76744_STEP"),
+                FString::Printf(TEXT("chargeId=%u profile=%d dt=%.6f full=%.3f step=%.3f remaining=%.3f"),
+                Charge7612,Id767+1,Dt767,Motion743.Distance(Dt767),Limit744,Goal767.Travel));
+        }
         Borrow767.Cap=A767.Mean743;
         if (Speed767<Max743-.01f)
         {

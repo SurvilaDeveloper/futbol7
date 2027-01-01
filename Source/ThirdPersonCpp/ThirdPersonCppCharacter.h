@@ -1771,6 +1771,7 @@ private:
     {
         bool Meeting767=false,Rejected767=false,Committed767=false;
         bool Accelerate743=false;
+        float StepLimit744=0.f;
         float StartSpeed743=0.f,MaxSpeed743=0.f,Accel743=0.f,Mean743=0.f;
         float Entry767=0.f,Deadline767=0.f,Cut767=0.f,Period767=0.f;
         FVector Support767=FVector::ZeroVector;

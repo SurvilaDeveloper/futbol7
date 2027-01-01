@@ -279,4 +279,56 @@ namespace SoccerMeetingUC767
         }
         return EResult::Ready;
     }
+
+    // Only change the distance issued this tick. Preview the next update
+    // at constant frame duration, then let the live solver decide again.
+    template<class FSample>
+    float Shorten744(const FInput& I,const FPlan& Plan,FSample Sample)
+    {
+        const float Dt=I.Frame;
+        const FMotion743 Motion{I.Speed,I.Limit743,I.Accel743};
+        if (!Motion.Valid() || !(Dt>0.f && Dt<=.05f && Plan.Run>Dt &&
+            Plan.Run<2.f*Dt && Plan.Pose.Travel>3.f)) return 0.f;
+        const float Full=Motion.Distance(Dt);
+        const float X=(Plan.Pose.Center.X-I.Body.X)/Plan.Pose.Travel;
+        const float Y=(Plan.Pose.Center.Y-I.Body.Y)/Plan.Pose.Travel;
+        const auto Future=[&](float T,FPoint& B){return Sample(T+Dt,B);};
+        FInput Next=I;
+        Next.Horizon-=Dt;
+        Next.Yaw=Plan.Heading;
+        const auto Preview=[&](float D,FPlan& Q)
+        {
+            Next.Body={I.Body.X+D*X,I.Body.Y+D*Y};
+            Next.Speed=Motion.NextSpeed(Dt,D);
+            return Find(Next,Future,Q,true);
+        };
+        FPlan Miss{};
+        if (Preview(Full,Miss)!=EResult::Turn || Miss.Run!=Dt ||
+            !(Miss.Pose.Travel>3.f && Miss.Pose.Travel<=20.f) ||
+            std::fabs(Miss.Pose.Turn)>70.f) return 0.f;
+        // The predicted plant has crossed behind us. Leave a few cm in
+        // front, without slowing a long approach or taking a backward step.
+        const float Along=(Miss.Pose.Center.X-I.Body.X)*X+(Miss.Pose.Center.Y-I.Body.Y)*Y;
+        if (!(Along<Full)) return 0.f;
+        const float D=std::fmax(.5f*Full,Along-4.f);
+        FPlan Fixed{};
+        if (Preview(D,Fixed)!=EResult::Ready || Fixed.Run!=Dt ||
+            std::fabs(SoccerInverseUC763::Wrap(Fixed.Heading-Next.Yaw))>22.f ||
+            Length(Fixed.Ball.X-Plan.Ball.X,Fixed.Ball.Y-Plan.Ball.Y)>45.f) return 0.f;
+        const float Forward=(Fixed.Pose.Center.X-Next.Body.X)*X+(Fixed.Pose.Center.Y-Next.Body.Y)*Y;
+        if (!(Forward>0.f && Forward>=.75f*Fixed.Pose.Travel)) return 0.f;
+        // Find swept the second tick and swing. Sweep the modified first tick.
+        FPoint Prev{};
+        const int N=int(std::ceil(Dt/.01f));
+        for (int K=0;K<=N;++K)
+        {
+            const float U=float(K)/N;
+            FPoint B{};
+            if (!Sample(Dt*U,B)) return 0.f;
+            const FPoint R{I.Body.X+X*D*U-B.X,I.Body.Y+Y*D*U-B.Y};
+            if (!SoccerApproachUC764::Clear(K?Prev:R,R,{0.f,0.f},I.Clearance)) return 0.f;
+            Prev=R;
+        }
+        return D;
+    }
 }
