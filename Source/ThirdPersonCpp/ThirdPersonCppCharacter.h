@@ -508,6 +508,7 @@ protected:
         float ChaseStart7671=-1.f;
         uint32 ChaseCharge7671=0;
         bool Near7672=false;
+        bool Settling74=false;
         int32 MissLeg7672=INDEX_NONE;
         FVector MissOffset7672=FVector::ZeroVector;
         float MissYaw7672=0.f;
@@ -1701,6 +1702,8 @@ private:
     };
     FContactUC7612 Contact7612;
     uint32 Serial7612=0, Charge7612=0;
+    bool UsedCushion74=false;
+    bool TryCushionUC7674(bool Adjust74);
     bool bLoggedHold7612=false;
     void BeginContact7612(UAnimMontage* Clip7612,const TCHAR* Reason7612,float Lead7612);
     void ObserveContact7612();
