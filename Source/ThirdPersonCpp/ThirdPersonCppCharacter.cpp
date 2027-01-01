@@ -218,6 +218,8 @@ namespace
         TEXT("Near-ball recovery, fast intercept and stand retry checks. Requires UC7671 and UC767.Mode 2."));
     TAutoConsoleVariable<int32> CVarContinueUC7671(TEXT("Soccer.UC7671.Enabled"),0,
         TEXT("Low bounce refit and one bounded loose-ball chase. Requires UC767.Mode 2."));
+    TAutoConsoleVariable<int32> CVarAccelUC76743(TEXT("Soccer.UC76743.Enabled"),0,
+        TEXT("Use character acceleration and energy-limited speed during UC767. Change between tests."));
     TAutoConsoleVariable<int32> CVarMeetingUC767(TEXT("Soccer.UC767.Mode"),0,
         TEXT("Human support/contact intercept. 0 legacy, 1 preview, 2 apply."));
     TAutoConsoleVariable<int32> CVarViabilityUC766104(TEXT("Soccer.UC766104.Mode"),0,
@@ -4576,7 +4578,9 @@ void AThirdPersonCppCharacter::TraceStrideUC71(const FVector* Bones71,float Grou
         }
     }
     const auto R71=TrackerUC71.Push(S71,Id71);
-    if (Run764.Meeting767 && R71.Land>=0 && R71.Land<2 && Run764.Profile>=0 &&
+    // Only measure a stride period once the accelerated run has settled.
+    if (Run764.Meeting767 && (!Run764.Accelerate743 || Run764.StartSpeed743>=Run764.MaxSpeed743-.01f) &&
+        R71.Land>=0 && R71.Land<2 && Run764.Profile>=0 &&
         Run764.Order==OrderUC741 && Stride75.Connected && CVarMeetingUC767.GetValueOnGameThread()==2)
     {
         // Recompute at a real footfall. Below sprint speed use a measured
@@ -4918,6 +4922,28 @@ void AThirdPersonCppCharacter::PreShotUC7651(UWorld* World7651,ELevelTick Kind76
     const float Distance7651=Delta7651.Size2D();
     const float Speed7651=Move7651->Velocity.Size2D();
     const float Old7651=ShotSteerUC6842.Cap;
+    // Pre-physics can be called with a different delta than the issuing tick.
+    // Reintegrate from the same initial speed, never accelerate twice.
+    if (Run764.Meeting767 && Run764.Accelerate743)
+    {
+        const float Top743=FMath::Min(Run764.MaxSpeed743,GetEnergyAdjustedFastRunSpeed());
+        const SoccerMeetingUC767::FMotion743 Motion743{
+            FMath::Min(Run764.StartSpeed743,Top743),Top743,Run764.Accel743};
+        if (!Motion743.Valid() || Distance7651<=0.f || Speed7651<=0.f ||
+            FMath::Abs(Speed7651-Old7651)>1.f ||
+            FVector::DotProduct(Delta7651.GetSafeNormal2D(),Move7651->Velocity.GetSafeNormal2D())<.98f) return;
+        const float Step743=Motion743.Step(Dt7651,Distance7651);
+        Run764.Entry767=Motion743.NextSpeed(Dt7651,Distance7651);
+        Run764.Mean743=Step743;
+        ShotSteerUC6842.Cap=Move7651->MaxWalkSpeed=Step743;
+        Move7651->Velocity.X*=Step743/Speed7651;
+        Move7651->Velocity.Y*=Step743/Speed7651;
+        if (FMath::Abs(Step743-Old7651)>.1f)
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76743_STEP"),
+                FString::Printf(TEXT("chargeId=%u dt=%.6f original=%.3f mean=%.3f end=%.3f remaining=%.3f"),
+                Charge7612,Dt7651,Old7651,Step743,Run764.Entry767,Distance7651));
+        return;
+    }
     if (!(Distance7651>3.f && Distance7651<90.f && Dt7651<=.05f && Old7651>0.f) ||
         FVector::DotProduct(Delta7651.GetSafeNormal2D(),Move7651->Velocity.GetSafeNormal2D())<.98f) return;
     // The final update uses its own delta, not the duration of the tick
@@ -7046,17 +7072,28 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
     const bool Extended7672=Mode767==2 && CVarContinueUC7671.GetValueOnGameThread()!=0 &&
         CVarCoverageUC7672.GetValueOnGameThread()!=0;
     const bool CloseEntry7672=Extended7672 && BV767.Size2D()>50.f && Dist767<90.f;
-    const float Speed767=Live767?A767.Entry767:FMath::Min(V767.Size2D(),M767->MaxWalkSpeed);
+    const bool Accelerate743=Live767?A767.Accelerate743:CVarAccelUC76743.GetValueOnGameThread()==1;
+    const float Max743=M767->MaxWalkSpeed;
+    const float Actual743=V767.Size2D();
+    // If movement was interrupted, do not reapply an unobserved speed.
+    const bool Follow743=Live767 && FMath::Abs(Actual743-A767.Mean743)<=1.f;
+    const float Speed767=Accelerate743?FMath::Min(Max743,Follow743?A767.Entry767:Actual743):
+        (Live767?A767.Entry767:FMath::Min(Actual743,Max743));
+    const SoccerMeetingUC767::FMotion743 Motion743{Speed767,Max743,M767->GetMaxAcceleration()};
+    if (Accelerate743 && (!Motion743.Valid() || !FMath::IsFinite(Actual743)))
+        return Fail767(TEXT("ACCEL743"));
+    const FVector Direction743=Accelerate743 && Actual743<.01f?
+        GetActorForwardVector().GetSafeNormal2D():V767.GetSafeNormal2D();
     const float Yaw767=GetActorRotation().Yaw;
     const float Radius767=ControlledBall->GetBallRadiusCm();
     const float Ground767=Body767.Z-K767->GetScaledCapsuleHalfHeight();
     const auto* Touch767=MatchManager->GetLastTouchCharacter();
     const uint32 TouchId767=IsValid(Touch767)?Touch767->GetUniqueID():0u;
     const auto Serial767=ControlledBall->GetTargetKickLaunchSerial();
-    if (!(Dt767>0.f && Dt767<=.05f && Speed767>0.f && Speed767<=M767->MaxWalkSpeed+1.f) ||
+    if (!(Dt767>0.f && Dt767<=.05f && (Speed767>0.f || Accelerate743) && Speed767<=M767->MaxWalkSpeed+1.f) ||
         PendingKickTarget.IsNearlyZero() || BV767.ContainsNaN() ||
         FMath::Abs(Radius767-11.f)>.1f || (!Live767 && (Dist767>911.f || Dist767<(CloseEntry7672?65.f:90.f) ||
-        FVector::DotProduct(GetActorForwardVector(),V767.GetSafeNormal2D())<.985f)))
+        FVector::DotProduct(GetActorForwardVector(),Direction743)<.985f)))
         return Fail767(TEXT("ENTRY"));
     const bool Enhanced7671=Mode767==2 && CVarContinueUC7671.GetValueOnGameThread()!=0;
     const auto Note7671=[&](const TCHAR* Why7671,int32 Index7671,float Value7671)
@@ -7117,7 +7154,8 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
     UAnimMontage* const Clips767[]={RunningLeftLegPassMontage,RunningRightLegPassMontage,
         RunningLeftLegSidePassMontage,RunningRightLegSidePassMontage,
         StrikeLeftLegForwardJogMontage,StrikeRightLegForwardJogMontage};
-    const float Horizon767=FMath::Clamp(Dist767/Speed767+.45f,.30f,2.f);
+    const float Across743=Accelerate743?Motion743.Time(Dist767):Dist767/Speed767;
+    const float Horizon767=FMath::Clamp(Across743+.45f,.30f,2.f);
     TArray<FSoccerBallTrajectorySample> Path767;
     if (!Still767 && (!ControlledBall->BuildPredictedTrajectory(Horizon767,.02f,Path767) ||
         Path767.Num()<2)) return Fail767(TEXT("PATH"));
@@ -7150,7 +7188,8 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
         const float Rate767=Clip767->RateScale*GetMesh()->GlobalAnimRateScale;
         const SoccerMeetingUC767::FInput Input767={{Body767.X,Body767.Y},
             {PendingKickTarget.X,PendingKickTarget.Y},Yaw767,Speed767,Rate767,Dt767,
-            K767->GetScaledCapsuleRadius()+Radius767,Horizon767,I767};
+            K767->GetScaledCapsuleRadius()+Radius767,Horizon767,I767,
+            Accelerate743?Max743:0.f,Accelerate743?Motion743.Accel:0.f};
         SoccerMeetingUC767::FPlan Plan767{};
         const auto Result767=SoccerMeetingUC767::Find(Input767,Sample767,Plan767,Enhanced7671 && Live767);
         if (Result767!=SoccerMeetingUC767::EResult::Ready)
@@ -7186,7 +7225,7 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
         const float Heading7671=FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw767,Plan767.Heading));
         if (Plan767.Run>0.f && Heading7671>(Live767?22.f:35.f))
         { Note7671(TEXT("HEADING"),I767,Heading7671); continue; }
-        const float Dot7671=FVector::DotProduct((Center767-Body767).GetSafeNormal2D(),V767.GetSafeNormal2D());
+        const float Dot7671=FVector::DotProduct((Center767-Body767).GetSafeNormal2D(),Direction743);
         if (Plan767.Run>0.f && Dot7671<.75f)
         { Note7671(TEXT("PATH_DOT"),I767,Dot7671); continue; }
         const float Score767=Plan767.Contact+.001f*FMath::Abs(Pose767.Turn)+.015f*J767;
@@ -7221,6 +7260,7 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
     if (!Live767)
     {
         A767=FApproach764();
+        A767.Accelerate743=Accelerate743;
         A767.Entry767=Speed767;
         A767.Start=Now767;
         A767.Deadline767=Now767+Best767.Run+.25f;
@@ -7286,7 +7326,24 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
     SetActorRotation(FRotator(0.f,Best767.Heading,0.f));
     const FVector Dir767=(Stop767-Body767).GetSafeNormal2D();
     ConsumeMovementInputVector();
-    Borrow767.Cap=FMath::Min(Speed767,Goal767.Travel/Dt767);
+    if (Accelerate743)
+    {
+        A767.StartSpeed743=Speed767;
+        A767.MaxSpeed743=Max743;
+        A767.Accel743=Motion743.Accel;
+        A767.Entry767=Motion743.NextSpeed(Dt767,Goal767.Travel);
+        A767.Mean743=Motion743.Step(Dt767,Goal767.Travel);
+        Borrow767.Cap=A767.Mean743;
+        if (Speed767<Max743-.01f)
+        {
+            A767.Period767=0.f;
+            A767.Cut767=0.f;
+        }
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76743_RUN"),
+            FString::Printf(TEXT("chargeId=%u profile=%d start=%.3f max=%.3f accel=%.3f mean=%.3f end=%.3f dt=%.6f remaining=%.3f eta=%.5f"),
+            Charge7612,Id767+1,Speed767,Max743,Motion743.Accel,A767.Mean743,A767.Entry767,Dt767,Goal767.Travel,Best767.Run));
+    }
+    else Borrow767.Cap=FMath::Min(Speed767,Goal767.Travel/Dt767);
     M767->MaxWalkSpeed=Borrow767.Cap;
     M767->Velocity.X=Dir767.X*Borrow767.Cap;
     M767->Velocity.Y=Dir767.Y*Borrow767.Cap;

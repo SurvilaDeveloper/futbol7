@@ -1,16 +1,50 @@
 #pragma once
-#include "SoccerApproachUC764.h"
+#include "SoccerInterceptUC766.h"
 
 // UC7.6.7. Ground plane, cm and seconds. +Y is the player's right.
 // The final turn is about the capsule, at rest, in the launch update.
 namespace SoccerMeetingUC767
 {
     using SoccerInverseUC763::FPoint;
+    // cm, seconds. Disabled by default so old plans retain constant speed.
+    struct FMotion743
+    {
+        float Start=0.f,Limit=0.f,Accel=0.f;
+        bool Valid() const
+        {
+            return std::isfinite(Start) && std::isfinite(Limit) && std::isfinite(Accel) &&
+                Start>=0.f && Limit>=Start && Limit>0.f && Accel>0.f;
+        }
+        float Distance(float T) const
+        {
+            return SoccerInterceptUC766::DistanceAt(T,Start,Limit,Accel);
+        }
+        float Time(float D) const
+        {
+            return SoccerInterceptUC766::RunTime(D,Start,Limit,Accel);
+        }
+        float EndSpeed(float Dt) const {return std::fmin(Limit,Start+Accel*Dt);}
+        float NextSpeed(float Dt,float Remaining) const
+        {
+            // If a short final displacement gets replanned, resume from
+            // the issued speed instead of restoring an unexecuted sprint.
+            return Distance(Dt)>Remaining?Step(Dt,Remaining):EndSpeed(Dt);
+        }
+        // CharacterMovement uses a uniform horizontal speed during one tick.
+        // Carry the end speed separately to avoid losing half the acceleration.
+        float Step(float Dt,float Remaining) const
+        {
+            if (!Valid() || !(Dt>0.f && Remaining>0.f)) return 0.f;
+            return std::fmin(Limit,std::fmin(Distance(Dt),Remaining)/Dt);
+        }
+    };
+
     struct FInput
     {
         FPoint Body,Target;
         float Yaw,Speed,Rate,Frame,Clearance,Horizon;
         int Profile;
+        float Limit743=0.f,Accel743=0.f;
     };
     struct FPlan
     {
@@ -161,7 +195,10 @@ namespace SoccerMeetingUC767
     EResult Find(const FInput& I,FSample Sample,FPlan& Out,bool LastStep=false)
     {
         Out=FPlan{};
-        if (I.Profile<0 || I.Profile>=6 || !(I.Speed>0.f && std::isfinite(I.Speed) &&
+        const FMotion743 Motion743{I.Speed,I.Limit743,I.Accel743};
+        const bool Ramp743=I.Accel743!=0.f || I.Limit743!=0.f;
+        if (Ramp743 && !Motion743.Valid()) return EResult::Invalid;
+        if (I.Profile<0 || I.Profile>=6 || !((I.Speed>0.f || Ramp743) && std::isfinite(I.Speed) &&
             I.Rate>=.5f && I.Rate<=2.f && I.Frame>0.f && I.Frame<=.05f &&
             I.Clearance>0.f && I.Horizon>0.f && I.Horizon<=2.f)) return EResult::Invalid;
         const auto& P=SoccerInverseUC763::Profiles[I.Profile];
@@ -182,7 +219,7 @@ namespace SoccerMeetingUC767
             const float DX=Q.Pose.Center.X-I.Body.X,DY=Q.Pose.Center.Y-I.Body.Y;
             Q.Pose.Travel=Length(DX,DY);
             Q.Heading=Q.Pose.Travel>3.f?std::atan2(DY,DX)*57.29577951f:I.Yaw;
-            Q.Error=Q.Pose.Travel-I.Speed*T;
+            Q.Error=Q.Pose.Travel-(Ramp743?Motion743.Distance(T):I.Speed*T);
             return std::isfinite(Q.Error);
         };
         if (!At(0.f,Out)) return EResult::Path;
@@ -229,7 +266,10 @@ namespace SoccerMeetingUC767
             const float T=K<N?Out.Run*float(K)/N:Out.Run+Delay*float(K-N)/M;
             FPoint B{};
             if (!Sample(T,B)) return EResult::Path;
-            const float U=N?std::fmin(1.f,float(K)/N):0.f;
+            // The support point is reached at Run, even for a shortened
+            // last tick. The capsule remains there for the entire swing.
+            const float U=!N?0.f:(K>=N?1.f:(Ramp743?
+                std::fmin(1.f,Motion743.Distance(T)/Out.Pose.Travel):float(K)/N));
             const FPoint R={I.Body.X+U*(Out.Pose.Center.X-I.Body.X)-B.X,
                 I.Body.Y+U*(Out.Pose.Center.Y-I.Body.Y)-B.Y};
             if (!std::isfinite(R.X) || !std::isfinite(R.Y)) return EResult::Path;
