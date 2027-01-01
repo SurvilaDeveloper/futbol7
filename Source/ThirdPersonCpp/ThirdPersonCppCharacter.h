@@ -547,10 +547,12 @@ protected:
         uint32 Order=0,Charge=0,Serial=0,Touch=0;
         uint64 Frame=0;
         float Start=0.f,Sign=1.f,Travel=0.f;
-        bool Active=false,Tried=false;
+        bool Active=false,Tried=false,Predict=false,Retried=false;
     };
     FBackstep761 Backstep761;
-    bool TryBackstepUC76761(float Dt761);
+    TWeakObjectPtr<UAnimMontage> FollowClip768;
+    void SyncBackstepUC7681();
+    bool TryBackstepUC76761(float Dt761,bool Predict768=false);
     void StopBackstepUC76761(const TCHAR* Reason761);
     int32 GuardStandLeg76=INDEX_NONE;
     bool PositionStandUC7676();
