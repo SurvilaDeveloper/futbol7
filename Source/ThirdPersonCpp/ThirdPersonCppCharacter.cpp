@@ -4929,6 +4929,8 @@ namespace
 {
     TAutoConsoleVariable<int32> CVarCapsuleUC7669(TEXT("Soccer.UC7669.Mode"),0,
         TEXT("Horizontal capsule adjustment. 0 off, 1 audit, 2 apply. Change between kicks."));
+    TAutoConsoleVariable<int32> CVarBounceUC76731(TEXT("Soccer.UC76731.Mode"),0,
+        TEXT("Previous physical forecast for UC767. 0 off, 1 audit, 2 apply. Requires UC7673."));
     TAutoConsoleVariable<int32> CVarLiftUC7673(TEXT("Soccer.UC7673.Enabled"),0,
         TEXT("Predict bounce height and assist the striking foot up to 40 cm. Editor only."));
     TAutoConsoleVariable<int32> CVarPlantUC7667(TEXT("Soccer.UC7667.Mode"),0,
@@ -7039,6 +7041,8 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
                 FString::Printf(TEXT("chargeId=%u profile=%d reason=%s value=%.3f distance=%.2f vz=%.2f"),
                     Charge7612,Index7671+1,Why7671,Value7671,Dist767,BV767.Z));
     };
+    const int32 Mode731=LiftActiveUC7673()?CVarBounceUC76731.GetValueOnGameThread():0;
+    const bool Track731=Mode731==1 || Mode731==2;
     if (Live767 && (!A767.Clip.IsValid() || A767.Order!=OrderUC741 ||
         A767.Ball.Get()!=ControlledBall || A767.Serial766!=Serial767 || A767.Touch766!=TouchId767 ||
         !PendingKickTarget.Equals(A767.Aim,.5f) || Now767-A767.Last>.08f || Now767<A767.Last ||
@@ -7051,8 +7055,23 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
         {
             const bool Refit7671=Enhanced7671 && SoccerMeetingUC767::CanRefit7671(
                 Error7671,Diff7671,A767.V766.X,A767.V766.Y,BV767.X,BV767.Y);
-            Note7671(Refit7671?TEXT("REFIT"):TEXT("DEVIATION"),A767.Profile,Error7671);
-            if (!Refit7671) return Fail767(TEXT("CHANGED"));
+            bool Continue731=false;
+            if (!Refit7671 && Track731)
+            {
+                const float Age731=Now767-A767.Last;
+                const auto Check731=SoccerMeetingUC767::CheckBounce731(
+                    A767.Path766.GetData(),A767.Path766.Num(),Age731,A767.At,A767.V766,
+                    Ball767,BV767,Ground767);
+                Continue731=Mode731==2 && Check731.Result==SoccerMeetingUC767::EBounce731::Keep;
+                SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76731_CHECK"),
+                    FString::Printf(TEXT("chargeId=%u profile=%d mode=%d status=%d kept=%d ageMs=%.2f linear=%.2f dvXY=%.2f predXY=%.2f predZ=%.2f predDvXY=%.2f predDvZ=%.2f vz0=%.2f vz1=%.2f"),
+                        Charge7612,A767.Profile+1,Mode731,int(Check731.Result),int(Continue731),
+                        Age731*1000.f,Error7671,Diff7671,Check731.XY,Check731.Z,
+                        Check731.DeltaXY,Check731.DeltaZ,A767.V766.Z,BV767.Z));
+            }
+            Note7671(Continue731?TEXT("BOUNCE731"):(Refit7671?TEXT("REFIT"):TEXT("DEVIATION")),
+                A767.Profile,Error7671);
+            if (!Refit7671 && !Continue731) return Fail767(TEXT("CHANGED"));
         }
     }
     const bool Still767=SoccerInverseUC763::Stationary(BV767.Size(),Ball767.Z-Ground767,Radius767);
@@ -7225,6 +7244,10 @@ bool AThirdPersonCppCharacter::MeetUC767(bool Allowed767)
         ExecutePendingKick();
         return true;
     }
+    // Transfer only after a successful plan. The arrival branch above keeps
+    // its own fresh path for shot timing. No extra prediction or array copy.
+    if (Track731 && !Still767) A767.Path766=MoveTemp(Path767);
+    else A767.Path766.Reset();
     auto& Borrow767=ShotSteerUC6842;
     if (!Borrow767.bBorrowed)
     {

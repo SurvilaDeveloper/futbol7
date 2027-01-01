@@ -21,6 +21,69 @@ namespace SoccerMeetingUC767
     enum class EResult { Ready, Invalid, NoRoot, Path, Blocked, Turn, Residual };
     inline float Length(float X,float Y){return std::sqrt(X*X+Y*Y);}
 
+    // UC7.6.7.3.1. A physical forecast can rescue a failed linear check only
+    // when both the observed motion and the preceding plan show a ground bounce.
+    enum class EBounce731 { Missing, Blocked, NotPredicted, NotObserved, Position, Direction, Velocity, Keep };
+    struct FCheck731
+    {
+        EBounce731 Result=EBounce731::Missing;
+        float XY=-1.f,Z=-1.f,DeltaXY=-1.f,DeltaZ=-1.f;
+    };
+
+    // Path has a sample at t=0. Interpolate position, but compare velocity
+    // to the post-impact side of the discontinuity, never to a blended velocity.
+    template<class Sample,class Vec>
+    FCheck731 CheckBounce731(const Sample* Path,int Count,float Elapsed,
+                             const Vec& Start,const Vec& Before,const Vec& Now,
+                             const Vec& After,float Ground)
+    {
+        FCheck731 Out;
+        if (!Path || Count<2 || !(Elapsed>.001f && Elapsed<=.04f) ||
+            !(std::fabs(Path[0].TimeFromNow)<.0001f && Path[0].BounceCount==0) ||
+            Path[0].bAfterBounce || Path[0].bBallStopped || Path[0].bHitObstacle ||
+            Path[0].bTrajectoryTerminated || !((Path[0].Location-Start).Size()<=1.f)) return Out;
+        bool Bounce=false;
+        for (int I=1;I<Count;++I)
+        {
+            const auto& A=Path[I-1];
+            const auto& B=Path[I];
+            const float Span=B.TimeFromNow-A.TimeFromNow;
+            if (!(Span>0.f && Span<=.021f)) return Out;
+            if (B.bHitObstacle || B.bTrajectoryTerminated || B.bBallStopped)
+            { Out.Result=EBounce731::Blocked; return Out; }
+            if (B.bAfterBounce)
+            {
+                if (Bounce || B.BounceCount!=1 || !(B.LastImpactNormal.Z>=.95f))
+                { Out.Result=EBounce731::Blocked; return Out; }
+                Bounce=true;
+            }
+            if (B.BounceCount!=(Bounce?1:0)) return Out;
+            if (Elapsed>B.TimeFromNow+.0001f) continue;
+            const float U=std::fmin(1.f,(Elapsed-A.TimeFromNow)/Span);
+            const Vec Expected=A.Location+(B.Location-A.Location)*U;
+            const Vec Gap=Expected-Now;
+            Out.XY=Length(Gap.X,Gap.Y);
+            Out.Z=std::fabs(Gap.Z);
+            Out.DeltaXY=Length(B.Velocity.X-After.X,B.Velocity.Y-After.Y);
+            Out.DeltaZ=std::fabs(B.Velocity.Z-After.Z);
+            const float V0=Length(Before.X,Before.Y),V1=Length(After.X,After.Y);
+            if (!Bounce || !(B.Velocity.Z>0.f)) Out.Result=EBounce731::NotPredicted;
+            else if (!(Before.Z<=-85.f && After.Z>5.f && After.Z<=300.f &&
+                       Start.Z-Ground>=8.f && Start.Z-Ground<=30.f &&
+                       Now.Z-Ground>=8.f && Now.Z-Ground<=26.f))
+                Out.Result=EBounce731::NotObserved;
+            else if (!(Out.XY<=10.f && Out.Z<=7.f)) Out.Result=EBounce731::Position;
+            else if (!(V0>50.f && V1>50.f &&
+                       Before.X*After.X+Before.Y*After.Y>=.985f*V0*V1))
+                Out.Result=EBounce731::Direction;
+            else if (!(V1<=V0*1.02f && V1>=V0*.55f && Out.DeltaXY<=180.f && Out.DeltaZ<=100.f))
+                Out.Result=EBounce731::Velocity;
+            else Out.Result=EBounce731::Keep;
+            return Out;
+        }
+        return Out;
+    }
+
     // UC7.6.7.1. A chase after a local setup timeout is distinct from
     // replaying a failed animation. Never extend a retry or an existing chase.
     inline bool Resume7671(bool FirstAttempt,bool Free,bool Ready,float Distance,
