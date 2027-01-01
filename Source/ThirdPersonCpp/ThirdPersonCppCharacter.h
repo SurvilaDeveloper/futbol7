@@ -550,6 +550,18 @@ protected:
         bool Active=false,Tried=false,Predict=false,Retried=false;
     };
     FBackstep761 Backstep761;
+    struct FSetup811
+    {
+        TWeakObjectPtr<UAnimMontage> Clip;
+        TWeakObjectPtr<ASoccerBall> Ball;
+        FVector Aim=FVector::ZeroVector,At=FVector::ZeroVector,Previous=FVector::ZeroVector;
+        uint32 Charge=0,Serial=0;
+        uint64 Frame=0;
+        float Start=0.f,Travel=0.f,Flank=1.f;
+        bool Retry=false;
+    };
+    FSetup811 Setup811;
+    bool PositionUC76811(UAnimMontage*& Ready811);
     TWeakObjectPtr<UAnimMontage> FollowClip768;
     void SyncBackstepUC7681();
     bool TryBackstepUC76761(float Dt761,bool Predict768=false);
