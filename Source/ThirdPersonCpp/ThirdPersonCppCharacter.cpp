@@ -11,6 +11,7 @@
 #include "SoccerSharedReceptionUC76742.h"
 #include "SoccerApproachUC7663.h"
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
+#include "SoccerReleaseUC7675.h"
 #include "SoccerPlantUC7667.h"
 #include "SoccerAwayUC766103.h"
 #include "SoccerCapsuleUC7669.h"
@@ -218,6 +219,8 @@ namespace
         TEXT("Near-ball recovery, fast intercept and stand retry checks. Requires UC7671 and UC767.Mode 2."));
     TAutoConsoleVariable<int32> CVarContinueUC7671(TEXT("Soccer.UC7671.Enabled"),0,
         TEXT("Low bounce refit and one bounded loose-ball chase. Requires UC767.Mode 2."));
+    TAutoConsoleVariable<int32> CVarReleaseUC7675(TEXT("Soccer.UC7675.Enabled"),0,
+        TEXT("End the UC76742 carry early after two playable observations. 0 preserves the full carry."));
     TAutoConsoleVariable<int32> CVarStepUC76744(TEXT("Soccer.UC76744.Enabled"),0,
         TEXT("Preview a final stride reversal during UC76743. 1 shortens the preceding step."));
     TAutoConsoleVariable<int32> CVarAccelUC76743(TEXT("Soccer.UC76743.Enabled"),0,
@@ -2838,7 +2841,7 @@ void AThirdPersonCppCharacter::MoveTowardBall()
 
     // A formerly airborne ball may have become playable since the press.
     ReplaceGroundShotUC76132();
-    if (StopStaleShotUC7616()) return;
+    if (StopStaleShotUC7616(bCanPossessBall)) return;
 	const bool bHasPendingKick =
 		PendingKickMode != ESoccerPendingKickMode::None;
 
@@ -8393,7 +8396,7 @@ void AThirdPersonCppCharacter::RememberShotUC7616()
     Gate7616.Last=IsValid(Last16)?Last16->GetUniqueID():0u;
 }
 
-bool AThirdPersonCppCharacter::StopStaleShotUC7616()
+bool AThirdPersonCppCharacter::StopStaleShotUC7616(bool CanResume75)
 {
 #if WITH_EDITOR && WITH_EDITORONLY_DATA
     const bool Chasing7671=Gate7616.ChaseStart7671>=0.f;
@@ -8440,20 +8443,51 @@ bool AThirdPersonCppCharacter::StopStaleShotUC7616()
             if (!GetCharacterMovement() || !GetCharacterMovement()->IsMovingOnGround() ||
                 IsTackleActive() || IsTackleFallReactionActive() || IsTackleEvasionActive() || IsPlayingRootMotion())
                 Why16=TEXT("INTERRUPTED76742");
-            else if (Age742<Gate7616.CarryDuration742 && Gate7616.CarryDuration742>KINDA_SMALL_NUMBER)
-            {
-                ConsumeMovementInputVector();
-                DriveReceptionUC76742(Gate7616.CarryDirection742,Gate7616.CarrySpeed742,
-                    Age742,Gate7616.CarryDuration742);
-                return true;
-            }
             else
             {
+                const float Duration75=Gate7616.CarryDuration742;
+                const bool Carry75=Age742<Duration75 && Duration75>KINDA_SMALL_NUMBER;
+                if (Carry75)
+                {
+                    bool Early75=false;
+                    if (CanResume75 && CVarReleaseUC7675.GetValueOnGameThread()==1 &&
+                        CVarSharedUC76742.GetValueOnGameThread()==1 && IsPlayerControlled() &&
+                        SoccerControlState==ESoccerPlayerControlState::ChasingBall && !IsKicking() &&
+                        !HasPendingHumanAerialPass6AO1() && !PendingKickTarget.IsNearlyZero() &&
+                        IsBallAtPlayablePossessionHeight(ControlledBall))
+                    {
+                        const FVector Ball75=ControlledBall->GetActorLocation();
+                        const FVector V75=ControlledBall->GetBallPhysicsVelocity();
+                        const FVector Axis75=GetActorForwardVector().GetSafeNormal2D();
+                        const float Front75=FVector::DotProduct(Ball75-GetActorLocation(),Axis75);
+                        const float Future75=Front75+SoccerReleaseUC7675::Preview*FVector::DotProduct(V75,Axis75);
+                        const float Dot75=FVector::DotProduct(Axis75,(PendingKickTarget-Ball75).GetSafeNormal2D());
+                        const bool Live75=CanExecuteImmediateChargedFootShot6AO54();
+                        const bool Forecast75=Live75 && CanHumanChargedKickContactBallAtImpact(
+                            ControlledBall,PendingKickTarget,SoccerReleaseUC7675::Preview);
+                        const bool Good75=SoccerReleaseUC7675::Candidate(Age742,Duration75,
+                            V75.Size2D(),V75.Z,Dot75,Front75,Future75,Live75,Forecast75);
+                        Early75=SoccerReleaseUC7675::Confirm(Age742,Good75,Gate7616.ReadyAge75);
+                        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC7675_CHECK"),
+                            FString::Printf(TEXT("chargeId=%u ageMs=%.2f live=%d forecast=%d good=%d early=%d speed=%.2f vz=%.2f dot=%.3f front=%.2f future=%.2f"),
+                            Charge7612,Age742*1000.f,int(Live75),int(Forecast75),int(Good75),int(Early75),
+                            V75.Size2D(),V75.Z,Dot75,Front75,Future75));
+                    }
+                    else Gate7616.ReadyAge75=-1.f;
+                    if (!Early75)
+                    {
+                        ConsumeMovementInputVector();
+                        DriveReceptionUC76742(Gate7616.CarryDirection742,Gate7616.CarrySpeed742,Age742,Duration75);
+                        return true;
+                    }
+                    // Fall through to normal pursuit and its existing kick gates.
+                }
                 Gate7616.CarryDuration742=-1.f;
                 SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76742_RESUME"),
-                    FString::Printf(TEXT("chargeId=%u elapsedMs=%.2f distance=%.2f power=%.2f target=%s"),
+                    FString::Printf(TEXT("chargeId=%u elapsedMs=%.2f distance=%.2f power=%.2f target=%s early=%d savedMs=%.2f"),
                     Charge7612,Age742*1000.f,FVector::Dist2D(GetActorLocation(),ControlledBall->GetActorLocation()),
-                    PendingKickHorizontalSpeedOverride,*PendingKickTarget.ToString()));
+                    PendingKickHorizontalSpeedOverride,*PendingKickTarget.ToString(),int(Carry75),
+                    FMath::Max(0.f,Duration75-Age742)*1000.f));
             }
         }
         else if (Gate7616.Settling74)

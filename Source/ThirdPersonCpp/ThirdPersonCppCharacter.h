@@ -513,6 +513,7 @@ protected:
         float ChaseStart7671=-1.f;
         uint32 ChaseCharge7671=0;
         bool Near7672=false;
+        float ReadyAge75=-1.f;
         float ReceiveUntil742=-1.f,CarryDuration742=-1.f,CarrySpeed742=0.f;
         FVector CarryDirection742=FVector::ZeroVector;
         bool Settling74=false;
@@ -529,7 +530,7 @@ protected:
     int32 RunningProfileUC7662(UAnimMontage* Clip7662) const;
     void RememberShotUC7616();
     void ArmShotRetryUC7616();
-    bool StopStaleShotUC7616();
+    bool StopStaleShotUC7616(bool CanResume75=false);
     bool PrepareShotUC7616(UAnimMontage*& Clip16,bool KeepLeg7653);
     bool RepeatedShotUC7617(UAnimMontage* Clip17) const;
     bool AdjustShotUC7617(const FVector& At16,const FVector* Goal7662=nullptr);
