@@ -225,6 +225,8 @@ namespace
         TEXT("Near-ball recovery, fast intercept and stand retry checks. Requires UC7671 and UC767.Mode 2."));
     TAutoConsoleVariable<int32> CVarContinueUC7671(TEXT("Soccer.UC7671.Enabled"),0,
         TEXT("Low bounce refit and one bounded loose-ball chase. Requires UC767.Mode 2."));
+    TAutoConsoleVariable<int32> CVarDetourUC76812(TEXT("Soccer.UC76812.Enabled"),0,
+        TEXT("Allow one measured detour for stationary shots from behind. Requires UC76811."));
     TAutoConsoleVariable<int32> CVarSetupUC76811(TEXT("Soccer.UC76811.Enabled"),0,
         TEXT("Stationary close shot setup by calibrated profile. Requires UC7681."));
     TAutoConsoleVariable<int32> CVarFollowUC7681(TEXT("Soccer.UC7681.Enabled"),0,
@@ -8779,7 +8781,18 @@ bool AThirdPersonCppCharacter::PositionUC76811(UAnimMontage*& Ready811)
             const float Score811=SoccerSetupUC76811::Cost(Goal811,Retry811 && Gate7616.Clip17.Get()==Candidate811);
             if (Score811<Best811) { Best811=Score811; Plan811.Clip=Candidate811; }
         }
+        const bool Detour812=CVarDetourUC76812.GetValueOnGameThread()==1;
+        if (Detour812)
+        {
+            const float Angle812=FMath::FindDeltaAngleDegrees(Yaw811,Axis811.Rotation().Yaw);
+            SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76812_PICK"),
+                FString::Printf(TEXT("chargeId=%u preview=%d selected=%d angle=%.2f sideLimit=%.2f front=%.2f side=%.2f retry=%d"),
+                Charge7612,Index811+1,RunningProfileUC7662(Plan811.Clip.Get())+1,Angle812,SideKickMinAngleDegrees,
+                Front811,Side811,int(Retry811)));
+        }
         if (!Plan811.Clip.IsValid()) return false;
+        Plan811.Behind812=Detour812 && Front811<0.f;
+        Plan811.Limit812=SoccerSetupUC76812::BaseCm;
         Plan811.At=Ball811;
         Plan811.Aim=PendingKickTarget;
         Plan811.Serial=Serial811;
@@ -8800,10 +8813,18 @@ bool AThirdPersonCppCharacter::PositionUC76811(UAnimMontage*& Ready811)
         {PendingKickTarget.X,PendingKickTarget.Y},{Body811.X,Body811.Y},Yaw811,Solution811);
     const bool Done811=Valid811 && SoccerSetupUC76811::Ready(Solution811.Travel,Solution811.Turn) &&
         CanExecuteImmediateChargedFootShot6AO54() && !RepeatedShotUC7617(Plan811.Clip.Get());
-    const bool Abort811=!Valid811 || Plan811.Travel>130.f || Now811-Plan811.Start>1.f;
+    if (Valid811 && SoccerSetupUC76812::Crossed(Plan811.Behind812,Front811))
+    {
+        Plan811.Limit812=SoccerSetupUC76812::Limit(Plan811.Travel,Solution811.Travel);
+        SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76812_DETOUR"),
+            FString::Printf(TEXT("chargeId=%u profile=%d used=%.2f remaining=%.2f limit=%.2f"),
+            Charge7612,Profile811+1,Plan811.Travel,Solution811.Travel,Plan811.Limit812));
+    }
+    const bool Abort811=!Valid811 || Plan811.Travel>Plan811.Limit812 || Now811-Plan811.Start>1.f;
     SOCCER_TRACE_EVENT83(this,0,INDEX_NONE,TEXT("HUMAN_UC76811_SETUP"),
-        FString::Printf(TEXT("chargeId=%u profile=%d retry=%d front=%.2f side=%.2f error=%.2f turn=%.2f travel=%.2f result=%s"),
+        FString::Printf(TEXT("chargeId=%u profile=%d retry=%d front=%.2f side=%.2f error=%.2f turn=%.2f travel=%.2f limit=%.2f elapsedMs=%.1f result=%s"),
         Charge7612,Profile811+1,int(Retry811),Front811,Side811,Solution811.Travel,Solution811.Turn,Plan811.Travel,
+        Plan811.Limit812,1000.f*(Now811-Plan811.Start),
         Done811?TEXT("READY"):(Abort811?TEXT("ABORT"):TEXT("MOVE"))));
     ConsumeMovementInputVector();
     if (Done811 || Abort811)
@@ -8848,7 +8869,7 @@ bool AThirdPersonCppCharacter::PositionUC76811(UAnimMontage*& Ready811)
         const FVector Cross811=FVector::CrossProduct(FVector::UpVector,Face811);
         const SoccerBackstepUC768::FStep Local811{FVector::DotProduct(Direction811,Face811),
             FVector::DotProduct(Direction811,Cross811),Step811.Cap,false};
-        SoccerBackstepUC768::Drive(*this,*Move811,ShotSteerUC6842,Face811,Cross811,Local811,130.f-Plan811.Travel,Dt811);
+        SoccerBackstepUC768::Drive(*this,*Move811,ShotSteerUC6842,Face811,Cross811,Local811,Plan811.Limit812-Plan811.Travel,Dt811);
     }
     return true;
 }

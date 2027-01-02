@@ -558,6 +558,8 @@ protected:
         uint32 Charge=0,Serial=0;
         uint64 Frame=0;
         float Start=0.f,Travel=0.f,Flank=1.f;
+        float Limit812=130.f;
+        bool Behind812=false;
         bool Retry=false;
     };
     FSetup811 Setup811;

@@ -34,3 +34,23 @@ namespace SoccerSetupUC76811
         return {X/D,Y/D,Cap,false};
     }
 }
+
+namespace SoccerSetupUC76812
+{
+    constexpr float BaseCm=130.f, MaximumCm=180.f, MarginCm=20.f;
+
+    // Measure the detour once when the ball first crosses into the front
+    // half-plane. Never renew the allowance on subsequent steering ticks.
+    inline float Limit(float Travel,float Remaining)
+    {
+        if (!(Travel>=0.f && Travel<BaseCm && Remaining>=0.f && std::isfinite(Remaining)))
+            return BaseCm;
+        return std::fmin(MaximumCm,std::fmax(BaseCm,Travel+Remaining+MarginCm));
+    }
+    inline bool Crossed(bool& Pending,float Front)
+    {
+        if (!Pending || !(Front>=0.f)) return false;
+        Pending=false;
+        return true;
+    }
+}
