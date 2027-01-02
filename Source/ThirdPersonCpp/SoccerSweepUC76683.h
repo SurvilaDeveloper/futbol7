@@ -6,6 +6,19 @@
 namespace SoccerSweepUC76683
 {
     enum class EStatus { Invalid, Outside, Discontinuity, Rebound, Remote, Height, Miss, Late, Candidate };
+    // Only the delay in observing a measured contact is adaptive. The
+    // calibrated interval and the allowed separation remain unchanged.
+    inline float LagLimit813(float Dt)
+    {
+        return std::fmax(.018f,std::fmin(.036f,.90f*Dt));
+    }
+    template<class Frame>
+    inline bool Continuous813(const Frame& A,const Frame& B)
+    {
+        return B.Frame813==A.Frame813+1 && A.Revision813==B.Revision813 &&
+            A.Touch813==B.Touch813 && A.Known813 && B.Known813;
+    }
+
     struct FHit
     {
         EStatus Status=EStatus::Invalid;
@@ -19,11 +32,11 @@ namespace SoccerSweepUC76683
     // Solve in coordinates relative to the ball. All samples must be from
     // the same live montage, designated foot, ball and launch serial.
     template<class Frame,class DistanceFn>
-    FHit Find(int Profile,const Frame& A,const Frame& B,float Radius,float MinZ,float MaxZ,DistanceFn Distance,bool Elevated=false)
+    FHit Find(int Profile,const Frame& A,const Frame& B,float Radius,float MinZ,float MaxZ,DistanceFn Distance,bool Elevated=false,bool Adaptive813=false)
     {
         FHit H;
         const float Dt=B.Age-A.Age,Ds=B.Cursor-A.Cursor;
-        if (Profile<0 || Profile>=6 || !(A.Age>0.f && B.Age<=.120f && Dt>0.f && Dt<=.040f &&
+        if (Profile<0 || Profile>=6 || !(A.Age>0.f && B.Age<=.120f && Dt>0.f && Dt<=(Adaptive813?.050f:.040f) &&
             A.Cursor>.001f && Ds>0.f && Ds<=60.f && Ds<=Dt*2000.f+.5f &&
             std::fabs(Radius-11.f)<=.1f && MinZ<=MaxZ)) return H;
         const auto& P=SoccerInverseUC763::Profiles[Profile];
@@ -75,7 +88,7 @@ namespace SoccerSweepUC76683
         // Conservative margin for linear interpolation. Never accept an
         // old contact just because the ball later returned to the actor.
         if (H.Gap<=9.f)
-            H.Status=B.Age-H.Age<=.018f?EStatus::Candidate:EStatus::Late;
+            H.Status=B.Age-H.Age<=(Adaptive813?LagLimit813(Dt):.018f)?EStatus::Candidate:EStatus::Late;
         return H;
     }
 }

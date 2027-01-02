@@ -451,6 +451,10 @@ protected:
     struct FMeasuredPose76683
     {
         float Age=-1.f,Cursor=0.f,Half=0.f,Gap=0.f;
+        uint64 Frame813=0;
+        uint32 Touch813=0;
+        int32 Revision813=INDEX_NONE;
+        bool Known813=false;
         FVector Heel=FVector::ZeroVector,Toe=FVector::ZeroVector;
         FVector Body=FVector::ZeroVector,Front=FVector::ZeroVector;
         FVector Ball=FVector::ZeroVector,Vel=FVector::ZeroVector;

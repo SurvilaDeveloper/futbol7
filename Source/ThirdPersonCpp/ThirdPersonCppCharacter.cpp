@@ -255,6 +255,8 @@ namespace
         TEXT("Striking foot correction. 0 off, 1 audit, 2 apply. Requires UC7667 and UC76683 mode 2."));
     TAutoConsoleVariable<int32> CVarAlignmentUC76691(TEXT("Soccer.UC76691.Mode"),0,
         TEXT("Close lateral contact. 0 off, 1 audit, 2 apply. Requires UC76683 mode 2."));
+    TAutoConsoleVariable<int32> CVarLongFrameUC76813(TEXT("Soccer.UC76813.Enabled"),0,
+        TEXT("Adaptive delay for consecutive measured kick poses. Requires UC76683.Mode 2 to apply."));
     TAutoConsoleVariable<int32> CVarSweepUC76683(TEXT("Soccer.UC76683.Mode"),0,
         TEXT("Clipped foot/ball sweep. 0 legacy, 1 audit, 2 apply. Requires UC7668 mode 2 and UC76681."));
     TAutoConsoleVariable<int32> CVarStartUC76682(TEXT("Soccer.UC76682.Mode"),0,
@@ -22325,6 +22327,12 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
             Current683.Front=GetActorForwardVector().GetSafeNormal2D();
             Current683.Ball=ControlledBall->GetActorLocation();
             Current683.Vel=ControlledBall->GetBallPhysicsVelocity();
+            const bool Adaptive813=CVarLongFrameUC76813.GetValueOnGameThread()==1;
+            Current683.Frame813=GFrameCounter;
+            Current683.Revision813=ControlledBall->GetTrajectoryRevision();
+            Current683.Known813=IsValid(MatchManager);
+            const auto* Last813=Current683.Known813?MatchManager->GetLastTouchCharacter():nullptr;
+            Current683.Touch813=IsValid(Last813)?Last813->GetUniqueID():0u;
             const auto& Prev683=Wait683.Previous683;
             if (Wait683.Path103.Num()>=2)
             {
@@ -22366,10 +22374,12 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
             // bound an eligible crossing inside the calibrated interval.
             if (Prev683.Age>0.f && !(ReadyPose7664 && Gap7613<=10.f))
             {
+                const bool Continuous813=SoccerSweepUC76683::Continuous813(Prev683,Current683);
+                const float Dt813=Current683.Age-Prev683.Age;
                 const auto Hit683=SoccerSweepUC76683::Find(Profile7662,Prev683,Current683,
                     ControlledBall->GetBallRadiusCm(),HumanFootContactMinimumHeight,HumanFootContactMaximumHeight,
                     [](const FVector& Center683,const FVector& Heel683,const FVector& Toe683)
-                    { return SoccerTurnPlanner3422::SegmentDistance(Center683,Heel683,Toe683); },LiftActiveUC7673());
+                    { return SoccerTurnPlanner3422::SegmentDistance(Center683,Heel683,Toe683); },LiftActiveUC7673(),Adaptive813 && Continuous813);
                 if (Hit683.Status!=SoccerSweepUC76683::EStatus::Outside)
                 {
                     bool Allowed683=false;
@@ -22378,7 +22388,8 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
                     {
                         const FVector BallAt683=SoccerSweepUC76683::At(Prev683.Ball,Current683.Ball,Hit683.Alpha);
                         const FVector BodyAt683=SoccerSweepUC76683::At(Prev683.Body,Current683.Body,Hit683.Alpha);
-                        if (!(FVector::DotProduct(Prev683.Front,Current683.Front)>.98f)) Reject683=1;
+                        if (Adaptive813 && !Continuous813) Reject683=6;
+                        else if (!(FVector::DotProduct(Prev683.Front,Current683.Front)>.98f)) Reject683=1;
                         else if (!(FVector::DotProduct(Current683.Front,BallAt683-BodyAt683)>0.f &&
                             FVector::DotProduct(Current683.Front,Current683.Ball-Current683.Body)>0.f)) Reject683=2;
                         else if (!IsFreeShotContactAtPose6AO5(BallAt683,BodyAt683,ActiveKickTarget,0.f)) Reject683=3;
@@ -22387,6 +22398,16 @@ void AThirdPersonCppCharacter::ResolveShotUC682(bool bFinishing682)
                         Allowed683=Reject683==0;
                     }
                     Interpolated683=Replace683 && Allowed683;
+                    if (Adaptive813 && (Dt813>.018f || !Continuous813))
+                    {
+                        const float Lag813=Hit683.Age>=0.f?Age682-Hit683.Age:-1.f;
+                        const bool Extra813=Interpolated683 && (Lag813>.018f || Dt813>.040f);
+                        SOCCER_TRACE_EVENT83(this,0,Wait683.Instance,TEXT("HUMAN_UC76813_FRAME"),
+                            FString::Printf(TEXT("chargeId=%u profile=%d dtMs=%.3f limitMs=%.3f lagMs=%.3f continuous=%d revisionChanged=%d touchChanged=%d status=%d reject=%d used=%d extra=%d"),
+                            Charge7612,Profile7662+1,1000.f*Dt813,1000.f*SoccerSweepUC76683::LagLimit813(Dt813),
+                            Lag813<0.f?-1.f:1000.f*Lag813,int(Continuous813),int(Prev683.Revision813!=Current683.Revision813),
+                            int(Prev683.Touch813!=Current683.Touch813),int(Hit683.Status),Reject683,int(Interpolated683),int(Extra813)));
+                    }
                     if (Interpolated683)
                     {
                         Effective17=Hit683.Gap;
