@@ -564,6 +564,10 @@ protected:
         float Start=0.f,Travel=0.f,Flank=1.f;
         float Limit812=130.f;
         bool Behind812=false;
+        bool Rolling82=false;
+        uint32 Touch82=0;
+        FVector Velocity82=FVector::ZeroVector;
+        float Measured82=0.f;
         bool Retry=false;
     };
     FSetup811 Setup811;
